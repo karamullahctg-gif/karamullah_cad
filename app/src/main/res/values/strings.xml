@@ -12,7 +12,6 @@
     <string name="map_noksha_subtitle">২ বা ৪ পয়েন্ট মিলিয়ে স্যাটেলাইট ম্যাপে বসান</string>
     <string name="map_noksha_pick_pdf">PDF নকশা</string>
     <string name="map_noksha_pick_image">ছবি নিন</string>
-    <string name="map_noksha_load_sample">নমুনা নকশা</string>
     <string name="map_noksha_search_hint">স্থান বা Lat, Lng খুঁজুন...</string>
     <string name="map_noksha_layer_sheet_title">ম্যাপ লেয়ার নির্বাচন করুন</string>
     <string name="cd_back_to_hub">হোম ড্যাশবোর্ডে ফিরে যান</string>

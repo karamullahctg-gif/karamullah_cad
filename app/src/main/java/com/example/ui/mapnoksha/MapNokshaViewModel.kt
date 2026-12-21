@@ -495,39 +495,18 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun loadSampleSheet() {
-        val context = getApplication<Application>()
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(isLoading = true, showSourceDialog = false, errorMessage = null, statusMessage = null)
-            }
-            try {
-                val loaded = withContext(Dispatchers.IO) {
-                    MapImageProcessor.loadFromAssetPdf(context, MapNokshaUiState.SAMPLE_ASSET_NAME)
-                }
-                applyLoadedSheet(
-                    fileName = "হাশিমপুর-৭ (নমুনা)",
-                    rawBitmap = loaded.bitmap,
-                    refLum = loaded.referencePaperLum,
-                    uriString = null,
-                    isSample = true,
-                    cachedPdfPath = loaded.cachedPdfPath,
-                    pdfPageWidthPt = loaded.pdfPageWidthPt,
-                    pdfPageHeightPt = loaded.pdfPageHeightPt,
-                )
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = "নমুনা নকশা খোলা যায়নি: ${e.message ?: "অজানা ত্রুটি"}",
-                    )
-                }
-            }
-        }
-    }
-
     fun restoreFromHistory(entry: MapNokshaHistoryEntry) {
         val context = getApplication<Application>()
+        if (entry.isSample || entry.sheetUri == null) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    showHistorySheet = false,
+                    errorMessage = "পুরনো নমুনা নকশাটি আর অ্যাপে সংযুক্ত নেই—দয়া করে নিজের PDF বা ছবি নিন।",
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.update {
                 it.copy(isLoading = true, showHistorySheet = false, errorMessage = null)
@@ -535,11 +514,7 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val activeCacheKey = entry.id.take(12)
                 val loaded = withContext(Dispatchers.IO) {
-                    if (entry.isSample || entry.sheetUri == null) {
-                        MapImageProcessor.loadFromAssetPdf(context, MapNokshaUiState.SAMPLE_ASSET_NAME)
-                    } else {
-                        MapImageProcessor.loadFromUri(context, Uri.parse(entry.sheetUri), slotNumber = 99, cacheKey = activeCacheKey)
-                    }
+                    MapImageProcessor.loadFromUri(context, Uri.parse(entry.sheetUri), slotNumber = 99, cacheKey = activeCacheKey)
                 }
                 val scaledSource = withContext(Dispatchers.Default) {
                     downscaleIfNeeded(loaded.bitmap, maxDim = 2200)
@@ -554,21 +529,18 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
                         cleanBorder = _uiState.value.cleanOuterBorder,
                     )
                 }
-                // Restore stacked extra layers safely (skipping any whose URI is no longer readable)
+                // Restore stacked extra layers safely (skipping any sample or unreadable URI)
                 val restoredExtras = buildList {
                     entry.extraLayers.forEachIndexed { idx, rec ->
+                        if (rec.isSample || rec.sheetUri == null) return@forEachIndexed
                         runCatching {
                             val extraLoaded = withContext(Dispatchers.IO) {
-                                if (rec.isSample || rec.sheetUri == null) {
-                                    MapImageProcessor.loadFromAssetPdf(context, MapNokshaUiState.SAMPLE_ASSET_NAME)
-                                } else {
-                                    MapImageProcessor.loadFromUri(
-                                        context,
-                                        Uri.parse(rec.sheetUri),
-                                        slotNumber = 100 + idx,
-                                        cacheKey = rec.id.take(12),
-                                    )
-                                }
+                                MapImageProcessor.loadFromUri(
+                                    context,
+                                    Uri.parse(rec.sheetUri),
+                                    slotNumber = 100 + idx,
+                                    cacheKey = rec.id.take(12),
+                                )
                             }
                             val extraSrc = withContext(Dispatchers.Default) {
                                 downscaleIfNeeded(extraLoaded.bitmap, maxDim = 2000)

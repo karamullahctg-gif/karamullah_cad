@@ -749,7 +749,6 @@ fun MapNokshaScreen(
                     } else {
                         EmptySheetPlaceholder(
                             onPickClick = { vm.setShowSourceDialog(true) },
-                            onLoadSampleClick = vm::loadSampleSheet,
                             modifier = Modifier.align(Alignment.Center).padding(24.dp),
                         )
                     }
@@ -1653,7 +1652,6 @@ fun MapNokshaScreen(
                 vm.setShowSourceDialog(show = false, cancelAdding = false)
                 imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
-            onLoadSample = vm::loadSampleSheet,
             onDismiss = { vm.setShowSourceDialog(show = false, cancelAdding = true) },
         )
     }
@@ -1859,7 +1857,6 @@ private fun FloatingPinCta(
 @Composable
 private fun EmptySheetPlaceholder(
     onPickClick: () -> Unit,
-    onLoadSampleClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(color = PureWhite, shape = RoundedCornerShape(20.dp), shadowElevation = 3.dp, border = BorderStroke(1.dp, InfoBannerBorder), modifier = modifier) {
@@ -1874,9 +1871,6 @@ private fun EmptySheetPlaceholder(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = onPickClick, colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy), shape = RoundedCornerShape(12.dp), modifier = Modifier.minimumInteractiveComponentSize()) {
                     Text("নকশা নিন")
-                }
-                Button(onClick = onLoadSampleClick, colors = ButtonDefaults.buttonColors(containerColor = MapGreen), shape = RoundedCornerShape(12.dp), modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Text("নমুনা নকশা")
                 }
             }
         }

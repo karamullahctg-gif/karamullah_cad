@@ -90,7 +90,6 @@ fun AddMapDialog(
     onDismiss: () -> Unit,
     onPickPdf: () -> Unit,
     onPickImage: () -> Unit,
-    onLoadHasimpurSample: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -164,17 +163,6 @@ fun AddMapDialog(
                         onPickImage()
                     },
                     testTag = "pick_image_option",
-                )
-                PickerOptionCard(
-                    icon = Icons.Filled.Description,
-                    iconTint = MapGreen,
-                    title = "হাশিমপুর-৭ (নমুনা PDF)",
-                    subtitle = "সংযুক্ত 21-Hasimpur-7 মৌজা নকশা লোড করুন",
-                    onClick = {
-                        onDismiss()
-                        onLoadHasimpurSample()
-                    },
-                    testTag = "load_sample_option",
                 )
             }
         },

@@ -324,7 +324,6 @@ data class MapNokshaUiState(
 
     companion object {
         val DEFAULT_BANGLADESH_CENTER = GeoPoint(22.3569, 91.7832)
-        const val SAMPLE_ASSET_NAME = "21-Hasimpur-7_result_result.pdf"
         const val MAX_EXTRA_LAYERS = 4
         val LAYER_QUICK_TAGS = listOf("CS", "SA", "RS", "BS", "মৌজা")
     }

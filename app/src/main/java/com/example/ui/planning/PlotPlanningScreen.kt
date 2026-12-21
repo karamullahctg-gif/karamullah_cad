@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -319,6 +320,97 @@ fun PlotPlanningScreen(
                         },
                         modifier = Modifier.fillMaxSize().testTag("planning_canvas"),
                     )
+
+                    if (state.plots.isEmpty() && state.drawingPoints.isEmpty() && state.activeTool != PlanningTool.DRAW_PLOT && !isAddNoteMode) {
+                        Surface(
+                            color = PureWhite.copy(alpha = 0.96f),
+                            shape = RoundedCornerShape(20.dp),
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.dp, SubtleBorder),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 24.dp)
+                                .widthIn(max = 360.dp)
+                                .testTag("planning_empty_card"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = SurveyNavy,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                                Text(
+                                    text = "নতুন প্লট দিয়ে শুরু করুন",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = SurveyNavy,
+                                )
+                                Text(
+                                    text = "বাহুর মাপ লিখে, টেমপ্লেট নিয়ে, ক্যানভাসে এঁকে অথবা ম্যাপে নকশা থেকে জমি এনে কাজ শুরু করুন।",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                    color = MutedText,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Surface(
+                                        color = MapGreen,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { vm.setShowDesignBySidesDialog(true) }
+                                            .testTag("planning_empty_design_sides"),
+                                    ) {
+                                        Text(
+                                            text = "বাহু ডিজাইন",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = PureWhite,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        )
+                                    }
+                                    Surface(
+                                        color = SurveyNavy,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { vm.setShowAddTemplateSheet(true) }
+                                            .testTag("planning_empty_template"),
+                                    ) {
+                                        Text(
+                                            text = "+ টেমপ্লেট",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = PureWhite,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        )
+                                    }
+                                    Surface(
+                                        color = Color(0xFFE3F2FD),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF90CAF9)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { vm.setTool(PlanningTool.DRAW_PLOT) }
+                                            .testTag("planning_empty_draw"),
+                                    ) {
+                                        Text(
+                                            text = "আঁকুন",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = Color(0xFF0277BD),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Top Floating Scrollable Sub-Toolbar Pill
                     Surface(

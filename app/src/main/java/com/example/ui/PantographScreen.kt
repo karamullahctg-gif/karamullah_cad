@@ -223,8 +223,13 @@ fun PantographScreen(
                     onCameraChanged = { vm.updateCamera(it) },
                 )
 
-                // Empty state card when Map 2 is not yet chosen
-                if (state.step == AppStep.MAP_2 && !state.map2.isLoaded && !state.isLoading) {
+                // Empty state card when Map 1 or Map 2 is not yet chosen
+                val showEmptyCard = !state.isLoading && (
+                    (state.step == AppStep.MAP_1 && !state.map1.isLoaded) ||
+                        (state.step == AppStep.MAP_2 && !state.map2.isLoaded)
+                    )
+                if (showEmptyCard) {
+                    val emptySlot = if (state.step == AppStep.MAP_1) 1 else 2
                     Surface(
                         color = PureWhite,
                         shape = RoundedCornerShape(20.dp),
@@ -254,23 +259,27 @@ fun PantographScreen(
                                 }
                             }
                             Text(
-                                text = "নকশা ২ নির্বাচন করুন",
+                                text = "নকশা ${toBengaliDigits(emptySlot)} নির্বাচন করুন",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = SurveyNavy,
                             )
                             Text(
-                                text = "তুলনা করার জন্য ২য় মৌজা নকশা (PDF বা ছবি) আপলোড করুন। চাইলে হাশিমপুর-৭ দিয়েও টেস্ট করতে পারেন।",
+                                text = if (emptySlot == 1) {
+                                    "শুরু করতে আপনার ১ম মৌজা নকশা (PDF বা পরিষ্কার ছবি) আপলোড করুন।"
+                                } else {
+                                    "তুলনা করার জন্য ২য় মৌজা নকশা (PDF বা পরিষ্কার ছবি) আপলোড করুন।"
+                                },
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                                 color = MutedText,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
-                                    onClick = { vm.openAddMapDialog(slotNumber = 2) },
+                                    onClick = { vm.openAddMapDialog(slotNumber = emptySlot) },
                                     colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
-                                        .testTag("empty_map2_pick_button"),
+                                        .testTag("empty_map${emptySlot}_pick_button"),
                                 ) {
                                     Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -962,7 +971,6 @@ fun PantographScreen(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
             },
-            onLoadHasimpurSample = { vm.loadBundledSampleIntoSlot(targetSlot, focusPlotArea = false) },
         )
     }
 

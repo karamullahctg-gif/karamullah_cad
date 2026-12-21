@@ -148,8 +148,8 @@ data class PlotPlanningUiState(
     val showBearings: Boolean = false,
     val snapEnabled: Boolean = true,
     val defaultRoadWidthFt: Double = 8.0,
-    val plots: List<PlanningPlot> = listOf(defaultSamplePlot()),
-    val originalPlots: List<PlanningPlot> = listOf(defaultSamplePlot()),
+    val plots: List<PlanningPlot> = emptyList(),
+    val originalPlots: List<PlanningPlot> = emptyList(),
     val selectedPlotIndex: Int = 0,
     val selectedTableIds: Set<String> = emptySet(),
     val notes: List<PlanningNote> = emptyList(),
@@ -188,23 +188,4 @@ data class PlotPlanningUiState(
         get() = PlotGeometryEngine.polylineLength(tapePoints)
     val hasAnySelfIntersection: Boolean
         get() = plots.any { PlotGeometryEngine.hasSelfIntersection(it.points) }
-
-    companion object {
-        fun defaultSamplePlot(): PlanningPlot = PlanningPlot(
-            id = "plot_default_1",
-            label = "দাগ ১",
-            subLabel = "দাগ: দাগ ১",
-            colorArgb = PLANNING_FILL_PALETTE[0].first,
-            strokeArgb = PLANNING_FILL_PALETTE[0].second,
-            points = listOf(
-                PlanningPoint(-18.0, -18.0),
-                PlanningPoint(14.0, -8.0),
-                PlanningPoint(21.0, -1.0),
-                PlanningPoint(15.0, 5.0),
-                PlanningPoint(9.0, 4.5),
-                PlanningPoint(-1.5, 19.5),
-                PlanningPoint(-24.0, 2.0),
-            ),
-        )
-    }
 }

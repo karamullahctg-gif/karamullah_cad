@@ -55,9 +55,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-const val BUNDLED_HASIMPUR_ASSET = "21-Hasimpur-7_result_result.pdf"
-const val BUNDLED_HASIMPUR_LABEL = "21-Hasimpur-7_result_result.pdf"
-
 data class PantographUiState(
     val mode: TransformMode = TransformMode.TWO_POINT,
     val step: AppStep = AppStep.MAP_1,
@@ -65,8 +62,7 @@ data class PantographUiState(
         MapLayer(
             id = "map_1",
             slotNumber = 1,
-            fileName = BUNDLED_HASIMPUR_LABEL,
-            bundledAssetName = BUNDLED_HASIMPUR_ASSET,
+            fileName = "",
             colorOption = MapColorOption.RED,
         ),
         MapLayer(
@@ -125,7 +121,6 @@ data class PantographUiState(
     val showScaleDialog: Boolean = false,
     val showQualityReportDialog: Boolean = false,
     val lastPdfExport: HybridPdfExportResult? = null,
-    val autoFocusHasimpurPlot: Boolean = true,
 ) {
     val map1: MapLayer get() = layers.first()
     val map2: MapLayer get() = layers.getOrElse(1) {
@@ -207,51 +202,14 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
     private var pinJob: Job? = null
     val liveCameraBridge = LiveCameraBridge()
 
-    init {
-        loadBundledSampleIntoSlot(slotNumber = 1, focusPlotArea = true)
-    }
-
     fun onViewportChanged(width: Float, height: Float) {
         if (width <= 1f || height <= 1f) return
         val prev = _uiState.value
         if (prev.viewportWidth == width && prev.viewportHeight == height) return
         _uiState.update { state ->
-            var updated = state.copy(viewportWidth = width, viewportHeight = height)
-            // Apply initial crisp zoom onto Hasimpur Sheet 7 plot grid once bitmap & viewport are ready
-            val m1 = updated.map1
-            if (updated.autoFocusHasimpurPlot && m1.isLoaded && !m1.hasInitialCamera) {
-                updated = updated.copy(
-                    layers = updated.layers.map {
-                        if (it.slotNumber == 1) {
-                            it.copy(
-                                camera = computeHasimpurPlotCamera(it.width, it.height, width, height),
-                                hasInitialCamera = true,
-                            )
-                        } else it
-                    },
-                    autoFocusHasimpurPlot = false,
-                )
-            }
-            updated
+            state.copy(viewportWidth = width, viewportHeight = height)
         }
         scheduleHighResTileUpdate(delayMs = 80)
-    }
-
-    private fun computeHasimpurPlotCamera(
-        imgW: Int,
-        imgH: Int,
-        viewW: Float,
-        viewH: Float,
-    ): CameraState {
-        if (imgW <= 0 || imgH <= 0 || viewW <= 1f || viewH <= 1f) return CameraState()
-        val fitScale = minOf(viewW / imgW, viewH / imgH)
-        // Frame the crisp plot grid (upper-right plot cluster of Hasimpur Sheet 7) clearly
-        val targetScale = fitScale * 4.4f
-        val targetImgX = imgW * 0.655f
-        val targetImgY = imgH * 0.258f
-        val offsetX = (imgW / 2f - targetImgX) * targetScale
-        val offsetY = (imgH / 2f - targetImgY) * targetScale
-        return CameraState(scale = targetScale, offsetX = offsetX, offsetY = offsetY)
     }
 
     private fun computeFitCamera(imgW: Int, imgH: Int, viewW: Float, viewH: Float): CameraState {
@@ -410,43 +368,6 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun loadBundledSampleIntoSlot(slotNumber: Int, focusPlotArea: Boolean = false) {
-        val chosenScale = _uiState.value.pendingPickerScale
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(isLoading = true, loadingMessage = "হাশিমপুর-৭ নকশা পরিষ্কার করা হচ্ছে...", errorMessage = null)
-            }
-            try {
-                val context = getApplication<Application>()
-                val layerColor = _uiState.value.layers.firstOrNull { it.slotNumber == slotNumber }?.colorOption
-                    ?: if (slotNumber == 2) MapColorOption.BLUE else MapColorOption.RED
-                val settings = _uiState.value.inkSettings
-                val (loaded, tinted) = withContext(Dispatchers.Default) {
-                    val src = MapImageProcessor.loadFromAssetPdf(context, BUNDLED_HASIMPUR_ASSET, pageIndex = 0)
-                    val tint = MapImageProcessor.extractTintedInkBitmap(src.bitmap, layerColor, settings)
-                    src to tint
-                }
-                applyLoadedBitmapToSlot(
-                    slotNumber = slotNumber,
-                    fileName = BUNDLED_HASIMPUR_LABEL,
-                    sourceUri = null,
-                    bundledAssetName = BUNDLED_HASIMPUR_ASSET,
-                    loaded = loaded,
-                    tintedBitmap = tinted,
-                    selectedScale = chosenScale,
-                    focusHasimpurPlot = focusPlotArea && slotNumber == 1,
-                )
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = "নকশা লোড করতে সমস্যা হয়েছে: ${e.localizedMessage ?: "অজানা ত্রুটি"}",
-                    )
-                }
-            }
-        }
-    }
-
     fun loadUriIntoSlot(slotNumber: Int, uri: Uri) {
         val chosenScale = _uiState.value.pendingPickerScale
         viewModelScope.launch {
@@ -480,7 +401,6 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
                     loaded = loaded,
                     tintedBitmap = tinted,
                     selectedScale = chosenScale,
-                    focusHasimpurPlot = false,
                 )
             } catch (e: Exception) {
                 _uiState.update {
@@ -501,17 +421,12 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
         loaded: MapImageProcessor.LoadedMapSource,
         tintedBitmap: Bitmap,
         selectedScale: Float,
-        focusHasimpurPlot: Boolean,
     ) {
         _uiState.update { state ->
             val vw = state.viewportWidth
             val vh = state.viewportHeight
             val cam = if (vw > 1f && vh > 1f) {
-                if (focusHasimpurPlot) {
-                    computeHasimpurPlotCamera(tintedBitmap.width, tintedBitmap.height, vw, vh)
-                } else {
-                    computeFitCamera(tintedBitmap.width, tintedBitmap.height, vw, vh)
-                }
+                computeFitCamera(tintedBitmap.width, tintedBitmap.height, vw, vh)
             } else CameraState()
 
             val existing = state.layers.any { it.slotNumber == slotNumber }
@@ -571,7 +486,6 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
                 autoMatchConfidence = null,
                 isLoading = false,
                 errorMessage = null,
-                autoFocusHasimpurPlot = focusHasimpurPlot && !(vw > 1f && vh > 1f),
             )
             val willAutoMatch = slotNumber == 2 && state.autoMatchAfterLoad
             val smartCam = if (slotNumber == 2 && !willAutoMatch && draftState.map1.points.isNotEmpty()) {

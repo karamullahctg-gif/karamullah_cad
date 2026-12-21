@@ -382,7 +382,6 @@ fun PickSheetSourceDialog(
     onSelectScale: (Float) -> Unit = {},
     onPickPdf: () -> Unit,
     onPickImage: () -> Unit,
-    onLoadSample: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -448,15 +447,6 @@ fun PickSheetSourceDialog(
                     iconTint = MapGreen,
                     onClick = onPickImage,
                     testTag = "source_pick_image",
-                )
-                SourceOptionRow(
-                    icon = Icons.Filled.Layers,
-                    title = "হাশিমপুর-৭ নমুনা",
-                    subtitle = "অ্যাপে থাকা নমুনা PDF দিয়ে টেস্ট করুন",
-                    containerColor = SoftCanvasTint,
-                    iconTint = BodyInk,
-                    onClick = onLoadSample,
-                    testTag = "source_pick_sample",
                 )
             }
         },
