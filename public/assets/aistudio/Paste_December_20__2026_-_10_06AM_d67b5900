@@ -1,0 +1,552 @@
+package com.advkaramullah.diary.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.advkaramullah.diary.ui.utils.DarkNavy
+import com.advkaramullah.diary.ui.utils.toBengaliNumerals
+
+@Composable
+fun PantagraphBottomControls(
+    isFullScreenMode: Boolean,
+    activeStepTab: Int,
+    isAligned: Boolean,
+    opacityPercent: Float,
+    cleanStrength: Float,
+    hasMap1: Boolean,
+    hasMap2: Boolean,
+    map1Color: PantagraphLineColor,
+    map2Color: PantagraphLineColor,
+    viewMode: PantagraphViewMode,
+    isCrosshairEnabled: Boolean,
+    showMap1ColorMenu: Boolean,
+    showMap2ColorMenu: Boolean,
+    showViewModeMenu: Boolean,
+    isBn: Boolean,
+    onOpacityChange: (Float) -> Unit,
+    onCleanStrengthChange: (Float) -> Unit,
+    onOpenReportPreview: () -> Unit,
+    onToggleMap1ColorMenu: (Boolean) -> Unit,
+    onSelectMap1Color: (PantagraphLineColor) -> Unit,
+    onToggleMap2ColorMenu: (Boolean) -> Unit,
+    onSelectMap2Color: (PantagraphLineColor) -> Unit,
+    onToggleViewModeMenu: (Boolean) -> Unit,
+    onSelectViewMode: (PantagraphViewMode) -> Unit,
+    onToggleCrosshair: () -> Unit
+) {
+    AnimatedVisibility(!isFullScreenMode) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color.White,
+            shadowElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (activeStepTab == 3) {
+                    // Dark/Gold Generate Report Button above Opacity Slider
+                    if (isAligned) {
+                        Surface(
+                            onClick = onOpenReportPreview,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = DarkNavy,
+                            shadowElevation = 2.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(imageVector = Icons.Default.Description, contentDescription = null, tint = Color(0xFFFFD54F), modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isBn) "বর্তমান স্ক্রিন ভিউয়ের রিপোর্ট তৈরি করুন" else "Generate Report of Current Screen View",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    // Opacity Slider Bar (Tab 3 Only)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(text = if (isBn) "নকশা ১" else "Map 1", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
+                        Slider(
+                            value = opacityPercent,
+                            onValueChange = onOpacityChange,
+                            valueRange = 0f..100f,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                        )
+                        Text(
+                            text = if (isBn) "নকশা ২ ${toBengaliNumerals(opacityPercent.toInt())}%" else "Map 2 ${opacityPercent.toInt()}%",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1E88E5)
+                        )
+                    }
+                } else if ((activeStepTab == 1 && hasMap1) || (activeStepTab == 2 && hasMap2)) {
+                    // Map Clean Strength Slider Bar with debounced onValueChangeFinished
+                    var localCleanVal by remember(cleanStrength) { mutableFloatStateOf(cleanStrength) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(text = if (isBn) "ক্লিন মাত্রা" else "Clean", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DarkNavy)
+                        Slider(
+                            value = localCleanVal,
+                            onValueChange = { localCleanVal = it },
+                            onValueChangeFinished = { onCleanStrengthChange(localCleanVal) },
+                            valueRange = 0.2f..0.9f,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                        )
+                        Text(
+                            text = if (isBn) "${toBengaliNumerals((localCleanVal * 100).toInt())}%" else "${(localCleanVal * 100).toInt()}%",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkNavy
+                        )
+                    }
+                }
+
+                // Bottom Controls Row (Color 1, Color 2, View Mode / Crosshair)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Map 1 Color Dropdown
+                    Box(modifier = Modifier.weight(1f)) {
+                        Surface(
+                            onClick = { onToggleMap1ColorMenu(true) },
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xFFFFEBEE),
+                            border = BorderStroke(1.dp, Color(0xFFFFCDD2))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isBn) "● দাগ ১: ${map1Color.labelBn}" else "● Line 1: ${map1Color.labelEn}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = map1Color.color
+                                )
+                                Icon(imageVector = Icons.Default.ArrowDropDown, contentDescription = null, tint = DarkNavy, modifier = Modifier.size(16.dp))
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showMap1ColorMenu,
+                            onDismissRequest = { onToggleMap1ColorMenu(false) }
+                        ) {
+                            PantagraphLineColor.entries.forEach { clr ->
+                                val isSelected = map1Color == clr
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "● ${if (isBn) clr.labelBn else clr.labelEn}",
+                                                color = if (clr == PantagraphLineColor.ORIGINAL) Color.Gray else clr.color,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                            if (isSelected) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(text = "✓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DarkNavy)
+                                            }
+                                        }
+                                    },
+                                    onClick = { onSelectMap1Color(clr) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Map 2 Color Dropdown
+                    Box(modifier = Modifier.weight(1f)) {
+                        Surface(
+                            onClick = { onToggleMap2ColorMenu(true) },
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xFFE3F2FD),
+                            border = BorderStroke(1.dp, Color(0xFFBBDEFB))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isBn) "● দাগ ২: ${map2Color.labelBn}" else "● Line 2: ${map2Color.labelEn}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = map2Color.color
+                                )
+                                Icon(imageVector = Icons.Default.ArrowDropDown, contentDescription = null, tint = DarkNavy, modifier = Modifier.size(16.dp))
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showMap2ColorMenu,
+                            onDismissRequest = { onToggleMap2ColorMenu(false) }
+                        ) {
+                            PantagraphLineColor.entries.forEach { clr ->
+                                val isSelected = map2Color == clr
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "● ${if (isBn) clr.labelBn else clr.labelEn}",
+                                                color = if (clr == PantagraphLineColor.ORIGINAL) Color.Gray else clr.color,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                            if (isSelected) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(text = "✓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DarkNavy)
+                                            }
+                                        }
+                                    },
+                                    onClick = { onSelectMap2Color(clr) }
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeStepTab == 3) {
+                        // View Mode Dropdown (Tab 3 Only)
+                        Box(modifier = Modifier.weight(1.1f)) {
+                            Surface(
+                                onClick = { onToggleViewModeMenu(true) },
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color(0xFFF3E5F5),
+                                border = BorderStroke(1.dp, Color(0xFFE1BEE7))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = when (viewMode) {
+                                            PantagraphViewMode.SUPERIMPOSE -> if (isBn) "❖ সুপারইম্পোজ" else "❖ Superimpose"
+                                            PantagraphViewMode.SPLIT_CURTAIN -> if (isBn) "▤ পর্দা / স্প্লিট" else "▤ Curtain / Split"
+                                            PantagraphViewMode.MAP_1_ONLY -> if (isBn) "1️⃣ শুধু নকশা ১" else "1️⃣ Map 1 Only"
+                                            PantagraphViewMode.MAP_2_ONLY -> if (isBn) "2️⃣ শুধু নকশা ২" else "2️⃣ Map 2 Only"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF7B1FA2)
+                                    )
+                                    Icon(imageVector = Icons.Default.ArrowDropDown, contentDescription = null, tint = DarkNavy, modifier = Modifier.size(16.dp))
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = showViewModeMenu,
+                                onDismissRequest = { onToggleViewModeMenu(false) }
+                            ) {
+                                val modes = listOf(
+                                    PantagraphViewMode.SUPERIMPOSE to (if (isBn) "❖ সুপারইম্পোজ" else "❖ Superimpose"),
+                                    PantagraphViewMode.SPLIT_CURTAIN to (if (isBn) "▤ পর্দা / স্প্লিট" else "▤ Curtain / Split"),
+                                    PantagraphViewMode.MAP_1_ONLY to (if (isBn) "1️⃣ শুধু নকশা ১" else "1️⃣ Map 1 Only"),
+                                    PantagraphViewMode.MAP_2_ONLY to (if (isBn) "2️⃣ শুধু নকশা ২" else "2️⃣ Map 2 Only")
+                                )
+                                modes.forEach { (mode, label) ->
+                                    val isSelected = viewMode == mode
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(text = label, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
+                                                if (isSelected) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(text = "✓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7B1FA2))
+                                                }
+                                            }
+                                        },
+                                        onClick = { onSelectViewMode(mode) }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // Crosshair Toggle Chip (Tabs 1 & 2)
+                        Surface(
+                            onClick = onToggleCrosshair,
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (isCrosshairEnabled) Color(0xFFE8F5E9) else Color(0xFFEEEEEE),
+                            border = BorderStroke(1.dp, if (isCrosshairEnabled) Color(0xFFA5D6A7) else Color(0xFFE0E0E0)),
+                            modifier = Modifier.weight(1.1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (isCrosshairEnabled) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (isCrosshairEnabled) Color(0xFF2E7D32) else Color.Gray,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isBn) "ক্রসহেয়ার" else "Crosshair",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isCrosshairEnabled) Color(0xFF2E7D32) else Color.Gray
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PantagraphProcessingLoaderDialog(
+    isProcessingMap1: Boolean,
+    isProcessingMap2: Boolean,
+    isBn: Boolean
+) {
+    if (isProcessingMap1 || isProcessingMap2) {
+        Dialog(onDismissRequest = {}) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                shadowElevation = 8.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    CircularProgressIndicator(color = DarkNavy, modifier = Modifier.size(24.dp))
+                    Text(
+                        text = if (isProcessingMap1) (if (isBn) "১ নকশা প্রসেস করা হচ্ছে..." else "Processing Map 1...") else (if (isBn) "২ নকশা প্রসেস করা হচ্ছে..." else "Processing Map 2..."),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkNavy
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PantagraphReportPreviewModal(
+    showModal: Boolean,
+    isZoomViewSelected: Boolean,
+    isBn: Boolean,
+    onDismiss: () -> Unit,
+    onSelectZoomView: (Boolean) -> Unit,
+    onOpenMetadataDialog: () -> Unit
+) {
+    if (showModal) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isBn) "PDF রিপোর্ট প্রিভিউ" else "PDF Report Preview",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkNavy
+                    )
+                    IconButton(onClick = onOpenMetadataDialog) {
+                        Icon(imageVector = Icons.Default.Edit, contentDescription = "Edit Info", tint = DarkNavy)
+                    }
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = { onSelectZoomView(true) },
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (isZoomViewSelected) Color(0xFFE8F5E9) else Color(0xFFEEEEEE),
+                            border = BorderStroke(1.dp, if (isZoomViewSelected) Color(0xFFA5D6A7) else Color(0xFFE0E0E0)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                Text(
+                                    text = if (isBn) "✓ অন-স্ক্রিন জুম দৃশ্য" else "On-Screen Zoom View",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isZoomViewSelected) Color(0xFF2E7D32) else Color.Gray
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { onSelectZoomView(false) },
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (!isZoomViewSelected) Color(0xFFE8F5E9) else Color(0xFFEEEEEE),
+                            border = BorderStroke(1.dp, if (!isZoomViewSelected) Color(0xFFA5D6A7) else Color(0xFFE0E0E0)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                Text(
+                                    text = if (isBn) "সম্পূর্ণ নকশা" else "Full Map View",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (!isZoomViewSelected) Color(0xFF2E7D32) else Color.Gray
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (isBn) "উভয় নকশার সমন্বয়ে প্রিন্ট-রেডি A4 সাইজের প্যান্টাগ্রাফ রিপোর্ট জেনারেট করা হবে।" else "Print-ready A4 Pantagraph survey report will be generated.",
+                        fontSize = 12.sp,
+                        color = Color.Gray
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onOpenMetadataDialog()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkNavy)
+                ) {
+                    Text(text = if (isBn) "তথ্য এডিট ও ডাউনলোড" else "Edit Info & Download", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(text = if (isBn) "বন্ধ করুন" else "Close", color = Color.Gray)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun PantagraphPdfMetadataDialog(
+    showDialog: Boolean,
+    surveyMouzaName: String,
+    surveyJlNo: String,
+    surveyUpazilaDistrict: String,
+    surveyorName: String,
+    surveyNotes: String,
+    isBn: Boolean,
+    onDismiss: () -> Unit,
+    onUpdateMouzaName: (String) -> Unit,
+    onUpdateJlNo: (String) -> Unit,
+    onUpdateUpazilaDistrict: (String) -> Unit,
+    onUpdateSurveyorName: (String) -> Unit,
+    onUpdateNotes: (String) -> Unit,
+    onConfirmGeneratePdf: () -> Unit
+) {
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = {
+                Text(
+                    text = if (isBn) "জরিপ ও প্যান্টাগ্রাফ তথ্য পূরণ করুন" else "Fill Survey & Pantagraph Info",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DarkNavy
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = surveyMouzaName,
+                        onValueChange = onUpdateMouzaName,
+                        label = { Text(if (isBn) "মৌজার নাম" else "Mouza Name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = surveyJlNo,
+                        onValueChange = onUpdateJlNo,
+                        label = { Text(if (isBn) "জে.এল. নং" else "J.L. No.") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = surveyUpazilaDistrict,
+                        onValueChange = onUpdateUpazilaDistrict,
+                        label = { Text(if (isBn) "উপজেলা / জেলা" else "Upazila / District") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = surveyorName,
+                        onValueChange = onUpdateSurveyorName,
+                        label = { Text(if (isBn) "সার্ভেয়ার / আইনজীবীর নাম" else "Surveyor / Advocate Name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = surveyNotes,
+                        onValueChange = onUpdateNotes,
+                        label = { Text(if (isBn) "বিশেষ মন্তব্য (ঐচ্ছিক)" else "Notes (Optional)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onConfirmGeneratePdf()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkNavy)
+                ) {
+                    Text(text = if (isBn) "সংরক্ষণ ও আপডেট (PDF)" else "Save & Update PDF", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(text = if (isBn) "বাতিল" else "Cancel", color = Color.Gray)
+                }
+            }
+        )
+    }
+}

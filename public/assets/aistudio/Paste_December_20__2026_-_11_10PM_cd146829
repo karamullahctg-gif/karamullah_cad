@@ -1,0 +1,2456 @@
+package com.advkaramullah.diary.pantograph.ui
+
+import android.app.Application
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.net.Uri
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.advkaramullah.diary.pantograph.data.GeneratedReportResult
+import com.advkaramullah.diary.pantograph.data.HybridPdfExportResult
+import com.advkaramullah.diary.pantograph.data.HybridPdfExporter
+import com.advkaramullah.diary.pantograph.data.MapExportHelper
+import com.advkaramullah.diary.pantograph.data.OriginalResolutionExporter
+import com.advkaramullah.diary.pantograph.data.ReportViewScope
+import com.advkaramullah.diary.pantograph.data.SessionHistoryRepository
+import com.advkaramullah.diary.pantograph.data.SurveyReportGenerator
+import com.advkaramullah.diary.pantograph.data.SurveyReportMetadata
+import com.advkaramullah.diary.pantograph.model.AlignRelationHint
+import com.advkaramullah.diary.pantograph.model.AppStep
+import com.advkaramullah.diary.pantograph.model.CameraState
+import com.advkaramullah.diary.pantograph.model.CropRegionData
+import com.advkaramullah.diary.pantograph.model.FineTuneAdjust
+import com.advkaramullah.diary.pantograph.model.FineTunePrecision
+import com.advkaramullah.diary.pantograph.model.HighResTile
+import com.advkaramullah.diary.pantograph.model.InkSettings
+import com.advkaramullah.diary.pantograph.model.MapColorOption
+import com.advkaramullah.diary.pantograph.model.MapLayer
+import com.advkaramullah.diary.pantograph.model.MapPlacementOption
+import com.advkaramullah.diary.pantograph.model.PointFData
+import com.advkaramullah.diary.pantograph.model.SavedSession
+import com.advkaramullah.diary.pantograph.model.TransformMode
+import com.advkaramullah.diary.pantograph.model.formatMouzaScaleShort
+import com.advkaramullah.diary.pantograph.model.toBengaliDigits
+import com.advkaramullah.diary.pantograph.processing.AutoPantographMatcher
+import com.advkaramullah.diary.pantograph.processing.ChainAlignmentHelper
+import com.advkaramullah.diary.pantograph.processing.LensDistortionCorrector
+import com.advkaramullah.diary.pantograph.processing.MapImageProcessor
+import com.advkaramullah.diary.pantograph.processing.MeasureMode
+import com.advkaramullah.diary.pantograph.processing.MeasurementResult
+import com.advkaramullah.diary.pantograph.processing.MouzaScaleDetector
+import com.advkaramullah.diary.pantograph.processing.PantographTransform
+import com.advkaramullah.diary.pantograph.processing.SubPixelCornerSnapper
+import com.advkaramullah.diary.pantograph.processing.SurveyMeasurementCalculator
+import com.advkaramullah.diary.pantograph.ui.components.LiveCameraBridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+const val BUNDLED_HASIMPUR_ASSET = "21-Hasimpur-7_result_result.pdf"
+const val BUNDLED_HASIMPUR_LABEL = "21-Hasimpur-7_result_result.pdf"
+
+data class PantographUiState(
+    val mode: TransformMode = TransformMode.TWO_POINT,
+    val step: AppStep = AppStep.MAP_1,
+    val layers: List<MapLayer> = listOf(
+        MapLayer(
+            id = "map_1",
+            slotNumber = 1,
+            fileName = "",
+            bundledAssetName = null,
+            colorOption = MapColorOption.RED,
+        ),
+        MapLayer(
+            id = "map_2",
+            slotNumber = 2,
+            fileName = "",
+            colorOption = MapColorOption.BLUE,
+        ),
+    ),
+    val inkSettings: InkSettings = InkSettings(),
+    val pantographCamera: CameraState = CameraState(),
+    val hasPantographCamera: Boolean = false,
+    val highResTile: HighResTile? = null,
+    val secondaryHighResTile: HighResTile? = null,
+    val isRenderingHdTile: Boolean = false,
+    val autoMatchSummary: String? = null,
+    val autoMatchConfidence: Int? = null,
+    val autoMatchAfterLoad: Boolean = false,
+    val alignHint: AlignRelationHint = AlignRelationHint.OVERLAP,
+    val cornerSnapEnabled: Boolean = false,
+    val rubberSheetEnabled: Boolean = false,
+    val ransacProtectionEnabled: Boolean = true,
+    val measureModeEnabled: Boolean = false,
+    val measureMode: MeasureMode = MeasureMode.DISTANCE,
+    val measureVertices: List<PointFData> = emptyList(),
+    val map1PinZooms: List<Float> = emptyList(),
+    val fineTune: FineTuneAdjust = FineTuneAdjust(),
+    val fineTunePrecision: FineTunePrecision = FineTunePrecision.FINE,
+    val splitFineTuneScale: Boolean = false,
+    val isLoading: Boolean = false,
+    val loadingMessage: String = "নকশা প্রস্তুত হচ্ছে...",
+    val errorMessage: String? = null,
+    val statusMessage: String? = null,
+    val history: List<SavedSession> = emptyList(),
+    val viewportWidth: Float = 0f,
+    val viewportHeight: Float = 0f,
+    val pendingPickerSlot: Int? = null,
+    val activeColorSheetSlot: Int? = null,
+    val showAddMapDialog: Boolean = false,
+    val showHistoryDialog: Boolean = false,
+    val showHelpDialog: Boolean = false,
+    val showInkSheet: Boolean = false,
+    val showFineTuneSheet: Boolean = false,
+    val isFullScreenCanvas: Boolean = false,
+    val crossfadeBalance: Float = 0.5f,
+    val cropModeEnabled: Boolean = false,
+    val cropHideOutside: Boolean = false,
+    val cropRegionBase: CropRegionData? = null,
+    val showReportDialog: Boolean = false,
+    val showExportSheet: Boolean = false,
+    val reportScope: ReportViewScope = ReportViewScope.FULL_MAP,
+    val reportMetadata: SurveyReportMetadata = SurveyReportMetadata(),
+    val reportResult: GeneratedReportResult? = null,
+    val isGeneratingReport: Boolean = false,
+    val showScaleDialog: Boolean = false,
+    val showQualityReportDialog: Boolean = false,
+    val setupDialogSlot: Int? = null,
+    val activeEditTargetSlot: Int = 2,
+    val placementDialogSlot: Int? = null,
+    val lastPdfExport: HybridPdfExportResult? = null,
+    val autoFocusHasimpurPlot: Boolean = false,
+) {
+    val map1: MapLayer get() = layers.first()
+    val map2: MapLayer get() = layers.getOrElse(1) {
+        MapLayer(id = "map_2", slotNumber = 2, fileName = "", colorOption = MapColorOption.BLUE)
+    }
+    val extraLayers: List<MapLayer> get() = if (layers.size > 2) layers.drop(2) else emptyList()
+
+    val activeTargetLayer: MapLayer
+        get() = layers.firstOrNull { it.slotNumber == activeEditTargetSlot && it.slotNumber >= 2 } ?: map2
+
+    val activeAnchorLayer: MapLayer
+        get() = layers.firstOrNull {
+            it.slotNumber == activeTargetLayer.anchorSlot && it.slotNumber != activeTargetLayer.slotNumber
+        } ?: map1
+
+    val activeAnchorDisplayPoints: List<PointFData>
+        get() = if (activeTargetLayer.slotNumber == 2) map1.points else activeTargetLayer.anchorPoints
+
+    val activeEditMode: TransformMode
+        get() = if (activeTargetLayer.slotNumber == 2) mode else activeTargetLayer.alignMode
+
+    val activeLayerForSingleView: MapLayer
+        get() = if (step == AppStep.MAP_2) activeTargetLayer else activeAnchorLayer
+
+    val alignmentReady: Boolean
+        get() = map1.isLoaded &&
+            map2.isLoaded &&
+            map1.points.size >= mode.pointCount &&
+            map2.points.size >= mode.pointCount
+
+    val alignmentMetrics: PantographTransform.AlignmentMetrics?
+        get() = PantographTransform.computeMetrics(map2.points, map1.points, mode)
+
+    val qualityReport: PantographTransform.AlignmentQualityReport?
+        get() = PantographTransform.computeQualityReport(
+            srcPoints = map2.points,
+            dstPoints = map1.points,
+            mode = mode,
+            fineTune = fineTune,
+            map1ScaleInchesPerMile = map1.scaleInchesPerMile,
+            map1PdfWidthPt = map1.pdfPageWidthPt,
+            map1WidthPx = map1.width,
+            map1HeightPx = map1.height,
+            rubberSheetEnabled = rubberSheetEnabled,
+            ransacProtectionEnabled = ransacProtectionEnabled,
+        )
+
+    val activeMeasureLayer: MapLayer
+        get() = if (step == AppStep.MAP_2) map2 else map1
+
+    val activeMeasureFeetPerBasePx: Float?
+        get() = SurveyMeasurementCalculator.computeFeetPerBasePx(
+            scaleInchesPerMile = activeMeasureLayer.scaleInchesPerMile,
+            pdfPageWidthPt = activeMeasureLayer.pdfPageWidthPt,
+            baseWidthPx = activeMeasureLayer.width,
+        )
+
+    val measurementResult: MeasurementResult
+        get() = SurveyMeasurementCalculator.calculate(
+            vertices = measureVertices,
+            mode = measureMode,
+            feetPerBasePx = activeMeasureFeetPerBasePx,
+        )
+
+    val liveMeasurePreviewText: String?
+        get() {
+            if (!measureModeEnabled || measureVertices.isEmpty() || !activeMeasureLayer.isLoaded) return null
+            val cam = if (step == AppStep.PANTOGRAPH) pantographCamera else activeMeasureLayer.camera
+            val curPt = PantographTransform.screenCenterToImagePoint(
+                imgW = activeMeasureLayer.width,
+                imgH = activeMeasureLayer.height,
+                scale = cam.scale,
+                offsetX = cam.offsetX,
+                offsetY = cam.offsetY,
+            )
+            val last = measureVertices.last()
+            val dPx = hypot(curPt.x - last.x, curPt.y - last.y)
+            return SurveyMeasurementCalculator.formatEdgeLabel(dPx, activeMeasureFeetPerBasePx)
+        }
+}
+
+class PantographViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val historyRepo = SessionHistoryRepository(application)
+    private val _uiState = MutableStateFlow(
+        PantographUiState(history = historyRepo.loadAll())
+    )
+    val uiState: StateFlow<PantographUiState> = _uiState.asStateFlow()
+
+    private var reprocessJob: Job? = null
+    private var tileJob: Job? = null
+    private var lensJob: Job? = null
+    private var pinJob: Job? = null
+    private val scaleOcrJobs = mutableMapOf<Int, Job>()
+    val liveCameraBridge = LiveCameraBridge()
+
+    init {
+        _uiState.update { it.copy(pendingPickerSlot = 1, showAddMapDialog = true) }
+    }
+
+    fun onViewportChanged(width: Float, height: Float) {
+        if (width <= 1f || height <= 1f) return
+        val prev = _uiState.value
+        if (prev.viewportWidth == width && prev.viewportHeight == height) return
+        _uiState.update { state ->
+            var updated = state.copy(viewportWidth = width, viewportHeight = height)
+            // Apply initial crisp zoom onto Hasimpur Sheet 7 plot grid once bitmap & viewport are ready
+            val m1 = updated.map1
+            if (updated.autoFocusHasimpurPlot && m1.isLoaded && !m1.hasInitialCamera) {
+                updated = updated.copy(
+                    layers = updated.layers.map {
+                        if (it.slotNumber == 1) {
+                            it.copy(
+                                camera = computeHasimpurPlotCamera(it.width, it.height, width, height),
+                                hasInitialCamera = true,
+                            )
+                        } else it
+                    },
+                    autoFocusHasimpurPlot = false,
+                )
+            }
+            updated
+        }
+        scheduleHighResTileUpdate(delayMs = 80)
+    }
+
+    private fun computeHasimpurPlotCamera(
+        imgW: Int,
+        imgH: Int,
+        viewW: Float,
+        viewH: Float,
+    ): CameraState {
+        if (imgW <= 0 || imgH <= 0 || viewW <= 1f || viewH <= 1f) return CameraState()
+        val fitScale = minOf(viewW / imgW, viewH / imgH)
+        // Frame the crisp plot grid (upper-right plot cluster of Hasimpur Sheet 7) clearly
+        val targetScale = fitScale * 4.4f
+        val targetImgX = imgW * 0.655f
+        val targetImgY = imgH * 0.258f
+        val offsetX = (imgW / 2f - targetImgX) * targetScale
+        val offsetY = (imgH / 2f - targetImgY) * targetScale
+        return CameraState(scale = targetScale, offsetX = offsetX, offsetY = offsetY)
+    }
+
+    private fun computeFitCamera(imgW: Int, imgH: Int, viewW: Float, viewH: Float): CameraState {
+        if (imgW <= 0 || imgH <= 0 || viewW <= 1f || viewH <= 1f) return CameraState()
+        val fitScale = minOf(viewW / imgW, viewH / imgH) * 0.96f
+        return CameraState(scale = fitScale, offsetX = 0f, offsetY = 0f)
+    }
+
+    private fun computeCameraToTargetImagePoint(
+        targetX: Float,
+        targetY: Float,
+        scale: Float,
+        imgW: Int,
+        imgH: Int,
+    ): CameraState {
+        val offsetX = (imgW / 2f - targetX) * scale
+        val offsetY = (imgH / 2f - targetY) * scale
+        return CameraState(scale = scale, offsetX = offsetX, offsetY = offsetY)
+    }
+
+    private fun computeSmartFocusCameraForMap2(
+        state: PantographUiState,
+        nextPointIndex: Int,
+    ): CameraState? {
+        val m1 = state.map1
+        val m2 = state.map2
+        val vw = state.viewportWidth
+        val vh = state.viewportHeight
+        if (!m1.isLoaded || !m2.isLoaded || vw <= 1f || vh <= 1f) return null
+        val m1W = m1.width.toFloat()
+        val m1H = m1.height.toFloat()
+        val m2W = m2.width.toFloat()
+        val m2H = m2.height.toFloat()
+        if (m1W <= 0f || m1H <= 0f || m2W <= 0f || m2H <= 0f) return null
+        if (nextPointIndex < 0 || nextPointIndex >= m1.points.size) return null
+
+        val fit1 = minOf(vw / m1W, vh / m1H)
+        val fit2 = minOf(vw / m2W, vh / m2H)
+        val recordedZoom = state.map1PinZooms.getOrNull(nextPointIndex)
+        val desiredScale = if (recordedZoom != null && fit1 > 0.0001f) {
+            fit2 * (recordedZoom / fit1).coerceIn(2.0f, 18.0f)
+        } else {
+            fit2 * 4.2f
+        }
+        val minScale = (fit2 * 0.45f).coerceAtLeast(0.08f)
+        val maxScale = (fit2 * 60f).coerceAtLeast(24f)
+        val targetScale = desiredScale.coerceIn(minScale, maxScale)
+
+        val targetXY: Pair<Float, Float> = if (nextPointIndex == 0) {
+            val p1 = m1.points[0]
+            val u = (p1.x / m1W).coerceIn(0f, 1f)
+            val v = (p1.y / m1H).coerceIn(0f, 1f)
+            if (state.alignHint == AlignRelationHint.OVERLAP) {
+                (u * m2W) to (v * m2H)
+            } else {
+                // Mirror across the nearest sheet boundary for adjacent mouza sheets
+                val minHoriz = minOf(u, 1f - u)
+                val minVert = minOf(v, 1f - v)
+                if (minHoriz <= minVert) {
+                    ((1f - u) * m2W) to (v * m2H)
+                } else {
+                    (u * m2W) to ((1f - v) * m2H)
+                }
+            }
+        } else {
+            val predictedBySimilarity = if (nextPointIndex >= 2 && m1.points.size >= 2 && m2.points.size >= 2) {
+                val matrix = PantographTransform.buildAlignmentMatrix(
+                    srcPoints = m1.points.take(2),
+                    dstPoints = m2.points.take(2),
+                    mode = TransformMode.TWO_POINT,
+                )
+                if (matrix != null) {
+                    val srcPt = m1.points[nextPointIndex]
+                    val pts = floatArrayOf(srcPt.x, srcPt.y)
+                    matrix.mapPoints(pts)
+                    pts[0] to pts[1]
+                } else null
+            } else null
+
+            predictedBySimilarity ?: run {
+                val m1p0 = m1.points[0]
+                val m1pN = m1.points[nextPointIndex]
+                val m2p0 = m2.points.firstOrNull() ?: return null
+                val m1InPerPx = if (m1.isPdf && m1.pdfPageWidthPt > 0f && m1.pdfPageHeightPt > 0f && m1.width > 0 && m1.height > 0) {
+                    (((m1.pdfPageWidthPt / 72f) / m1.width.toFloat()) + ((m1.pdfPageHeightPt / 72f) / m1.height.toFloat())) * 0.5f
+                } else null
+                val m2InPerPx = if (m2.isPdf && m2.pdfPageWidthPt > 0f && m2.pdfPageHeightPt > 0f && m2.width > 0 && m2.height > 0) {
+                    (((m2.pdfPageWidthPt / 72f) / m2.width.toFloat()) + ((m2.pdfPageHeightPt / 72f) / m2.height.toFloat())) * 0.5f
+                } else null
+                val avgRatio = if (m1InPerPx != null && m2InPerPx != null && m1InPerPx > 0f) {
+                    m1InPerPx / m2InPerPx
+                } else {
+                    ((m2W / m1W) + (m2H / m1H)) * 0.5f
+                }
+                val physicalScaleFactor = if (
+                    m1.scaleInchesPerMile != null && m1.scaleInchesPerMile > 0f &&
+                    m2.scaleInchesPerMile != null && m2.scaleInchesPerMile > 0f
+                ) {
+                    (m2.scaleInchesPerMile / m1.scaleInchesPerMile).coerceIn(0.25f, 4.0f)
+                } else 1f
+                val tx = m2p0.x + (m1pN.x - m1p0.x) * avgRatio * physicalScaleFactor
+                val ty = m2p0.y + (m1pN.y - m1p0.y) * avgRatio * physicalScaleFactor
+                tx to ty
+            }
+        }
+
+        val clampedX = targetXY.first.coerceIn(0f, m2W)
+        val clampedY = targetXY.second.coerceIn(0f, m2H)
+        return computeCameraToTargetImagePoint(clampedX, clampedY, targetScale, m2.width, m2.height)
+    }
+
+    fun toggleAlignHint() {
+        var shouldRefreshTile = false
+        _uiState.update { state ->
+            val nextHint = if (state.alignHint == AlignRelationHint.OVERLAP) {
+                AlignRelationHint.ADJACENT
+            } else {
+                AlignRelationHint.OVERLAP
+            }
+            var updated = state.copy(alignHint = nextHint)
+            val shouldRefocus = updated.step == AppStep.MAP_2 &&
+                updated.map2.isLoaded &&
+                updated.map2.points.isEmpty() &&
+                updated.map1.points.isNotEmpty()
+            val statusMsg = if (shouldRefocus) {
+                val cam = computeSmartFocusCameraForMap2(updated, 0)
+                if (cam != null) {
+                    updated = updated.copy(
+                        layers = updated.layers.map {
+                            if (it.slotNumber == 2) it.copy(camera = cam, hasInitialCamera = true) else it
+                        },
+                        highResTile = null,
+                    )
+                    shouldRefreshTile = true
+                }
+                if (nextHint == AlignRelationHint.OVERLAP) {
+                    "ওভারল্যাপ মোড: একই জায়গায় নেওয়া হয়েছে"
+                } else {
+                    "পাশের সিট মোড: বিপরীত সীমানায় নেওয়া হয়েছে"
+                }
+            } else {
+                if (nextHint == AlignRelationHint.OVERLAP) {
+                    "স্মার্ট ফোকাস: ওভারল্যাপ (একই এলাকা)"
+                } else {
+                    "স্মার্ট ফোকাস: পাশের সিট (সীমানা জোড়া)"
+                }
+            }
+            updated.copy(statusMessage = statusMsg)
+        }
+        if (shouldRefreshTile) {
+            scheduleHighResTileUpdate(delayMs = 35)
+        }
+    }
+
+    fun toggleCornerSnap() {
+        _uiState.update { state ->
+            val next = !state.cornerSnapEnabled
+            state.copy(
+                cornerSnapEnabled = next,
+                statusMessage = if (next) {
+                    "সেন্টার/কর্নার স্ন্যাপ চালু (ক্রসিং, পিলার ও লাইনের মাঝখান)"
+                } else {
+                    "সেন্টার স্ন্যাপ বন্ধ (হুবহু ক্রসহেয়ারে বসবে)"
+                },
+            )
+        }
+    }
+
+    fun loadBundledSampleIntoSlot(slotNumber: Int, focusPlotArea: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isLoading = true, loadingMessage = "হাশিমপুর-৭ নকশা পরিষ্কার করা হচ্ছে...", errorMessage = null)
+            }
+            try {
+                val context = getApplication<Application>()
+                val layerColor = _uiState.value.layers.firstOrNull { it.slotNumber == slotNumber }?.colorOption
+                    ?: if (slotNumber == 2) MapColorOption.BLUE else MapColorOption.RED
+                val settings = _uiState.value.inkSettings
+                val (loaded, tinted, detectedScale) = withContext(Dispatchers.Default) {
+                    val src = MapImageProcessor.loadFromAssetPdf(context, BUNDLED_HASIMPUR_ASSET, pageIndex = 0)
+                    val tint = MapImageProcessor.extractTintedInkBitmap(src.bitmap, layerColor, settings)
+                    val scale = MouzaScaleDetector.detectScaleInchesPerMile(context, BUNDLED_HASIMPUR_LABEL, src.cachedPdfPath)
+                    Triple(src, tint, scale)
+                }
+                applyLoadedBitmapToSlot(
+                    slotNumber = slotNumber,
+                    fileName = BUNDLED_HASIMPUR_LABEL,
+                    sourceUri = null,
+                    bundledAssetName = BUNDLED_HASIMPUR_ASSET,
+                    loaded = loaded,
+                    tintedBitmap = tinted,
+                    detectedScale = detectedScale,
+                    focusHasimpurPlot = focusPlotArea && slotNumber == 1,
+                )
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "নকশা লোড করতে সমস্যা হয়েছে: ${e.localizedMessage ?: "অজানা ত্রুটি"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadUriIntoSlot(slotNumber: Int, uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isLoading = true, loadingMessage = "উচ্চ রেজোলিউশনে নকশা লোড হচ্ছে...", errorMessage = null)
+            }
+            try {
+                val context = getApplication<Application>()
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                } catch (_: SecurityException) {
+                    // Non-persistable URI from photo picker is still readable in current session
+                }
+                val fileName = withContext(Dispatchers.IO) { MapImageProcessor.getDisplayName(context, uri) }
+                val layerColor = _uiState.value.layers.firstOrNull { it.slotNumber == slotNumber }?.colorOption
+                    ?: defaultColorForSlot(slotNumber)
+                val settings = _uiState.value.inkSettings
+                val (loaded, tinted, detectedScale) = withContext(Dispatchers.Default) {
+                    val src = MapImageProcessor.loadFromUri(context, uri, slotNumber = slotNumber, pageIndex = 0)
+                    val tint = MapImageProcessor.extractTintedInkBitmap(src.bitmap, layerColor, settings)
+                    val scale = MouzaScaleDetector.detectScaleInchesPerMile(context, fileName, src.cachedPdfPath)
+                    Triple(src, tint, scale)
+                }
+                applyLoadedBitmapToSlot(
+                    slotNumber = slotNumber,
+                    fileName = fileName,
+                    sourceUri = uri,
+                    bundledAssetName = null,
+                    loaded = loaded,
+                    tintedBitmap = tinted,
+                    detectedScale = detectedScale,
+                    focusHasimpurPlot = false,
+                )
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "ফাইল খোলা যায়নি: ${e.localizedMessage ?: "PDF বা ছবি চেক করুন"}",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyLoadedBitmapToSlot(
+        slotNumber: Int,
+        fileName: String,
+        sourceUri: Uri?,
+        bundledAssetName: String?,
+        loaded: MapImageProcessor.LoadedMapSource,
+        tintedBitmap: Bitmap,
+        detectedScale: Float?,
+        focusHasimpurPlot: Boolean,
+    ) {
+        _uiState.update { state ->
+            val vw = state.viewportWidth
+            val vh = state.viewportHeight
+            val cam = if (vw > 1f && vh > 1f) {
+                if (focusHasimpurPlot) {
+                    computeHasimpurPlotCamera(tintedBitmap.width, tintedBitmap.height, vw, vh)
+                } else {
+                    computeFitCamera(tintedBitmap.width, tintedBitmap.height, vw, vh)
+                }
+            } else CameraState()
+
+            val existing = state.layers.any { it.slotNumber == slotNumber }
+            val newLayers = if (existing) {
+                state.layers.map { layer ->
+                    if (layer.slotNumber == slotNumber) {
+                        layer.copy(
+                            fileName = fileName,
+                            sourceUri = sourceUri,
+                            bundledAssetName = bundledAssetName,
+                            cachedPdfPath = loaded.cachedPdfPath,
+                            pdfPageWidthPt = loaded.pdfPageWidthPt,
+                            pdfPageHeightPt = loaded.pdfPageHeightPt,
+                            referencePaperLum = loaded.referencePaperLum,
+                            sourceBitmap = loaded.bitmap,
+                            tintedBitmap = tintedBitmap,
+                            points = emptyList(),
+                            camera = cam,
+                            hasInitialCamera = vw > 1f && vh > 1f,
+                            scaleInchesPerMile = detectedScale ?: 16f,
+                            scaleAutoDetected = detectedScale != null,
+                        )
+                    } else layer
+                }
+            } else {
+                state.layers + MapLayer(
+                    id = "map_${slotNumber}_${UUID.randomUUID().toString().take(4)}",
+                    slotNumber = slotNumber,
+                    fileName = fileName,
+                    sourceUri = sourceUri,
+                    bundledAssetName = bundledAssetName,
+                    cachedPdfPath = loaded.cachedPdfPath,
+                    pdfPageWidthPt = loaded.pdfPageWidthPt,
+                    pdfPageHeightPt = loaded.pdfPageHeightPt,
+                    referencePaperLum = loaded.referencePaperLum,
+                    sourceBitmap = loaded.bitmap,
+                    tintedBitmap = tintedBitmap,
+                    colorOption = defaultColorForSlot(slotNumber),
+                    camera = cam,
+                    hasInitialCamera = vw > 1f && vh > 1f,
+                    scaleInchesPerMile = detectedScale ?: 16f,
+                    scaleAutoDetected = detectedScale != null,
+                )
+            }
+            val nextStep = when {
+                slotNumber == 1 -> AppStep.MAP_1
+                slotNumber == 2 -> AppStep.MAP_2
+                else -> state.step
+            }
+            val draftState = state.copy(
+                layers = newLayers,
+                step = nextStep,
+                map1PinZooms = if (slotNumber == 1) emptyList() else state.map1PinZooms,
+                highResTile = null,
+                secondaryHighResTile = null,
+                autoMatchSummary = null,
+                autoMatchConfidence = null,
+                isLoading = false,
+                errorMessage = null,
+                autoFocusHasimpurPlot = focusHasimpurPlot && !(vw > 1f && vh > 1f),
+            )
+            val scaleSuffix = if (detectedScale != null) " • স্কেল: ${formatMouzaScaleShort(detectedScale)}" else ""
+            val shouldOpenSetup = slotNumber == 1 || (slotNumber >= 2 && draftState.map1.isLoaded)
+            draftState.copy(
+                layers = draftState.layers,
+                autoMatchAfterLoad = false,
+                activeEditTargetSlot = if (slotNumber >= 2) slotNumber else state.activeEditTargetSlot,
+                setupDialogSlot = if (shouldOpenSetup) slotNumber else null,
+                statusMessage = if (slotNumber == 1) {
+                    "নকশা ১ লোড হয়েছে$scaleSuffix — স্কেল নির্বাচন করুন"
+                } else {
+                    "নকশা ${toBengaliDigits(slotNumber)} লোড হয়েছে$scaleSuffix — অবস্থান ও স্কেল নির্বাচন করুন"
+                },
+            )
+        }
+        scheduleHighResTileUpdate(delayMs = 35)
+        // Cancel any previous OCR job for this slot; run free offline OCR only if no scale was found
+        scaleOcrJobs.remove(slotNumber)?.cancel()
+        if (detectedScale == null) {
+            scheduleOfflineScaleOcr(
+                slotNumber = slotNumber,
+                expectedFileName = fileName,
+                cachedPdfPath = loaded.cachedPdfPath,
+                pdfPageWidthPt = loaded.pdfPageWidthPt,
+                pdfPageHeightPt = loaded.pdfPageHeightPt,
+                baseWidthPx = tintedBitmap.width,
+                baseHeightPx = tintedBitmap.height,
+                fallbackBitmap = loaded.bitmap,
+            )
+        }
+    }
+
+    private fun scheduleOfflineScaleOcr(
+        slotNumber: Int,
+        expectedFileName: String,
+        cachedPdfPath: String?,
+        pdfPageWidthPt: Float,
+        pdfPageHeightPt: Float,
+        baseWidthPx: Int,
+        baseHeightPx: Int,
+        fallbackBitmap: Bitmap?,
+    ) {
+        val job = viewModelScope.launch {
+            val ocrScale = withContext(Dispatchers.Default) {
+                try {
+                    MouzaScaleDetector.detectScaleViaOfflineOcr(
+                        cachedPdfPath = cachedPdfPath,
+                        pdfPageWidthPt = pdfPageWidthPt,
+                        pdfPageHeightPt = pdfPageHeightPt,
+                        baseWidthPx = baseWidthPx,
+                        baseHeightPx = baseHeightPx,
+                        fallbackBitmap = fallbackBitmap,
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (ocrScale != null) {
+                _uiState.update { state ->
+                    val target = state.layers.firstOrNull { it.slotNumber == slotNumber }
+                    // Guard against stale job overwriting a replaced map or manual user scale selection
+                    if (target == null || target.fileName != expectedFileName || target.scaleInchesPerMile != null) {
+                        state
+                    } else {
+                        val updatedLayers = state.layers.map { layer ->
+                            if (layer.slotNumber == slotNumber) {
+                                layer.copy(
+                                    scaleInchesPerMile = ocrScale,
+                                    scaleAutoDetected = true,
+                                )
+                            } else layer
+                        }
+                        state.copy(
+                            layers = updatedLayers,
+                            statusMessage = "নকশা ${toBengaliDigits(slotNumber)}-এর স্কেল অটো-সনাক্ত হয়েছে: ${formatMouzaScaleShort(ocrScale)} (অফলাইন OCR)",
+                        )
+                    }
+                }
+            }
+        }
+        scaleOcrJobs[slotNumber] = job
+    }
+
+    private fun defaultColorForSlot(slot: Int): MapColorOption = when ((slot - 1) % MapColorOption.entries.size) {
+        0 -> MapColorOption.RED
+        1 -> MapColorOption.BLUE
+        2 -> MapColorOption.GREEN
+        3 -> MapColorOption.PURPLE
+        else -> MapColorOption.ORANGE
+    }
+
+    fun selectMode(mode: TransformMode) {
+        _uiState.update { state ->
+            val trimmedLayers = state.layers.map {
+                it.copy(points = it.points.take(mode.maxPoints))
+            }
+            state.copy(
+                mode = mode,
+                layers = trimmedLayers,
+                map1PinZooms = state.map1PinZooms.take(mode.maxPoints),
+                fineTune = FineTuneAdjust(),
+                autoMatchSummary = null,
+                autoMatchConfidence = null,
+            )
+        }
+    }
+
+    fun selectStep(step: AppStep) {
+        pinJob?.cancel()
+        _uiState.update { state ->
+            val clearMeasure = (state.step == AppStep.MAP_2) != (step == AppStep.MAP_2)
+            val clearedVertices = if (clearMeasure) emptyList() else state.measureVertices
+            when (step) {
+                AppStep.PANTOGRAPH -> {
+                    if (!state.hasPantographCamera && state.map1.isLoaded) {
+                        state.copy(
+                            step = step,
+                            pantographCamera = state.map1.camera,
+                            hasPantographCamera = true,
+                            measureVertices = clearedVertices,
+                            highResTile = null,
+                            secondaryHighResTile = null,
+                        )
+                    } else {
+                        state.copy(
+                            step = step,
+                            measureVertices = clearedVertices,
+                            highResTile = null,
+                            secondaryHighResTile = null,
+                        )
+                    }
+                }
+                AppStep.MAP_2 -> {
+                    val base = state.copy(
+                        step = step,
+                        measureVertices = clearedVertices,
+                        highResTile = null,
+                        secondaryHighResTile = null,
+                    )
+                    val nextIdx = base.map2.points.size
+                    val smartCam = if (
+                        base.map2.isLoaded &&
+                        nextIdx < base.mode.maxPoints &&
+                        base.map1.points.size > nextIdx
+                    ) {
+                        computeSmartFocusCameraForMap2(base, nextIdx)
+                    } else null
+                    if (smartCam != null) {
+                        base.copy(
+                            layers = base.layers.map {
+                                if (it.slotNumber == 2) it.copy(camera = smartCam, hasInitialCamera = true) else it
+                            },
+                            statusMessage = "পয়েন্ট ${toBengaliDigits(nextIdx + 1)}-এর আনুমানিক জায়গায় নেওয়া হয়েছে",
+                        )
+                    } else base
+                }
+                AppStep.MAP_1 -> state.copy(step = step, highResTile = null, secondaryHighResTile = null)
+            }
+        }
+        scheduleHighResTileUpdate(delayMs = 35)
+    }
+
+    fun swapMaps() {
+        pinJob?.cancel()
+        _uiState.update { state ->
+            if (state.layers.size < 2) return@update state
+            val m1 = state.layers[0]
+            val m2 = state.layers[1]
+            val swapped1 = m2.copy(
+                id = "map_1",
+                slotNumber = 1,
+                colorOption = m1.colorOption,
+            )
+            val swapped2 = m1.copy(
+                id = "map_2",
+                slotNumber = 2,
+                colorOption = m2.colorOption,
+            )
+            val updated = state.layers.toMutableList().apply {
+                this[0] = swapped1
+                this[1] = swapped2
+            }
+            state.copy(
+                layers = updated,
+                map1PinZooms = emptyList(),
+                highResTile = null,
+                secondaryHighResTile = null,
+                autoMatchSummary = null,
+                autoMatchConfidence = null,
+                fineTune = FineTuneAdjust(),
+                statusMessage = "নকশা ১ ও নকশা ২ অদলবদল হয়েছে",
+            )
+        }
+        // Re-tint swapped bitmaps to match their slot's display color cleanly
+        reprocessLayerColor(1)
+        reprocessLayerColor(2)
+    }
+
+    fun runAutoPantograph() {
+        val state = _uiState.value
+        if (!state.map1.isLoaded) {
+            _uiState.update { it.copy(pendingPickerSlot = 1, showAddMapDialog = true) }
+            return
+        }
+        if (!state.map2.isLoaded) {
+            _uiState.update {
+                it.copy(
+                    pendingPickerSlot = 2,
+                    autoMatchAfterLoad = true,
+                    showAddMapDialog = true,
+                    statusMessage = "অটো প্যান্টাগ্রাফের জন্য নকশা ২ নির্বাচন করুন",
+                )
+            }
+            return
+        }
+        val b1 = state.map1.tintedBitmap ?: return
+        val b2 = state.map2.tintedBitmap ?: return
+        val mode = state.mode
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    loadingMessage = "সীমানা রেখা মিলিয়ে অটো প্যান্টাগ্রাফ চলছে...",
+                    errorMessage = null,
+                )
+            }
+            try {
+                val s1 = state.map1.scaleInchesPerMile
+                val s2 = state.map2.scaleInchesPerMile
+                val scaleHint = if (s1 != null && s1 > 0f && s2 != null && s2 > 0f) s1 / s2 else null
+
+                val baseDpiRatio = if (
+                    state.map1.isPdf && state.map2.isPdf &&
+                    state.map1.width > 0 && state.map2.width > 0 &&
+                    state.map1.height > 0 && state.map2.height > 0
+                ) {
+                    val m1InPerPx = (((state.map1.pdfPageWidthPt / 72f) / state.map1.width) +
+                        ((state.map1.pdfPageHeightPt / 72f) / state.map1.height)) * 0.5f
+                    val m2InPerPx = (((state.map2.pdfPageWidthPt / 72f) / state.map2.width) +
+                        ((state.map2.pdfPageHeightPt / 72f) / state.map2.height)) * 0.5f
+                    if (m1InPerPx > 0f && m2InPerPx > 0f) (m2InPerPx / m1InPerPx) else null
+                } else null
+
+                val result = withContext(Dispatchers.Default) {
+                    AutoPantographMatcher.matchMaps(
+                        map1Bitmap = b1,
+                        map2Bitmap = b2,
+                        mode = mode,
+                        expectedScaleRatio = scaleHint,
+                        expectedBaseScaleRatio = baseDpiRatio,
+                    )
+                }
+                if (result == null) {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = "সীমানা রেখা যথেষ্ট স্পষ্ট নয় — ম্যানুয়াল ২ বা ৪ পয়েন্ট দিয়ে মিলান",
+                        )
+                    }
+                    return@launch
+                }
+                val summary = "${result.relation.labelBn} • ${toBengaliDigits(result.confidencePercent)}%"
+                val statusMsg = if (result.confidencePercent < 45) {
+                    "$summary (দরকার হলে 'সূক্ষ্ম মেলানো' দিয়ে ঠিক করুন)"
+                } else {
+                    "অটো প্যান্টাগ্রাফ সম্পন্ন: $summary"
+                }
+                _uiState.update { st ->
+                    val fitCam = if (st.viewportWidth > 1f && st.viewportHeight > 1f) {
+                        val baseCam = computeFitCamera(st.map1.width, st.map1.height, st.viewportWidth, st.viewportHeight)
+                        if (result.relation == AutoPantographMatcher.MatchRelation.OVERLAP) {
+                            baseCam
+                        } else {
+                            // Slightly zoom out so adjacent stitched sheet fits comfortably alongside Map 1
+                            baseCam.copy(scale = baseCam.scale * 0.58f)
+                        }
+                    } else st.map1.camera
+
+                    st.copy(
+                        layers = st.layers.map { layer ->
+                            when (layer.slotNumber) {
+                                1 -> layer.copy(points = result.map1Points)
+                                2 -> layer.copy(points = result.map2Points)
+                                else -> layer
+                            }
+                        },
+                        step = AppStep.PANTOGRAPH,
+                        pantographCamera = fitCam,
+                        hasPantographCamera = true,
+                        highResTile = null,
+                        secondaryHighResTile = null,
+                        fineTune = FineTuneAdjust(),
+                        autoMatchSummary = summary,
+                        autoMatchConfidence = result.confidencePercent,
+                        isLoading = false,
+                        statusMessage = statusMsg,
+                    )
+                }
+                scheduleHighResTileUpdate(delayMs = 40)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "অটো মিল করতে সমস্যা হয়েছে: ${e.localizedMessage ?: "আবার চেষ্টা করুন"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun openPlacementDialog(slotNumber: Int = 2) {
+        openSetupDialog(slotNumber)
+    }
+
+    fun openSetupDialog(slotNumber: Int) {
+        val st = _uiState.value
+        val target = st.layers.firstOrNull { it.slotNumber == slotNumber }
+        if (target == null || !target.isLoaded) {
+            setShowAddMapDialog(true, pendingSlot = slotNumber)
+            return
+        }
+        _uiState.update { it.copy(setupDialogSlot = slotNumber, activeColorSheetSlot = null) }
+    }
+
+    fun dismissSetupDialog() {
+        _uiState.update { it.copy(setupDialogSlot = null) }
+    }
+
+    fun applyMap1Scale(scale: Float?) {
+        _uiState.update { st ->
+            st.copy(
+                layers = st.layers.map {
+                    if (it.slotNumber == 1) it.copy(scaleInchesPerMile = scale, scaleAutoDetected = false) else it
+                },
+                setupDialogSlot = null,
+                statusMessage = if (scale != null) {
+                    "নকশা ১-এর স্কেল ${formatMouzaScaleShort(scale)} সংরক্ষণ হয়েছে"
+                } else {
+                    "নকশা ১ প্রস্তুত — চাইলে পরে স্কেল দিতে পারবেন"
+                },
+            )
+        }
+    }
+
+    fun applyLayerSetup(
+        slotNumber: Int,
+        scale: Float?,
+        anchorSlot: Int,
+        placement: MapPlacementOption,
+        alignMode: TransformMode,
+        goToManualPins: Boolean,
+    ) {
+        _uiState.update { st ->
+            val targetRaw = st.layers.firstOrNull { it.slotNumber == slotNumber }
+                ?: return@update st.copy(setupDialogSlot = null)
+            val anchor = st.layers.firstOrNull { it.slotNumber == anchorSlot && it.slotNumber != slotNumber }
+                ?: st.map1
+            val bAnchor = anchor.tintedBitmap ?: return@update st.copy(setupDialogSlot = null)
+            val bTarget = targetRaw.tintedBitmap ?: return@update st.copy(setupDialogSlot = null)
+
+            val rA = estimateInkBounds(bAnchor)
+            val rT = estimateInkBounds(bTarget)
+            val rAW = rA.width().coerceAtLeast(20f)
+            val rAH = rA.height().coerceAtLeast(20f)
+            val rTW = rT.width().coerceAtLeast(20f)
+            val rTH = rT.height().coerceAtLeast(20f)
+
+            val effectiveMode = if (placement == MapPlacementOption.OVERLAP) {
+                if (alignMode == TransformMode.FOUR_POINT) TransformMode.FOUR_POINT else TransformMode.TWO_POINT
+            } else {
+                TransformMode.TWO_POINT
+            }
+
+            // Compute scale using physical PDF size + Mouza scales when both are available
+            val anchorScale = anchor.scaleInchesPerMile
+            val pdfRatio = if (
+                anchor.isPdf && targetRaw.isPdf &&
+                anchorScale != null && anchorScale > 0f &&
+                scale != null && scale > 0f &&
+                anchor.width > 0 && targetRaw.width > 0
+            ) {
+                val aInPerPx = (anchor.pdfPageWidthPt / 72f) / anchor.width.toFloat()
+                val tInPerPx = (targetRaw.pdfPageWidthPt / 72f) / targetRaw.width.toFloat()
+                ((tInPerPx / aInPerPx) * (anchorScale / scale)).coerceIn(0.25f, 4.0f)
+            } else null
+
+            val sLocal = pdfRatio ?: when (placement) {
+                MapPlacementOption.LEFT, MapPlacementOption.RIGHT -> (rAH / rTH).coerceIn(0.25f, 4.0f)
+                MapPlacementOption.TOP, MapPlacementOption.BOTTOM -> (rAW / rTW).coerceIn(0.25f, 4.0f)
+                MapPlacementOption.OVERLAP -> minOf(rAW / rTW, rAH / rTH).coerceIn(0.25f, 4.0f)
+            }
+
+            val tx: Float
+            val ty: Float
+            when (placement) {
+                MapPlacementOption.TOP -> {
+                    tx = rA.centerX() - rT.centerX() * sLocal
+                    ty = rA.top - rT.bottom * sLocal
+                }
+                MapPlacementOption.BOTTOM -> {
+                    tx = rA.centerX() - rT.centerX() * sLocal
+                    ty = rA.bottom - rT.top * sLocal
+                }
+                MapPlacementOption.RIGHT -> {
+                    tx = rA.right - rT.left * sLocal
+                    ty = rA.centerY() - rT.centerY() * sLocal
+                }
+                MapPlacementOption.LEFT -> {
+                    tx = rA.left - rT.right * sLocal
+                    ty = rA.centerY() - rT.centerY() * sLocal
+                }
+                MapPlacementOption.OVERLAP -> {
+                    tx = rA.centerX() - rT.centerX() * sLocal
+                    ty = rA.centerY() - rT.centerY() * sLocal
+                }
+            }
+
+            val updatedLayers = if (goToManualPins) {
+                st.layers.map { layer ->
+                    when {
+                        slotNumber == 2 && layer.slotNumber == 1 -> layer.copy(points = emptyList())
+                        layer.slotNumber == slotNumber -> layer.copy(
+                            scaleInchesPerMile = scale,
+                            scaleAutoDetected = false,
+                            anchorSlot = anchor.slotNumber,
+                            placementOption = placement,
+                            alignMode = effectiveMode,
+                            points = emptyList(),
+                            anchorPoints = emptyList(),
+                        )
+                        else -> layer
+                    }
+                }
+            } else {
+                val srcPts = buildPlacementControlPoints(rT, effectiveMode, placement)
+                val dstPts = srcPts.map { PointFData(it.x * sLocal + tx, it.y * sLocal + ty) }
+                st.layers.map { layer ->
+                    when {
+                        slotNumber == 2 && layer.slotNumber == 1 -> layer.copy(points = dstPts)
+                        layer.slotNumber == slotNumber -> layer.copy(
+                            scaleInchesPerMile = scale,
+                            scaleAutoDetected = false,
+                            anchorSlot = anchor.slotNumber,
+                            placementOption = placement,
+                            alignMode = effectiveMode,
+                            points = srcPts,
+                            anchorPoints = dstPts,
+                        )
+                        else -> layer
+                    }
+                }
+            }
+
+            val targetFitCam = if (!goToManualPins && st.viewportWidth > 1f && st.viewportHeight > 1f) {
+                computeChainFitCamera(updatedLayers, st.viewportWidth, st.viewportHeight, st.map1, if (slotNumber == 2) effectiveMode else st.mode)
+            } else st.pantographCamera
+
+            val nextHint = if (placement == MapPlacementOption.OVERLAP) {
+                AlignRelationHint.OVERLAP
+            } else {
+                AlignRelationHint.ADJACENT
+            }
+
+            st.copy(
+                layers = updatedLayers,
+                mode = if (slotNumber == 2) effectiveMode else st.mode,
+                activeEditTargetSlot = slotNumber,
+                step = if (goToManualPins) AppStep.MAP_1 else AppStep.PANTOGRAPH,
+                pantographCamera = targetFitCam,
+                hasPantographCamera = if (!goToManualPins) true else st.hasPantographCamera,
+                highResTile = null,
+                secondaryHighResTile = null,
+                fineTune = FineTuneAdjust(),
+                alignHint = nextHint,
+                setupDialogSlot = null,
+                autoMatchSummary = if (!goToManualPins) {
+                    "নকশা ${toBengaliDigits(slotNumber)} → নকশা ${toBengaliDigits(anchor.slotNumber)} (${placement.labelBn})"
+                } else null,
+                statusMessage = if (goToManualPins) {
+                    "নকশা ${toBengaliDigits(anchor.slotNumber)}-এর ${placement.labelBn} সীমানায় ${toBengaliDigits(effectiveMode.pointCount)}টি পয়েন্ট দিন"
+                } else {
+                    "নকশা ${toBengaliDigits(slotNumber)} বসানো হয়েছে — যেকোনো সময় নকশাটি সিলেক্ট করে এডিট করতে পারবেন"
+                },
+            )
+        }
+        scheduleHighResTileUpdate(delayMs = 40)
+    }
+
+    fun editLayerPoints(slotNumber: Int) {
+        _uiState.update { st ->
+            if (slotNumber == 1) {
+                st.copy(
+                    activeEditTargetSlot = 2,
+                    activeColorSheetSlot = null,
+                    step = AppStep.MAP_1,
+                    highResTile = null,
+                    secondaryHighResTile = null,
+                    statusMessage = "নকশা ১-এ ম্যানুয়াল পয়েন্ট বসান বা সংশোধন করুন",
+                )
+            } else {
+                val target = st.layers.firstOrNull { it.slotNumber == slotNumber } ?: return@update st
+                st.copy(
+                    activeEditTargetSlot = slotNumber,
+                    mode = if (slotNumber == 2) target.alignMode else st.mode,
+                    activeColorSheetSlot = null,
+                    step = if (slotNumber == 2) AppStep.MAP_2 else AppStep.MAP_1,
+                    highResTile = null,
+                    secondaryHighResTile = null,
+                    statusMessage = if (slotNumber == 2) {
+                        "নকশা ২-এ পয়েন্ট বসান বা সংশোধন করুন"
+                    } else {
+                        "প্রথমে সংযুক্ত নকশা ${toBengaliDigits(target.anchorSlot)}-এর সীমানায় পয়েন্ট দিন"
+                    },
+                )
+            }
+        }
+        scheduleHighResTileUpdate(delayMs = 35)
+    }
+
+    fun resetLayerPoints(slotNumber: Int) {
+        _uiState.update { st ->
+            val updated = st.layers.map { layer ->
+                when {
+                    layer.slotNumber == slotNumber -> layer.copy(points = emptyList(), anchorPoints = emptyList())
+                    slotNumber == 1 && layer.slotNumber == 2 -> layer.copy(anchorPoints = emptyList())
+                    else -> layer
+                }
+            }
+            st.copy(
+                layers = updated,
+                map1PinZooms = if (slotNumber == 1) emptyList() else st.map1PinZooms,
+                fineTune = FineTuneAdjust(),
+                autoMatchSummary = null,
+                autoMatchConfidence = null,
+                activeColorSheetSlot = null,
+                secondaryHighResTile = null,
+                statusMessage = "নকশা ${toBengaliDigits(slotNumber)}-এর পয়েন্ট রিসেট করা হয়েছে",
+            )
+        }
+    }
+
+    fun removeLayer(slotNumber: Int) {
+        _uiState.update { st ->
+            if (slotNumber >= 3) {
+                val remaining = st.layers.filterNot { it.slotNumber == slotNumber }.map { l ->
+                    if (l.anchorSlot == slotNumber) l.copy(anchorSlot = 1, anchorPoints = emptyList()) else l
+                }
+                st.copy(
+                    layers = remaining,
+                    activeEditTargetSlot = if (st.activeEditTargetSlot == slotNumber) 2 else st.activeEditTargetSlot,
+                    activeColorSheetSlot = null,
+                    secondaryHighResTile = null,
+                    statusMessage = "নকশা ${toBengaliDigits(slotNumber)} মুছে ফেলা হয়েছে",
+                )
+            } else if (slotNumber == 2) {
+                val cleared = st.layers.map { layer ->
+                    if (layer.slotNumber == 2) {
+                        MapLayer(id = "map_2", slotNumber = 2, fileName = "", colorOption = layer.colorOption)
+                    } else layer
+                }
+                st.copy(
+                    layers = cleared,
+                    step = AppStep.MAP_1,
+                    fineTune = FineTuneAdjust(),
+                    autoMatchSummary = null,
+                    autoMatchConfidence = null,
+                    activeColorSheetSlot = null,
+                    secondaryHighResTile = null,
+                    statusMessage = "নকশা ২ সরানো হয়েছে",
+                )
+            } else {
+                val cleared = st.layers.map { layer ->
+                    if (layer.slotNumber == 1) {
+                        MapLayer(id = "map_1", slotNumber = 1, fileName = "", colorOption = layer.colorOption)
+                    } else layer
+                }
+                st.copy(
+                    layers = cleared,
+                    step = AppStep.MAP_1,
+                    map1PinZooms = emptyList(),
+                    fineTune = FineTuneAdjust(),
+                    autoMatchSummary = null,
+                    autoMatchConfidence = null,
+                    activeColorSheetSlot = null,
+                    highResTile = null,
+                    secondaryHighResTile = null,
+                    pendingPickerSlot = 1,
+                    showAddMapDialog = true,
+                    statusMessage = "নকশা ১ সরানো হয়েছে — নতুন নকশা ১ নির্বাচন করুন",
+                )
+            }
+        }
+    }
+
+    private fun computeChainFitCamera(
+        allLayers: List<MapLayer>,
+        viewW: Float,
+        viewH: Float,
+        map1: MapLayer,
+        fallbackMode: TransformMode,
+    ): CameraState {
+        var minX = 0f
+        var minY = 0f
+        var maxX = map1.width.toFloat().coerceAtLeast(10f)
+        var maxY = map1.height.toFloat().coerceAtLeast(10f)
+        val pts = FloatArray(8)
+        for (layer in allLayers) {
+            if (!layer.isLoaded || layer.slotNumber == 1) continue
+            val m = ChainAlignmentHelper.computeLayerToWorldMatrix(
+                layer = layer,
+                allLayers = allLayers,
+                fallbackMode = fallbackMode,
+            ) ?: continue
+            val w = layer.width.toFloat()
+            val h = layer.height.toFloat()
+            pts[0] = 0f; pts[1] = 0f
+            pts[2] = w; pts[3] = 0f
+            pts[4] = w; pts[5] = h
+            pts[6] = 0f; pts[7] = h
+            m.mapPoints(pts)
+            for (i in 0 until 4) {
+                val px = pts[i * 2]
+                val py = pts[i * 2 + 1]
+                if (px < minX) minX = px
+                if (px > maxX) maxX = px
+                if (py < minY) minY = py
+                if (py > maxY) maxY = py
+            }
+        }
+        val uw = (maxX - minX).coerceAtLeast(10f)
+        val uh = (maxY - minY).coerceAtLeast(10f)
+        val scale = minOf((viewW * 0.92f) / uw, (viewH * 0.92f) / uh).coerceIn(0.03f, 6f)
+        val ucX = (minX + maxX) * 0.5f
+        val ucY = (minY + maxY) * 0.5f
+        return CameraState(
+            scale = scale,
+            offsetX = (map1.width / 2f - ucX) * scale,
+            offsetY = (map1.height / 2f - ucY) * scale,
+        )
+    }
+
+    private fun buildPlacementControlPoints(
+        r: RectF,
+        mode: TransformMode,
+        option: MapPlacementOption,
+    ): List<PointFData> {
+        val w = r.width().coerceAtLeast(20f)
+        val h = r.height().coerceAtLeast(20f)
+        return when (mode) {
+            TransformMode.FOUR_POINT -> listOf(
+                PointFData(r.left + w * 0.15f, r.top + h * 0.15f),
+                PointFData(r.left + w * 0.85f, r.top + h * 0.15f),
+                PointFData(r.left + w * 0.85f, r.top + h * 0.85f),
+                PointFData(r.left + w * 0.15f, r.top + h * 0.85f),
+            )
+            else -> when (option) {
+                MapPlacementOption.RIGHT -> listOf(
+                    PointFData(r.left + w * 0.08f, r.top + h * 0.20f),
+                    PointFData(r.left + w * 0.08f, r.top + h * 0.80f),
+                )
+                MapPlacementOption.LEFT -> listOf(
+                    PointFData(r.left + w * 0.92f, r.top + h * 0.20f),
+                    PointFData(r.left + w * 0.92f, r.top + h * 0.80f),
+                )
+                MapPlacementOption.TOP -> listOf(
+                    PointFData(r.left + w * 0.20f, r.top + h * 0.92f),
+                    PointFData(r.left + w * 0.80f, r.top + h * 0.92f),
+                )
+                MapPlacementOption.BOTTOM -> listOf(
+                    PointFData(r.left + w * 0.20f, r.top + h * 0.08f),
+                    PointFData(r.left + w * 0.80f, r.top + h * 0.08f),
+                )
+                MapPlacementOption.OVERLAP -> listOf(
+                    PointFData(r.left + w * 0.20f, r.top + h * 0.22f),
+                    PointFData(r.left + w * 0.80f, r.top + h * 0.78f),
+                )
+            }
+        }
+    }
+
+    private fun estimateInkBounds(bitmap: Bitmap): RectF {
+        if (bitmap.isRecycled) return RectF(0f, 0f, 100f, 100f)
+        val w = bitmap.width
+        val h = bitmap.height
+        val step = maxOf(1, maxOf(w, h) / 160)
+        val rowBuf = IntArray(w)
+        var minX = w
+        var minY = h
+        var maxX = 0
+        var maxY = 0
+        var found = false
+        var y = 0
+        while (y < h) {
+            bitmap.getPixels(rowBuf, 0, w, 0, y, w, 1)
+            var x = 0
+            while (x < w) {
+                val a = (rowBuf[x] ushr 24) and 0xFF
+                if (a > 45) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                    found = true
+                }
+                x += step
+            }
+            y += step
+        }
+        return if (!found || maxX <= minX + 10 || maxY <= minY + 10) {
+            RectF(0f, 0f, w.toFloat(), h.toFloat())
+        } else {
+            RectF(minX.toFloat(), minY.toFloat(), maxX.toFloat(), maxY.toFloat())
+        }
+    }
+
+    fun updateCamera(newCamera: CameraState) {
+        _uiState.update { state ->
+            when (state.step) {
+                AppStep.PANTOGRAPH -> state.copy(
+                    pantographCamera = newCamera,
+                    hasPantographCamera = true,
+                )
+                AppStep.MAP_1 -> {
+                    val slot = state.activeAnchorLayer.slotNumber
+                    state.copy(
+                        layers = state.layers.map {
+                            if (it.slotNumber == slot) it.copy(camera = newCamera, hasInitialCamera = true) else it
+                        }
+                    )
+                }
+                AppStep.MAP_2 -> {
+                    val slot = state.activeTargetLayer.slotNumber
+                    state.copy(
+                        layers = state.layers.map {
+                            if (it.slotNumber == slot) it.copy(camera = newCamera, hasInitialCamera = true) else it
+                        }
+                    )
+                }
+            }
+        }
+        scheduleHighResTileUpdate(delayMs = 25)
+    }
+
+    private fun scheduleHighResTileUpdate(delayMs: Long = 25L) {
+        tileJob?.cancel()
+        tileJob = viewModelScope.launch {
+            delay(delayMs)
+            val state = _uiState.value
+            val viewW = state.viewportWidth
+            val viewH = state.viewportHeight
+            if (viewW <= 1f || viewH <= 1f) return@launch
+
+            val context = getApplication<Application>()
+            val settingsSnapshot = state.inkSettings
+            val cx = viewW / 2f
+            val cy = viewH / 2f
+            // Generous 18% over-scan buffer keeps small pans & nudges razor-sharp immediately
+            val padX = viewW * 0.18f
+            val padY = viewH * 0.18f
+
+            if (state.step == AppStep.PANTOGRAPH) {
+                val cam = state.pantographCamera
+                if (cam.scale < 1.06f) {
+                    if (state.highResTile != null || state.secondaryHighResTile != null) {
+                        _uiState.update {
+                            it.copy(highResTile = null, secondaryHighResTile = null, isRenderingHdTile = false)
+                        }
+                    }
+                    return@launch
+                }
+
+                val m1 = state.map1
+                val m2 = state.map2
+                val dualMode = m1.isPdf && !m1.hasLensCorrection && m1.isVisible &&
+                    m2.isPdf && !m2.hasLensCorrection && m2.isVisible
+                val safeTileMax = MapImageProcessor.computeSafeTileMaxDim(context, dualLayer = dualMode)
+
+                _uiState.update { it.copy(isRenderingHdTile = true) }
+                try {
+                    val (tile1, tile2) = withContext(Dispatchers.Default) {
+                        val b1W = m1.width.toFloat()
+                        val b1H = m1.height.toFloat()
+
+                        // Tile for Map 1 (base reference layer)
+                        val t1 = if (m1.isPdf && !m1.hasLensCorrection && m1.isVisible && m1.cachedPdfPath != null && b1W > 0f && b1H > 0f) {
+                            val l1 = ((-padX - cx - cam.offsetX) / cam.scale + b1W / 2f).coerceIn(0f, b1W)
+                            val tp1 = ((-padY - cy - cam.offsetY) / cam.scale + b1H / 2f).coerceIn(0f, b1H)
+                            val r1 = ((viewW + padX - cx - cam.offsetX) / cam.scale + b1W / 2f).coerceIn(0f, b1W)
+                            val bt1 = ((viewH + padY - cy - cam.offsetY) / cam.scale + b1H / 2f).coerceIn(0f, b1H)
+                            if (r1 - l1 >= 8f && bt1 - tp1 >= 8f) {
+                                renderTintedTile(
+                                    layer = m1,
+                                    baseLeft = l1, baseTop = tp1, baseRight = r1, baseBottom = bt1,
+                                    desiredW = (r1 - l1) * cam.scale,
+                                    desiredH = (bt1 - tp1) * cam.scale,
+                                    maxTileDim = safeTileMax,
+                                    settings = settingsSnapshot,
+                                )
+                            } else null
+                        } else null
+
+                        // Tile for Map 2 (inverted back through exact alignment + homography matrix)
+                        val t2 = if (m2.isPdf && !m2.hasLensCorrection && m2.isVisible && m2.cachedPdfPath != null && m2.width > 0 && m2.height > 0) {
+                            val worldToScreen = Matrix().apply {
+                                if (b1W > 0f && b1H > 0f) postTranslate(-b1W / 2f, -b1H / 2f)
+                                postScale(cam.scale, cam.scale)
+                                postTranslate(cx + cam.offsetX, cy + cam.offsetY)
+                            }
+                            val align = PantographTransform.buildAlignmentMatrix(
+                                srcPoints = m2.points,
+                                dstPoints = m1.points,
+                                mode = state.mode,
+                                fineTune = state.fineTune,
+                                ransacProtectionEnabled = state.ransacProtectionEnabled,
+                                refWidthPx = m1.width,
+                                refHeightPx = m1.height,
+                            )
+                            val m2ToScreen = Matrix()
+                            if (align != null) {
+                                m2ToScreen.set(align)
+                                m2ToScreen.postConcat(worldToScreen)
+                            } else {
+                                m2ToScreen.postTranslate(-m2.width / 2f, -m2.height / 2f)
+                                m2ToScreen.postScale(cam.scale, cam.scale)
+                                m2ToScreen.postTranslate(cx + cam.offsetX, cy + cam.offsetY)
+                            }
+                            val screenToM2 = Matrix()
+                            if (m2ToScreen.invert(screenToM2)) {
+                                val corners = floatArrayOf(
+                                    -padX, -padY,
+                                    viewW + padX, -padY,
+                                    viewW + padX, viewH + padY,
+                                    -padX, viewH + padY,
+                                )
+                                screenToM2.mapPoints(corners)
+                                val b2W = m2.width.toFloat()
+                                val b2H = m2.height.toFloat()
+                                val l2 = minOf(corners[0], corners[2], corners[4], corners[6]).coerceIn(0f, b2W)
+                                val tp2 = minOf(corners[1], corners[3], corners[5], corners[7]).coerceIn(0f, b2H)
+                                val r2 = maxOf(corners[0], corners[2], corners[4], corners[6]).coerceIn(0f, b2W)
+                                val bt2 = maxOf(corners[1], corners[3], corners[5], corners[7]).coerceIn(0f, b2H)
+                                if (r2 - l2 >= 8f && bt2 - tp2 >= 8f) {
+                                    // Measure exact on-screen span of sub-region edges (handles rotation & homography)
+                                    val edgePts = floatArrayOf(l2, tp2, r2, tp2, l2, bt2)
+                                    m2ToScreen.mapPoints(edgePts)
+                                    val desiredW = hypot(edgePts[2] - edgePts[0], edgePts[3] - edgePts[1]).coerceAtLeast(64f)
+                                    val desiredH = hypot(edgePts[4] - edgePts[0], edgePts[5] - edgePts[1]).coerceAtLeast(64f)
+                                    renderTintedTile(
+                                        layer = m2,
+                                        baseLeft = l2, baseTop = tp2, baseRight = r2, baseBottom = bt2,
+                                        desiredW = desiredW,
+                                        desiredH = desiredH,
+                                        maxTileDim = safeTileMax,
+                                        settings = settingsSnapshot,
+                                    )
+                                } else null
+                            } else null
+                        } else null
+
+                        t1 to t2
+                    }
+
+                    _uiState.update { st ->
+                        if (st.step == AppStep.PANTOGRAPH) {
+                            st.copy(
+                                highResTile = tile1,
+                                secondaryHighResTile = tile2,
+                                isRenderingHdTile = false,
+                            )
+                        } else {
+                            st.copy(isRenderingHdTile = false)
+                        }
+                    }
+                } catch (_: Exception) {
+                    _uiState.update { it.copy(isRenderingHdTile = false) }
+                }
+                return@launch
+            }
+
+            // Single-map view (MAP_1 or MAP_2)
+            val active = state.activeLayerForSingleView
+            if (!active.isPdf || active.hasLensCorrection || active.cachedPdfPath == null) {
+                if (state.highResTile != null || state.secondaryHighResTile != null) {
+                    _uiState.update {
+                        it.copy(highResTile = null, secondaryHighResTile = null, isRenderingHdTile = false)
+                    }
+                }
+                return@launch
+            }
+            val cam = active.camera
+            if (cam.scale < 1.06f) {
+                if (state.highResTile != null || state.secondaryHighResTile != null) {
+                    _uiState.update {
+                        it.copy(highResTile = null, secondaryHighResTile = null, isRenderingHdTile = false)
+                    }
+                }
+                return@launch
+            }
+
+            val baseW = active.width.toFloat()
+            val baseH = active.height.toFloat()
+            val baseLeft = ((-padX - cx - cam.offsetX) / cam.scale + baseW / 2f).coerceIn(0f, baseW)
+            val baseTop = ((-padY - cy - cam.offsetY) / cam.scale + baseH / 2f).coerceIn(0f, baseH)
+            val baseRight = ((viewW + padX - cx - cam.offsetX) / cam.scale + baseW / 2f).coerceIn(0f, baseW)
+            val baseBottom = ((viewH + padY - cy - cam.offsetY) / cam.scale + baseH / 2f).coerceIn(0f, baseH)
+            if (baseRight - baseLeft < 8f || baseBottom - baseTop < 8f) return@launch
+
+            val safeTileMax = MapImageProcessor.computeSafeTileMaxDim(context, dualLayer = false)
+            val slotSnapshot = active.slotNumber
+
+            _uiState.update { it.copy(isRenderingHdTile = true) }
+            try {
+                val rendered = withContext(Dispatchers.Default) {
+                    renderTintedTile(
+                        layer = active,
+                        baseLeft = baseLeft,
+                        baseTop = baseTop,
+                        baseRight = baseRight,
+                        baseBottom = baseBottom,
+                        desiredW = (baseRight - baseLeft) * cam.scale,
+                        desiredH = (baseBottom - baseTop) * cam.scale,
+                        maxTileDim = safeTileMax,
+                        settings = settingsSnapshot,
+                    )
+                }
+                _uiState.update { st ->
+                    if (st.step != AppStep.PANTOGRAPH && st.activeLayerForSingleView.slotNumber == slotSnapshot) {
+                        st.copy(highResTile = rendered, secondaryHighResTile = null, isRenderingHdTile = false)
+                    } else {
+                        st.copy(isRenderingHdTile = false)
+                    }
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isRenderingHdTile = false) }
+            }
+        }
+    }
+
+    private fun renderTintedTile(
+        layer: MapLayer,
+        baseLeft: Float,
+        baseTop: Float,
+        baseRight: Float,
+        baseBottom: Float,
+        desiredW: Float,
+        desiredH: Float,
+        maxTileDim: Int,
+        settings: InkSettings,
+    ): HighResTile? {
+        val pdfPath = layer.cachedPdfPath ?: return null
+        val raw = MapImageProcessor.renderPdfSubRegion(
+            cachedPdfPath = pdfPath,
+            pdfPageWidthPt = layer.pdfPageWidthPt,
+            pdfPageHeightPt = layer.pdfPageHeightPt,
+            baseWidthPx = layer.width,
+            baseHeightPx = layer.height,
+            baseLeft = baseLeft,
+            baseTop = baseTop,
+            baseRight = baseRight,
+            baseBottom = baseBottom,
+            desiredScreenWidthPx = desiredW,
+            desiredScreenHeightPx = desiredH,
+            maxTileDim = maxTileDim,
+        ) ?: return null
+        val tinted = MapImageProcessor.extractTintedInkBitmap(
+            source = raw.bitmap,
+            colorOption = layer.colorOption,
+            settings = settings,
+            isTile = true,
+            referencePaperLum = layer.referencePaperLum,
+        )
+        if (tinted !== raw.bitmap) raw.bitmap.recycle()
+        return HighResTile(
+            slotNumber = layer.slotNumber,
+            bitmap = tinted,
+            baseLeft = baseLeft,
+            baseTop = baseTop,
+            baseRight = baseRight,
+            baseBottom = baseBottom,
+            effectiveDpi = raw.effectiveDpi,
+            colorOption = layer.colorOption,
+            cleanliness = settings.cleanliness,
+            boldStroke = settings.boldStroke,
+        )
+    }
+
+    private fun reprocessLayerColor(slotNumber: Int) {
+        reprocessJob?.cancel()
+        reprocessJob = viewModelScope.launch {
+            val layer = _uiState.value.layers.firstOrNull { it.slotNumber == slotNumber } ?: return@launch
+            val srcBmp = layer.sourceBitmap ?: return@launch
+            val colorOpt = layer.colorOption
+            val settings = _uiState.value.inkSettings
+            val reTinted = withContext(Dispatchers.Default) {
+                MapImageProcessor.extractTintedInkBitmap(srcBmp, colorOpt, settings)
+            }
+            _uiState.update { state ->
+                val updatedLayers = state.layers.map { l ->
+                    if (l.slotNumber == slotNumber) l.copy(tintedBitmap = reTinted) else l
+                }
+                state.copy(
+                    layers = updatedLayers,
+                    highResTile = null,
+                    secondaryHighResTile = null,
+                )
+            }
+            scheduleHighResTileUpdate(delayMs = 30)
+        }
+    }
+
+    // --- PIN / POINT MANAGEMENT ---
+    fun addPinAtCrosshair() {
+        val initial = _uiState.value
+        val step = initial.step
+        val targetSlot = if (step == AppStep.MAP_1) initial.activeAnchorLayer.slotNumber else initial.activeTargetLayer.slotNumber
+        val minPoints = initial.activeEditMode.pointCount
+        val maxPoints = initial.activeEditMode.maxPoints
+        val existingPtsCount = if (step == AppStep.MAP_1) initial.activeAnchorDisplayPoints.size else initial.activeTargetLayer.points.size
+        if (existingPtsCount >= maxPoints) return
+
+        val targetLayer = initial.layers.firstOrNull { it.slotNumber == targetSlot } ?: return
+        if (!targetLayer.isLoaded) return
+
+        val cam = targetLayer.camera
+        val rawPoint = PantographTransform.screenCenterToImagePoint(
+            imgW = targetLayer.width,
+            imgH = targetLayer.height,
+            scale = cam.scale,
+            offsetX = cam.offsetX,
+            offsetY = cam.offsetY,
+        )
+
+        val snappedResult = if (initial.cornerSnapEnabled) {
+            val bmp = targetLayer.tintedBitmap ?: targetLayer.sourceBitmap
+            if (bmp != null) {
+                SubPixelCornerSnapper.snapToNearestCorner(
+                    basePoint = rawPoint,
+                    baseBitmap = bmp,
+                    highResTile = initial.highResTile,
+                    slotNumber = targetSlot,
+                    screenScale = cam.scale,
+                )
+            } else {
+                SubPixelCornerSnapper.SnapResult(rawPoint, snapped = false, shiftBasePx = 0f, strength = 0f)
+            }
+        } else {
+            SubPixelCornerSnapper.SnapResult(rawPoint, snapped = false, shiftBasePx = 0f, strength = 0f)
+        }
+
+        val clampedPt = snappedResult.point
+        val exactCam = cam
+
+        _uiState.update { st ->
+            val pairTarget = st.activeTargetLayer
+            val isEditingAnchorSide = (st.step == AppStep.MAP_1)
+            val isPairSlot2 = (pairTarget.slotNumber == 2)
+            val prevPts = if (isEditingAnchorSide) st.activeAnchorDisplayPoints else pairTarget.points
+            if (prevPts.size >= maxPoints) return@update st
+            val newPoints = prevPts + clampedPt
+
+            val updatedLayers = st.layers.map { layer ->
+                when {
+                    isEditingAnchorSide && isPairSlot2 && layer.slotNumber == 1 ->
+                        layer.copy(points = newPoints, camera = exactCam)
+                    isEditingAnchorSide && isPairSlot2 && layer.slotNumber == 2 ->
+                        layer.copy(anchorPoints = newPoints)
+                    isEditingAnchorSide && !isPairSlot2 && layer.slotNumber == pairTarget.slotNumber ->
+                        layer.copy(anchorPoints = newPoints)
+                    isEditingAnchorSide && !isPairSlot2 && layer.slotNumber == targetSlot ->
+                        layer.copy(camera = exactCam)
+                    !isEditingAnchorSide && layer.slotNumber == pairTarget.slotNumber ->
+                        layer.copy(points = newPoints, camera = exactCam)
+                    else -> layer
+                }
+            }
+            val shouldAdvanceToMap2 = isEditingAnchorSide && newPoints.size == maxPoints && pairTarget.isLoaded
+            val anchorPtsNow = if (isEditingAnchorSide) newPoints else st.activeAnchorDisplayPoints
+            val shouldAdvanceToOverlay = !isEditingAnchorSide && newPoints.size == maxPoints && anchorPtsNow.size >= minPoints
+
+            var updated = st.copy(
+                layers = updatedLayers,
+                autoMatchSummary = null,
+                autoMatchConfidence = null,
+            )
+
+            if (shouldAdvanceToMap2) {
+                updated = updated.copy(step = AppStep.MAP_2)
+            } else if (shouldAdvanceToOverlay) {
+                updated = updated.copy(step = AppStep.PANTOGRAPH)
+            }
+
+            val snapLabel = when (snappedResult.kind) {
+                SubPixelCornerSnapper.SnapKind.JUNCTION_CENTER -> " • ইন্টারসেকশন সেন্টারে স্ন্যাপড"
+                SubPixelCornerSnapper.SnapKind.PILLAR_CENTER -> " • পিলার সেন্টারে স্ন্যাপড"
+                SubPixelCornerSnapper.SnapKind.LINE_CENTER -> " • লাইন সেন্টারে স্ন্যাপড"
+                else -> ""
+            }
+            updated.copy(
+                statusMessage = "পয়েন্ট ${toBengaliDigits(newPoints.size)} যুক্ত হয়েছে$snapLabel",
+            )
+        }
+        scheduleHighResTileUpdate(delayMs = 30)
+    }
+
+    fun pinCurrentCrosshairPoint() {
+        addPinAtCrosshair()
+    }
+
+    fun undoLastPoint() {
+        _uiState.update { st ->
+            if (st.step == AppStep.PANTOGRAPH) return@update st
+            val pairTarget = st.activeTargetLayer
+            val isAnchorSide = st.step == AppStep.MAP_1
+            val isPairSlot2 = pairTarget.slotNumber == 2
+            val updatedLayers = st.layers.map { layer ->
+                when {
+                    isAnchorSide && isPairSlot2 && layer.slotNumber == 1 && layer.points.isNotEmpty() ->
+                        layer.copy(points = layer.points.dropLast(1))
+                    isAnchorSide && isPairSlot2 && layer.slotNumber == 2 && layer.anchorPoints.isNotEmpty() ->
+                        layer.copy(anchorPoints = layer.anchorPoints.dropLast(1))
+                    isAnchorSide && !isPairSlot2 && layer.slotNumber == pairTarget.slotNumber && layer.anchorPoints.isNotEmpty() ->
+                        layer.copy(anchorPoints = layer.anchorPoints.dropLast(1))
+                    !isAnchorSide && layer.slotNumber == pairTarget.slotNumber && layer.points.isNotEmpty() ->
+                        layer.copy(points = layer.points.dropLast(1))
+                    else -> layer
+                }
+            }
+            st.copy(
+                layers = updatedLayers,
+                autoMatchSummary = null,
+                autoMatchConfidence = null,
+                statusMessage = "সর্বশেষ পয়েন্ট মুছে ফেলা হয়েছে",
+            )
+        }
+    }
+
+    fun removeLastPin(slotNumber: Int) {
+        undoLastPoint()
+    }
+
+    fun clearPoints(slotNumber: Int) {
+        _uiState.update { state ->
+            val updatedLayers = state.layers.map {
+                if (it.slotNumber == slotNumber) it.copy(points = emptyList()) else it
+            }
+            val updatedZooms = if (slotNumber == 1) emptyList() else state.map1PinZooms
+            state.copy(
+                layers = updatedLayers,
+                map1PinZooms = updatedZooms,
+                autoMatchSummary = null,
+                autoMatchConfidence = null,
+                statusMessage = "নকশা ${toBengaliDigits(slotNumber)}-এর সব পয়েন্ট মুছে ফেলা হয়েছে",
+            )
+        }
+    }
+
+    // --- FINE TUNE ADJUSTMENTS ---
+    fun nudgeFineTune(
+        dx: Float = 0f,
+        dy: Float = 0f,
+        dScaleX: Float = 0f,
+        dScaleY: Float = 0f,
+        dRotDeg: Float = 0f,
+    ) {
+        _uiState.update { state ->
+            val cur = state.fineTune
+            val prec = state.fineTunePrecision
+            val shiftStep = prec.shiftPx
+            val scaleStep = prec.scaleStep
+            val rotStep = prec.rotDeg
+
+            val nextShiftX = cur.shiftX + dx * shiftStep
+            val nextShiftY = cur.shiftY + dy * shiftStep
+            val nextScaleX = (cur.scaleXMul + dScaleX * scaleStep).coerceIn(0.50f, 2.00f)
+            val nextScaleY = (cur.scaleYMul + (if (state.splitFineTuneScale) dScaleY else dScaleX) * scaleStep).coerceIn(0.50f, 2.00f)
+            val nextRot = cur.rotationDeg + dRotDeg * rotStep
+            val nextFine = cur.copy(
+                shiftX = nextShiftX,
+                shiftY = nextShiftY,
+                scaleXMul = nextScaleX,
+                scaleYMul = nextScaleY,
+                rotationDeg = nextRot,
+            )
+            state.copy(
+                fineTune = nextFine,
+                autoMatchSummary = null,
+                autoMatchConfidence = null,
+            )
+        }
+        scheduleHighResTileUpdate(delayMs = 25)
+    }
+
+    fun removeOutlierPoints(badSet: Set<Int>) {
+        if (badSet.isEmpty()) return
+        _uiState.update { st ->
+            val newM1Pts = st.map1.points.filterIndexed { idx, _ -> idx !in badSet }
+            val newM2Pts = st.map2.points.filterIndexed { idx, _ -> idx !in badSet }
+            val updatedLayers = st.layers.map { layer ->
+                when (layer.slotNumber) {
+                    1 -> layer.copy(points = newM1Pts)
+                    2 -> layer.copy(points = newM2Pts)
+                    else -> layer
+                }
+            }
+            st.copy(
+                layers = updatedLayers,
+                fineTune = FineTuneAdjust(),
+                autoMatchSummary = null,
+                autoMatchConfidence = null,
+                secondaryHighResTile = null,
+                statusMessage = "ভুল পয়েন্টগুলো মুছে ফেলা হয়েছে",
+            )
+        }
+        scheduleHighResTileUpdate(delayMs = 30)
+    }
+
+    fun resetFineTune() {
+        _uiState.update { state ->
+            state.copy(
+                fineTune = FineTuneAdjust(),
+                statusMessage = "সূক্ষ্ম সমন্বয় রিসেট করা হয়েছে",
+            )
+        }
+        scheduleHighResTileUpdate(delayMs = 25)
+    }
+
+    fun setFineTunePrecision(precision: FineTunePrecision) {
+        _uiState.update { it.copy(fineTunePrecision = precision) }
+    }
+
+    fun setSplitFineTuneScale(split: Boolean) {
+        _uiState.update { it.copy(splitFineTuneScale = split) }
+    }
+
+    // --- INK SETTINGS & COLOR ---
+    fun updateInkSettings(settings: InkSettings) {
+        _uiState.update { it.copy(inkSettings = settings) }
+        reprocessLayerColor(1)
+        reprocessLayerColor(2)
+    }
+
+    fun setLayerColor(slotNumber: Int, color: MapColorOption) {
+        _uiState.update { state ->
+            val updated = state.layers.map {
+                if (it.slotNumber == slotNumber) it.copy(colorOption = color) else it
+            }
+            state.copy(layers = updated)
+        }
+        reprocessLayerColor(slotNumber)
+    }
+
+    fun setLayerOpacity(slotNumber: Int, opacity: Float) {
+        val clamped = opacity.coerceIn(0.05f, 1.0f)
+        _uiState.update { state ->
+            val updated = state.layers.map {
+                if (it.slotNumber == slotNumber) it.copy(opacity = clamped) else it
+            }
+            state.copy(layers = updated)
+        }
+    }
+
+    fun toggleLayerVisibility(slotNumber: Int) {
+        _uiState.update { state ->
+            val updated = state.layers.map {
+                if (it.slotNumber == slotNumber) it.copy(isVisible = !it.isVisible) else it
+            }
+            state.copy(layers = updated)
+        }
+        scheduleHighResTileUpdate(delayMs = 25)
+    }
+
+    fun setLayerMouzaScale(slotNumber: Int, scaleInchesPerMile: Float?) {
+        _uiState.update { state ->
+            val updated = state.layers.map {
+                if (it.slotNumber == slotNumber) {
+                    it.copy(
+                        scaleInchesPerMile = scaleInchesPerMile,
+                        scaleAutoDetected = false,
+                    )
+                } else it
+            }
+            val label = if (scaleInchesPerMile != null) formatMouzaScaleShort(scaleInchesPerMile) else "পিক্সেল"
+            state.copy(
+                layers = updated,
+                statusMessage = "নকশা ${toBengaliDigits(slotNumber)}-এর স্কেল সেট হয়েছে: $label",
+            )
+        }
+    }
+
+    // --- ALGORITHMS & PROTECTIONS ---
+    fun toggleRubberSheet() {
+        _uiState.update { state ->
+            val next = !state.rubberSheetEnabled
+            state.copy(
+                rubberSheetEnabled = next,
+                statusMessage = if (next) {
+                    "Thin-Plate Spline (TPS) রাবার-শীটিং চালু"
+                } else {
+                    "TPS রাবার-শীটিং বন্ধ (লিনিয়ার অ্যাফাইন)"
+                },
+            )
+        }
+        scheduleHighResTileUpdate(delayMs = 30)
+    }
+
+    fun toggleRansacProtection() {
+        _uiState.update { state ->
+            val next = !state.ransacProtectionEnabled
+            state.copy(
+                ransacProtectionEnabled = next,
+                statusMessage = if (next) {
+                    "RANSAC ফিল্টার চালু (ভুল পয়েন্ট বাদ দেবে)"
+                } else {
+                    "RANSAC ফিল্টার বন্ধ (সব পয়েন্ট ব্যবহার করবে)"
+                },
+            )
+        }
+        scheduleHighResTileUpdate(delayMs = 30)
+    }
+
+    // --- MEASUREMENT TOOLS ---
+    fun toggleMeasureMode() {
+        _uiState.update { state ->
+            val next = !state.measureModeEnabled
+            state.copy(
+                measureModeEnabled = next,
+                measureVertices = emptyList(),
+                statusMessage = if (next) "জমি পরিমাপ টুল চালু" else "জমি পরিমাপ বন্ধ",
+            )
+        }
+    }
+
+    fun setMeasureMode(mode: MeasureMode) {
+        _uiState.update { it.copy(measureMode = mode) }
+    }
+
+    fun addMeasureVertexAtCrosshair() {
+        val state = _uiState.value
+        val activeLayer = state.activeMeasureLayer
+        if (!activeLayer.isLoaded) return
+        val cam = if (state.step == AppStep.PANTOGRAPH) state.pantographCamera else activeLayer.camera
+        val pt = PantographTransform.screenCenterToImagePoint(
+            imgW = activeLayer.width,
+            imgH = activeLayer.height,
+            scale = cam.scale,
+            offsetX = cam.offsetX,
+            offsetY = cam.offsetY,
+        )
+        _uiState.update { st ->
+            st.copy(measureVertices = st.measureVertices + pt)
+        }
+    }
+
+    fun undoMeasureVertex() {
+        _uiState.update { state ->
+            if (state.measureVertices.isEmpty()) state else state.copy(measureVertices = state.measureVertices.dropLast(1))
+        }
+    }
+
+    fun clearMeasureVertices() {
+        _uiState.update { it.copy(measureVertices = emptyList()) }
+    }
+
+    // --- CAMERA LENS DISTORTION ---
+    fun correctCameraLensDistortion(slotNumber: Int, k1: Float, k2: Float) {
+        lensJob?.cancel()
+        lensJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(isLoading = true, loadingMessage = "ক্যামেরা লেন্সের বক্রতা সোজা করা হচ্ছে...", errorMessage = null)
+            }
+            try {
+                val layer = _uiState.value.layers.firstOrNull { it.slotNumber == slotNumber }
+                val src = layer?.sourceBitmap ?: return@launch
+                val corrected = withContext(Dispatchers.Default) {
+                    LensDistortionCorrector.undistort(src, k1, k2)
+                }
+                val colorOpt = layer.colorOption
+                val settings = _uiState.value.inkSettings
+                val tinted = withContext(Dispatchers.Default) {
+                    MapImageProcessor.extractTintedInkBitmap(corrected, colorOpt, settings)
+                }
+                _uiState.update { state ->
+                    val updatedLayers = state.layers.map { l ->
+                        if (l.slotNumber == slotNumber) {
+                            l.copy(
+                                sourceBitmap = corrected,
+                                tintedBitmap = tinted,
+                                lensK1 = k1,
+                                lensK2 = k2,
+                            )
+                        } else l
+                    }
+                    state.copy(
+                        layers = updatedLayers,
+                        isLoading = false,
+                        statusMessage = "লেন্সের বক্রতা সংশোধন সম্পন্ন",
+                    )
+                }
+                scheduleHighResTileUpdate(delayMs = 30)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "লেন্স সংশোধনে সমস্যা: ${e.localizedMessage ?: "অজানা ত্রুটি"}",
+                    )
+                }
+            }
+        }
+    }
+
+    // --- REPORTS & EXPORTS ---
+    fun setReportScope(scope: ReportViewScope) {
+        _uiState.update { it.copy(reportScope = scope) }
+    }
+
+    fun updateReportMetadata(metadata: SurveyReportMetadata) {
+        _uiState.update { it.copy(reportMetadata = metadata) }
+    }
+
+    fun generateSurveyReport() {
+        val state = _uiState.value
+        if (!state.map1.isLoaded) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isGeneratingReport = true, errorMessage = null)
+            }
+            try {
+                val context = getApplication<Application>()
+                val outliers = if (state.ransacProtectionEnabled && state.map2.isLoaded) {
+                    val filtered = PantographTransform.filterInlierPairs(
+                        srcPoints = state.map2.points,
+                        dstPoints = state.map1.points,
+                        mode = state.mode,
+                        refWidthPx = state.map1.width,
+                        refHeightPx = state.map1.height,
+                        ransacProtectionEnabled = true,
+                    )
+                    filtered.outlierIndices
+                } else emptySet()
+
+                val result = withContext(Dispatchers.Default) {
+                    SurveyReportGenerator.generateA4Report(
+                        context = context,
+                        map1 = state.map1,
+                        map2 = if (state.map2.isLoaded) state.map2 else null,
+                        extraLayers = state.extraLayers,
+                        mode = state.mode,
+                        fineTune = state.fineTune,
+                        inkSettings = state.inkSettings,
+                        rubberSheetEnabled = state.rubberSheetEnabled,
+                        ransacProtectionEnabled = state.ransacProtectionEnabled,
+                        outlierIndices = outliers,
+                        scope = state.reportScope,
+                        cropRegionBase = state.cropRegionBase,
+                        camera = state.pantographCamera,
+                        viewportW = state.viewportWidth,
+                        viewportH = state.viewportHeight,
+                        metadata = state.reportMetadata,
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isGeneratingReport = false,
+                        reportResult = result,
+                        showReportDialog = true,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isGeneratingReport = false,
+                        errorMessage = "প্রতিবেদন তৈরিতে সমস্যা: ${e.localizedMessage ?: "অজানা ত্রুটি"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportHybridPdf(saveToDownloads: Boolean = true, onProgress: (String) -> Unit = {}) {
+        val state = _uiState.value
+        if (!state.map1.isLoaded) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isLoading = true, loadingMessage = "হাইব্রিড PDF নকশা প্রস্তুত হচ্ছে...", errorMessage = null)
+            }
+            try {
+                val context = getApplication<Application>()
+                val pdfResult = withContext(Dispatchers.Default) {
+                    HybridPdfExporter.exportHybridPdf(
+                        context = context,
+                        map1 = state.map1,
+                        map2 = if (state.map2.isLoaded) state.map2 else null,
+                        extraLayers = state.extraLayers,
+                        mode = state.mode,
+                        fineTune = state.fineTune,
+                        inkSettings = state.inkSettings,
+                        rubberSheetEnabled = state.rubberSheetEnabled,
+                        ransacProtectionEnabled = state.ransacProtectionEnabled,
+                        onProgress = onProgress,
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        lastPdfExport = pdfResult,
+                        showExportSheet = true,
+                        statusMessage = "PDF তৈরি সম্পন্ন: ${pdfResult.fileName} (${pdfResult.savedLocationLabel})",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "PDF এক্সপোর্টে সমস্যা: ${e.localizedMessage ?: "অজানা ত্রুটি"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearLastPdfExport() {
+        _uiState.update { it.copy(lastPdfExport = null) }
+    }
+
+    fun exportSingleLayerOriginal(slotNumber: Int, saveToDownloads: Boolean = true) {
+        val state = _uiState.value
+        val layer = state.layers.firstOrNull { it.slotNumber == slotNumber } ?: return
+        if (!layer.isLoaded) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isLoading = true, loadingMessage = "মূল নকশা প্রস্তুত হচ্ছে...", errorMessage = null)
+            }
+            try {
+                val context = getApplication<Application>()
+                val res = withContext(Dispatchers.Default) {
+                    OriginalResolutionExporter.exportSingleLayerOriginal(context, layer, saveToDownloads)
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = "অরিজিনাল নকশা এক্সপোর্ট সম্পন্ন (${res.savedLocationLabel})",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "মূল নকশা এক্সপোর্টে সমস্যা: ${e.localizedMessage ?: "অজানা ত্রুটি"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportFullBundlePdf(saveToDownloads: Boolean = true, onProgress: (String) -> Unit = {}) {
+        val state = _uiState.value
+        if (!state.map1.isLoaded) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isLoading = true, loadingMessage = "সবগুলো নকশার বান্ডেল প্রস্তুত হচ্ছে...", errorMessage = null)
+            }
+            try {
+                val context = getApplication<Application>()
+                val res = withContext(Dispatchers.Default) {
+                    OriginalResolutionExporter.exportFullBundlePdf(
+                        context = context,
+                        map1 = state.map1,
+                        map2 = if (state.map2.isLoaded) state.map2 else null,
+                        extraLayers = state.extraLayers,
+                        mode = state.mode,
+                        fineTune = state.fineTune,
+                        inkSettings = state.inkSettings,
+                        rubberSheetEnabled = state.rubberSheetEnabled,
+                        ransacProtectionEnabled = state.ransacProtectionEnabled,
+                        saveToDownloads = saveToDownloads,
+                        onProgress = onProgress,
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = "বান্ডেল PDF সম্পন্ন: ${res.displayName} (${res.savedLocationLabel})",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "বান্ডেল তৈরি করতে সমস্যা: ${e.localizedMessage ?: "অজানা ত্রুটি"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportSuperimposedPng() {
+        val state = _uiState.value
+        if (!state.map1.isLoaded) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isLoading = true, loadingMessage = "PNG ছবি সেভ হচ্ছে...", errorMessage = null)
+            }
+            try {
+                val context = getApplication<Application>()
+                val fn = withContext(Dispatchers.Default) {
+                    MapExportHelper.exportSuperimposedPng(
+                        context = context,
+                        map1 = state.map1,
+                        map2 = if (state.map2.isLoaded) state.map2 else null,
+                        extraLayers = state.extraLayers,
+                        mode = state.mode,
+                        fineTune = state.fineTune,
+                        rubberSheetEnabled = state.rubberSheetEnabled,
+                        ransacProtectionEnabled = state.ransacProtectionEnabled,
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = "Pictures/Pantograph/$fn ফোল্ডারে সেভ হয়েছে",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "ছবি সেভ করা যায়নি: ${e.localizedMessage ?: "অজানা ত্রুটি"}",
+                    )
+                }
+            }
+        }
+    }
+
+    // --- SESSION & HISTORY ---
+    fun saveCurrentSession() {
+        val state = _uiState.value
+        if (!state.map1.isLoaded) return
+        viewModelScope.launch {
+            try {
+                val session = SavedSession(
+                    id = UUID.randomUUID().toString(),
+                    timestampMillis = System.currentTimeMillis(),
+                    map1Name = state.map1.fileName.ifBlank { "নকশা ১" },
+                    map2Name = state.map2.fileName.ifBlank { "নকশা ২" },
+                    mode = state.mode,
+                    map1ColorId = state.map1.colorOption.id,
+                    map2ColorId = state.map2.colorOption.id,
+                    map1Points = state.map1.points,
+                    map2Points = state.map2.points,
+                    map1Uri = state.map1.sourceUri?.toString(),
+                    map2Uri = state.map2.sourceUri?.toString(),
+                    map1Asset = state.map1.bundledAssetName,
+                    map2Asset = state.map2.bundledAssetName,
+                )
+                withContext(Dispatchers.IO) {
+                    historyRepo.save(session)
+                }
+                _uiState.update {
+                    it.copy(
+                        history = historyRepo.loadAll(),
+                        statusMessage = "প্যান্টাগ্রাফ সেশন সেভ করা হয়েছে",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = "সেশন সেভ করা যায়নি: ${e.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun loadSavedSession(session: SavedSession) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isLoading = true, loadingMessage = "সেশন লোড হচ্ছে...", errorMessage = null, showHistoryDialog = false)
+            }
+            try {
+                val context = getApplication<Application>()
+
+                // Load Map 1
+                val m1Src = if (!session.map1Asset.isNullOrBlank()) {
+                    MapImageProcessor.loadFromAssetPdf(context, session.map1Asset, pageIndex = 0)
+                } else if (!session.map1Uri.isNullOrBlank()) {
+                    MapImageProcessor.loadFromUri(context, Uri.parse(session.map1Uri), slotNumber = 1, pageIndex = 0)
+                } else null
+
+                // Load Map 2
+                val m2Src = if (!session.map2Asset.isNullOrBlank()) {
+                    MapImageProcessor.loadFromAssetPdf(context, session.map2Asset, pageIndex = 0)
+                } else if (!session.map2Uri.isNullOrBlank()) {
+                    MapImageProcessor.loadFromUri(context, Uri.parse(session.map2Uri), slotNumber = 2, pageIndex = 0)
+                } else null
+
+                if (m1Src == null) {
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = "নকশা ১ ফাইল পাওয়া যায়নি")
+                    }
+                    return@launch
+                }
+
+                val color1 = MapColorOption.fromId(session.map1ColorId) ?: MapColorOption.RED
+                val color2 = MapColorOption.fromId(session.map2ColorId) ?: MapColorOption.BLUE
+                val settings = _uiState.value.inkSettings
+
+                val (tint1, tint2) = withContext(Dispatchers.Default) {
+                    val t1 = MapImageProcessor.extractTintedInkBitmap(m1Src.bitmap, color1, settings)
+                    val t2 = m2Src?.let { MapImageProcessor.extractTintedInkBitmap(it.bitmap, color2, settings) }
+                    t1 to t2
+                }
+
+                _uiState.update { state ->
+                    val layer1 = MapLayer(
+                        id = "map_1",
+                        slotNumber = 1,
+                        fileName = session.map1Name,
+                        sourceUri = session.map1Uri?.let { Uri.parse(it) },
+                        bundledAssetName = session.map1Asset,
+                        cachedPdfPath = m1Src.cachedPdfPath,
+                        pdfPageWidthPt = m1Src.pdfPageWidthPt,
+                        pdfPageHeightPt = m1Src.pdfPageHeightPt,
+                        referencePaperLum = m1Src.referencePaperLum,
+                        sourceBitmap = m1Src.bitmap,
+                        tintedBitmap = tint1,
+                        colorOption = color1,
+                        points = session.map1Points,
+                    )
+                    val layer2 = MapLayer(
+                        id = "map_2",
+                        slotNumber = 2,
+                        fileName = session.map2Name,
+                        sourceUri = session.map2Uri?.let { Uri.parse(it) },
+                        bundledAssetName = session.map2Asset,
+                        cachedPdfPath = m2Src?.cachedPdfPath,
+                        pdfPageWidthPt = m2Src?.pdfPageWidthPt ?: 0f,
+                        pdfPageHeightPt = m2Src?.pdfPageHeightPt ?: 0f,
+                        referencePaperLum = m2Src?.referencePaperLum ?: 230f,
+                        sourceBitmap = m2Src?.bitmap,
+                        tintedBitmap = tint2,
+                        colorOption = color2,
+                        points = session.map2Points,
+                    )
+                    state.copy(
+                        mode = session.mode,
+                        layers = listOf(layer1, layer2),
+                        step = if (layer2.isLoaded && session.map2Points.size >= session.mode.pointCount) {
+                            AppStep.PANTOGRAPH
+                        } else AppStep.MAP_1,
+                        isLoading = false,
+                        statusMessage = "সেশন লোড সম্পন্ন",
+                    )
+                }
+                scheduleHighResTileUpdate(delayMs = 35)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isLoading = false, errorMessage = "সেশন লোড করা যায়নি: ${e.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun deleteSavedSession(sessionId: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { historyRepo.delete(sessionId) }
+            _uiState.update { it.copy(history = historyRepo.loadAll()) }
+        }
+    }
+
+    // --- UI TOGGLES ---
+    fun setShowAddMapDialog(show: Boolean, pendingSlot: Int? = null) {
+        _uiState.update { it.copy(showAddMapDialog = show, pendingPickerSlot = pendingSlot) }
+    }
+
+    fun setShowHistoryDialog(show: Boolean) {
+        _uiState.update { it.copy(showHistoryDialog = show) }
+    }
+
+    fun setShowHelpDialog(show: Boolean) {
+        _uiState.update { it.copy(showHelpDialog = show) }
+    }
+
+    fun setShowInkSheet(show: Boolean) {
+        _uiState.update { it.copy(showInkSheet = show) }
+    }
+
+    fun setShowFineTuneSheet(show: Boolean) {
+        _uiState.update { it.copy(showFineTuneSheet = show) }
+    }
+
+    fun setShowScaleDialog(show: Boolean) {
+        _uiState.update { it.copy(showScaleDialog = show) }
+    }
+
+    fun setShowQualityReportDialog(show: Boolean) {
+        _uiState.update { it.copy(showQualityReportDialog = show) }
+    }
+
+    fun setShowReportDialog(show: Boolean) {
+        _uiState.update { it.copy(showReportDialog = show) }
+    }
+
+    fun setShowExportSheet(show: Boolean) {
+        _uiState.update { it.copy(showExportSheet = show) }
+    }
+
+    fun toggleFullScreenCanvas() {
+        _uiState.update { it.copy(isFullScreenCanvas = !it.isFullScreenCanvas) }
+    }
+
+    fun setCrossfadeBalance(balance: Float) {
+        val clamped = balance.coerceIn(0f, 1f)
+        _uiState.update { state ->
+            val updated = state.layers.map { layer ->
+                when (layer.slotNumber) {
+                    1 -> layer.copy(opacity = (1f - clamped).coerceAtLeast(0.05f))
+                    2 -> layer.copy(opacity = clamped.coerceAtLeast(0.05f))
+                    else -> layer
+                }
+            }
+            state.copy(layers = updated, crossfadeBalance = clamped)
+        }
+    }
+
+    fun setCropModeEnabled(enabled: Boolean) {
+        _uiState.update { state ->
+            val region = if (enabled && state.cropRegionBase == null && state.map1.isLoaded) {
+                SurveyReportGenerator.computeVisibleBaseRegion(state.map1, state.pantographCamera, state.viewportWidth, state.viewportHeight)
+            } else state.cropRegionBase
+            state.copy(cropModeEnabled = enabled, cropRegionBase = region)
+        }
+    }
+
+    fun setCropHideOutside(hide: Boolean) {
+        _uiState.update { it.copy(cropHideOutside = hide) }
+    }
+
+    fun setCropRegionBase(region: CropRegionData?) {
+        _uiState.update { it.copy(cropRegionBase = region) }
+    }
+
+    fun setActiveColorSheetSlot(slot: Int?) {
+        _uiState.update { it.copy(activeColorSheetSlot = slot) }
+    }
+
+    fun clearStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    fun clearErrorMessage() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+}

@@ -1,0 +1,874 @@
+package com.advkaramullah.diary.ui.screens
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.advkaramullah.diary.ui.utils.DarkNavy
+import com.advkaramullah.diary.ui.utils.LanguageManager
+import com.advkaramullah.diary.ui.utils.MouzaMapCleanerHelper
+import com.advkaramullah.diary.ui.utils.toBengaliNumerals
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * ViewModel to preserve Pantagraph Studio state across screen rotations
+ */
+class PantagraphStudioViewModel : ViewModel() {
+    var rawMap1Bitmap by mutableStateOf<Bitmap?>(null)
+    var alphaMask1Bitmap by mutableStateOf<Bitmap?>(null)
+
+    var rawMap2Bitmap by mutableStateOf<Bitmap?>(null)
+    var alphaMask2Bitmap by mutableStateOf<Bitmap?>(null)
+
+    var map1FileName by mutableStateOf("")
+    var map2FileName by mutableStateOf("")
+
+    val map1Points = mutableStateListOf<DrawingPoint>()
+    val map2Points = mutableStateListOf<DrawingPoint>()
+
+    var selectedPointsMode by mutableIntStateOf(2)
+    var activeStepTab by mutableIntStateOf(1)
+
+    var opacityPercent by mutableFloatStateOf(50f)
+    var cleanStrength by mutableFloatStateOf(0.65f)
+    var splitRatio by mutableFloatStateOf(0.5f)
+
+    var isPolygonModeEnabled by mutableStateOf(false)
+    var isAddPlotLabelMode by mutableStateOf(false)
+    var mouzaScale by mutableStateOf(MouzaMapScale.SCALE_16_INCH)
+
+    val map1PolygonPoints = mutableStateListOf<DrawingPoint>()
+    val map2PolygonPoints = mutableStateListOf<DrawingPoint>()
+
+    val map1PlotLabels = mutableStateListOf<PlotNumberLabel>()
+    val map2PlotLabels = mutableStateListOf<PlotNumberLabel>()
+
+    var map1Color by mutableStateOf(PantagraphLineColor.RED)
+    var map2Color by mutableStateOf(PantagraphLineColor.BLUE)
+    var viewMode by mutableStateOf(PantagraphViewMode.SUPERIMPOSE)
+
+    override fun onCleared() {
+        super.onCleared()
+        rawMap1Bitmap?.takeIf { !it.isRecycled }?.recycle()
+        alphaMask1Bitmap?.takeIf { !it.isRecycled }?.recycle()
+        rawMap2Bitmap?.takeIf { !it.isRecycled }?.recycle()
+        alphaMask2Bitmap?.takeIf { !it.isRecycled }?.recycle()
+    }
+}
+
+/**
+ * Helper to query exact display file name from ContentResolver
+ */
+private fun queryFileName(context: Context, uri: Uri, fallback: String): String {
+    return try {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex != -1) cursor.getString(nameIndex) else fallback
+            } else fallback
+        } ?: fallback
+    } catch (e: Exception) {
+        fallback
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PantagraphStudioScreen(
+    onBack: () -> Unit = {},
+    vm: PantagraphStudioViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val isBn = LanguageManager.appLanguage.value == "bn"
+
+    // Screen-level transient UI states
+    var isProcessingMap1 by remember { mutableStateOf(false) }
+    var isProcessingMap2 by remember { mutableStateOf(false) }
+    var isGeneratingPdf by remember { mutableStateOf(false) }
+
+    var superimposeScale by remember { mutableFloatStateOf(1f) }
+    var superimposeOffsetX by remember { mutableFloatStateOf(0f) }
+    var superimposeOffsetY by remember { mutableFloatStateOf(0f) }
+
+    var isCrosshairEnabled by rememberSaveable { mutableStateOf(true) }
+    var isFullScreenMode by rememberSaveable { mutableStateOf(false) }
+    var showPdfMetadataDialog by rememberSaveable { mutableStateOf(false) }
+    var showReportPreviewModal by rememberSaveable { mutableStateOf(false) }
+    var isZoomViewSelected by rememberSaveable { mutableStateOf(true) }
+
+    var showPlotLabelDialog by remember { mutableStateOf(false) }
+    var pendingLabelPoint by remember { mutableStateOf<DrawingPoint?>(null) }
+
+    var surveyMouzaName by rememberSaveable { mutableStateOf("") }
+    var surveyJlNo by rememberSaveable { mutableStateOf("") }
+    var surveyUpazilaDistrict by rememberSaveable { mutableStateOf("") }
+    var surveyorName by rememberSaveable { mutableStateOf("") }
+    var surveyNotes by rememberSaveable { mutableStateOf("") }
+
+    var showMap1ColorMenu by remember { mutableStateOf(false) }
+    var showMap2ColorMenu by remember { mutableStateOf(false) }
+    var showViewModeMenu by remember { mutableStateOf(false) }
+
+    // Auto Step Advance: Tab 1 -> Tab 2 -> Tab 3
+    LaunchedEffect(vm.map1Points.size, vm.selectedPointsMode) {
+        if (vm.map1Points.size == vm.selectedPointsMode && vm.activeStepTab == 1 && vm.map2Points.size < vm.selectedPointsMode) {
+            vm.activeStepTab = 2
+            Toast.makeText(context, if (isBn) "২নং নকশায় পয়েন্ট দিন" else "Set points on Map 2", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(vm.map2Points.size, vm.selectedPointsMode) {
+        if (vm.map2Points.size == vm.selectedPointsMode && vm.activeStepTab == 2) {
+            vm.activeStepTab = 3
+            Toast.makeText(context, if (isBn) "প্যান্টাগ্রাফ প্রস্তুত!" else "Pantagraph Ready!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Debounced Alpha Mask generation for Map 1
+    LaunchedEffect(vm.rawMap1Bitmap, vm.cleanStrength) {
+        val raw = vm.rawMap1Bitmap
+        if (raw != null) {
+            delay(300)
+            ensureActive()
+            val newMask = MouzaMapCleanerHelper.cleanToAlphaMask(raw, vm.cleanStrength)
+            val oldMask = vm.alphaMask1Bitmap
+            vm.alphaMask1Bitmap = newMask
+            if (oldMask != null && oldMask !== vm.rawMap1Bitmap && oldMask !== newMask && !oldMask.isRecycled) {
+                oldMask.recycle()
+            }
+        } else {
+            val oldMask = vm.alphaMask1Bitmap
+            vm.alphaMask1Bitmap = null
+            if (oldMask != null && oldMask !== vm.rawMap1Bitmap && !oldMask.isRecycled) {
+                oldMask.recycle()
+            }
+        }
+    }
+
+    // Debounced Alpha Mask generation for Map 2
+    LaunchedEffect(vm.rawMap2Bitmap, vm.cleanStrength) {
+        val raw = vm.rawMap2Bitmap
+        if (raw != null) {
+            delay(300)
+            ensureActive()
+            val newMask = MouzaMapCleanerHelper.cleanToAlphaMask(raw, vm.cleanStrength)
+            val oldMask = vm.alphaMask2Bitmap
+            vm.alphaMask2Bitmap = newMask
+            if (oldMask != null && oldMask !== vm.rawMap2Bitmap && oldMask !== newMask && !oldMask.isRecycled) {
+                oldMask.recycle()
+            }
+        } else {
+            val oldMask = vm.alphaMask2Bitmap
+            vm.alphaMask2Bitmap = null
+            if (oldMask != null && oldMask !== vm.rawMap2Bitmap && !oldMask.isRecycled) {
+                oldMask.recycle()
+            }
+        }
+    }
+
+    // 0ms Instant Color Swap for Map 1 & Map 2
+    val cleanedMap1Bitmap = remember(vm.alphaMask1Bitmap, vm.map1Color) {
+        val mask = vm.alphaMask1Bitmap
+        if (mask != null) MouzaMapCleanerHelper.applyColorFilter(mask, vm.map1Color) else null
+    }
+
+    val cleanedMap2Bitmap = remember(vm.alphaMask2Bitmap, vm.map2Color) {
+        val mask = vm.alphaMask2Bitmap
+        if (mask != null) MouzaMapCleanerHelper.applyColorFilter(mask, vm.map2Color) else null
+    }
+
+    // Trim excess points when selectedPointsMode changes
+    LaunchedEffect(vm.selectedPointsMode) {
+        if (vm.map1Points.size > vm.selectedPointsMode) {
+            while (vm.map1Points.size > vm.selectedPointsMode) vm.map1Points.removeAt(vm.map1Points.lastIndex)
+        }
+        if (vm.map2Points.size > vm.selectedPointsMode) {
+            while (vm.map2Points.size > vm.selectedPointsMode) vm.map2Points.removeAt(vm.map2Points.lastIndex)
+        }
+    }
+
+    // Camera URI Helper
+    var tempCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var cameraTargetMap by remember { mutableIntStateOf(1) }
+
+    fun createTempImageUri(): Uri {
+        val file = File.createTempFile("mouza_map_", ".jpg", context.cacheDir)
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success && tempCameraUri != null) {
+            val uri = tempCameraUri!!
+            if (cameraTargetMap == 1) isProcessingMap1 = true else isProcessingMap2 = true
+            coroutineScope.launch {
+                try {
+                    val bmp = MouzaMapCleanerHelper.loadBitmapFromUri(context, uri)
+                    if (bmp != null) {
+                        if (cameraTargetMap == 1) {
+                            val oldRaw = vm.rawMap1Bitmap
+                            vm.rawMap1Bitmap = bmp
+                            vm.map1FileName = "Camera_Map1.jpg"
+                            if (oldRaw != null && oldRaw !== bmp && oldRaw !== vm.rawMap2Bitmap && !oldRaw.isRecycled) {
+                                oldRaw.recycle()
+                            }
+                        } else {
+                            val oldRaw = vm.rawMap2Bitmap
+                            vm.rawMap2Bitmap = bmp
+                            vm.map2FileName = "Camera_Map2.jpg"
+                            if (oldRaw != null && oldRaw !== bmp && oldRaw !== vm.rawMap1Bitmap && !oldRaw.isRecycled) {
+                                oldRaw.recycle()
+                            }
+                        }
+                        Toast.makeText(context, if (isBn) "ছবি লোড হয়েছে" else "Photo loaded", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, if (isBn) "ছবি লোড করা যায়নি" else "Failed to load photo", Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    isProcessingMap1 = false
+                    isProcessingMap2 = false
+                }
+            }
+        }
+    }
+
+    // Media Pickers
+    val map1PickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            isProcessingMap1 = true
+            coroutineScope.launch {
+                try {
+                    val bmp = MouzaMapCleanerHelper.loadBitmapFromUri(context, uri)
+                    if (bmp != null) {
+                        val oldRaw = vm.rawMap1Bitmap
+                        vm.rawMap1Bitmap = bmp
+                        vm.map1FileName = queryFileName(context, uri, "Map1.pdf")
+                        if (oldRaw != null && oldRaw !== bmp && oldRaw !== vm.rawMap2Bitmap && !oldRaw.isRecycled) {
+                            oldRaw.recycle()
+                        }
+                        Toast.makeText(context, if (isBn) "১নং মৌজা নকশা লোড হয়েছে" else "Map 1 loaded", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, if (isBn) "১নং নকশা লোড করা যায়নি" else "Failed to load Map 1", Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    isProcessingMap1 = false
+                }
+            }
+        }
+    }
+
+    val map2PickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            isProcessingMap2 = true
+            coroutineScope.launch {
+                try {
+                    val bmp = MouzaMapCleanerHelper.loadBitmapFromUri(context, uri)
+                    if (bmp != null) {
+                        val oldRaw = vm.rawMap2Bitmap
+                        vm.rawMap2Bitmap = bmp
+                        vm.map2FileName = queryFileName(context, uri, "Map2.pdf")
+                        if (oldRaw != null && oldRaw !== bmp && oldRaw !== vm.rawMap1Bitmap && !oldRaw.isRecycled) {
+                            oldRaw.recycle()
+                        }
+                        Toast.makeText(context, if (isBn) "২নং মৌজা নকশা লোড হয়েছে" else "Map 2 loaded", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, if (isBn) "২নং নকশা লোড করা যায়নি" else "Failed to load Map 2", Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    isProcessingMap2 = false
+                }
+            }
+        }
+    }
+
+    val bmp1 = cleanedMap1Bitmap ?: vm.rawMap1Bitmap
+    val bmp2 = cleanedMap2Bitmap ?: vm.rawMap2Bitmap
+    val isAligned = vm.activeStepTab == 3 && bmp1 != null && bmp2 != null && vm.map1Points.size >= vm.selectedPointsMode && vm.map2Points.size >= vm.selectedPointsMode
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF4F6F9))
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. Top App Header Bar
+            PantagraphTopBar(
+                isAligned = isAligned,
+                isFullScreenMode = isFullScreenMode,
+                isBn = isBn,
+                onBack = onBack,
+                onOpenPdfMetadata = { showPdfMetadataDialog = true },
+                onToggleFullScreen = { isFullScreenMode = !isFullScreenMode },
+                onOpenHistory = {
+                    Toast.makeText(context, if (isBn) "প্যান্টাগ্রাফ ইতিহাস" else "Pantagraph History", Toast.LENGTH_SHORT).show()
+                },
+                onOpenHelp = {
+                    Toast.makeText(context, if (isBn) "সাহায্য ও নির্দেশিকা" else "Help & Guide", Toast.LENGTH_SHORT).show()
+                },
+                onReset = {
+                    vm.map1Points.clear()
+                    vm.map2Points.clear()
+                    vm.map1PolygonPoints.clear()
+                    vm.map2PolygonPoints.clear()
+                    vm.map1PlotLabels.clear()
+                    vm.map2PlotLabels.clear()
+                    vm.isPolygonModeEnabled = false
+                    vm.isAddPlotLabelMode = false
+
+                    val r1 = vm.rawMap1Bitmap
+                    val a1 = vm.alphaMask1Bitmap
+                    val r2 = vm.rawMap2Bitmap
+                    val a2 = vm.alphaMask2Bitmap
+
+                    vm.rawMap1Bitmap = null
+                    vm.rawMap2Bitmap = null
+                    vm.alphaMask1Bitmap = null
+                    vm.alphaMask2Bitmap = null
+
+                    if (r1 != null && !r1.isRecycled) r1.recycle()
+                    if (a1 != null && a1 !== r1 && !a1.isRecycled) a1.recycle()
+                    if (r2 != null && r2 !== r1 && !r2.isRecycled) r2.recycle()
+                    if (a2 != null && a2 !== r2 && a2 !== a1 && !a2.isRecycled) a2.recycle()
+
+                    vm.splitRatio = 0.5f
+                    superimposeScale = 1f
+                    superimposeOffsetX = 0f
+                    superimposeOffsetY = 0f
+                    Toast.makeText(context, if (isBn) "রিসেট করা হয়েছে" else "Reset complete", Toast.LENGTH_SHORT).show()
+                }
+            )
+
+            // 2. Mode Selector & Step Workflow Tabs
+            PantagraphStepHeaderSection(
+                isFullScreenMode = isFullScreenMode,
+                selectedPointsMode = vm.selectedPointsMode,
+                activeStepTab = vm.activeStepTab,
+                map1PointsSize = vm.map1Points.size,
+                map2PointsSize = vm.map2Points.size,
+                isAligned = isAligned,
+                superimposeScale = superimposeScale,
+                isPolygonModeEnabled = vm.isPolygonModeEnabled,
+                isAddPlotLabelMode = vm.isAddPlotLabelMode,
+                mouzaScale = vm.mouzaScale,
+                isBn = isBn,
+                onSelectPointsMode = { vm.selectedPointsMode = it },
+                onSelectTab = { vm.activeStepTab = it },
+                onTogglePolygonMode = {
+                    vm.isPolygonModeEnabled = !vm.isPolygonModeEnabled
+                    if (vm.isPolygonModeEnabled) vm.isAddPlotLabelMode = false
+                },
+                onToggleAddPlotLabelMode = {
+                    vm.isAddPlotLabelMode = !vm.isAddPlotLabelMode
+                    if (vm.isAddPlotLabelMode) vm.isPolygonModeEnabled = false
+                },
+                onSelectMouzaScale = { vm.mouzaScale = it }
+            )
+
+            // 3. Main Step Body Content Canvas Area
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                when (vm.activeStepTab) {
+                    1 -> {
+                        if (bmp1 != null) {
+                            InteractiveMapCanvasView(
+                                bitmap = bmp1,
+                                points = vm.map1Points,
+                                maxPoints = vm.selectedPointsMode,
+                                pointColor = vm.map1Color.color,
+                                isCrosshairEnabled = isCrosshairEnabled,
+                                onAddPoint = { pt ->
+                                    if (vm.map1Points.size < vm.selectedPointsMode) {
+                                        vm.map1Points.add(pt)
+                                    }
+                                },
+                                onUndoPoint = {
+                                    if (vm.map1Points.isNotEmpty()) vm.map1Points.removeAt(vm.map1Points.lastIndex)
+                                },
+                                onChangeMap = {
+                                    val r1 = vm.rawMap1Bitmap
+                                    val a1 = vm.alphaMask1Bitmap
+                                    vm.rawMap1Bitmap = null
+                                    vm.alphaMask1Bitmap = null
+                                    vm.map1Points.clear()
+                                    vm.map1PolygonPoints.clear()
+                                    vm.map1PlotLabels.clear()
+                                    if (r1 != null && r1 !== vm.rawMap2Bitmap && !r1.isRecycled) r1.recycle()
+                                    if (a1 != null && a1 !== vm.rawMap2Bitmap && a1 !== r1 && !a1.isRecycled) a1.recycle()
+                                },
+                                mapBadgeTitle = if (isBn) "● নকশা ১ (লাল)" else "● Map 1 (Red)",
+                                mapFileName = vm.map1FileName,
+                                isPolygonModeEnabled = vm.isPolygonModeEnabled,
+                                polygonPoints = vm.map1PolygonPoints.toList(),
+                                mapScale = vm.mouzaScale,
+                                onAddPolygonPoint = { pt -> vm.map1PolygonPoints.add(pt) },
+                                onUndoPolygonPoint = { if (vm.map1PolygonPoints.isNotEmpty()) vm.map1PolygonPoints.removeAt(vm.map1PolygonPoints.lastIndex) },
+                                isAddPlotLabelMode = vm.isAddPlotLabelMode,
+                                plotLabels = vm.map1PlotLabels.toList(),
+                                onAddPlotLabelAtPoint = { pt ->
+                                    pendingLabelPoint = pt
+                                    showPlotLabelDialog = true
+                                },
+                                isBn = isBn
+                            )
+                        } else {
+                            MapSelectionPlaceholderView(
+                                stepNumber = 1,
+                                isBn = isBn,
+                                onPickFile = { map1PickerLauncher.launch("*/*") },
+                                onPickGallery = { map1PickerLauncher.launch("image/*") },
+                                onPickCamera = {
+                                    cameraTargetMap = 1
+                                    val uri = createTempImageUri()
+                                    tempCameraUri = uri
+                                    cameraLauncher.launch(uri)
+                                }
+                            )
+                        }
+                    }
+                    2 -> {
+                        if (bmp2 != null) {
+                            InteractiveMapCanvasView(
+                                bitmap = bmp2,
+                                points = vm.map2Points,
+                                maxPoints = vm.selectedPointsMode,
+                                pointColor = vm.map2Color.color,
+                                isCrosshairEnabled = isCrosshairEnabled,
+                                onAddPoint = { pt ->
+                                    if (vm.map2Points.size < vm.selectedPointsMode) {
+                                        vm.map2Points.add(pt)
+                                    }
+                                },
+                                onUndoPoint = {
+                                    if (vm.map2Points.isNotEmpty()) vm.map2Points.removeAt(vm.map2Points.lastIndex)
+                                },
+                                onChangeMap = {
+                                    val r2 = vm.rawMap2Bitmap
+                                    val a2 = vm.alphaMask2Bitmap
+                                    vm.rawMap2Bitmap = null
+                                    vm.alphaMask2Bitmap = null
+                                    vm.map2Points.clear()
+                                    vm.map2PolygonPoints.clear()
+                                    vm.map2PlotLabels.clear()
+                                    if (r2 != null && r2 !== vm.rawMap1Bitmap && !r2.isRecycled) r2.recycle()
+                                    if (a2 != null && a2 !== vm.rawMap1Bitmap && a2 !== r2 && !a2.isRecycled) a2.recycle()
+                                },
+                                mapBadgeTitle = if (isBn) "● নকশা ২ (নীল)" else "● Map 2 (Blue)",
+                                mapFileName = vm.map2FileName,
+                                isPolygonModeEnabled = vm.isPolygonModeEnabled,
+                                polygonPoints = vm.map2PolygonPoints.toList(),
+                                mapScale = vm.mouzaScale,
+                                onAddPolygonPoint = { pt -> vm.map2PolygonPoints.add(pt) },
+                                onUndoPolygonPoint = { if (vm.map2PolygonPoints.isNotEmpty()) vm.map2PolygonPoints.removeAt(vm.map2PolygonPoints.lastIndex) },
+                                isAddPlotLabelMode = vm.isAddPlotLabelMode,
+                                plotLabels = vm.map2PlotLabels.toList(),
+                                onAddPlotLabelAtPoint = { pt ->
+                                    pendingLabelPoint = pt
+                                    showPlotLabelDialog = true
+                                },
+                                isBn = isBn
+                            )
+                        } else {
+                            MapSelectionPlaceholderView(
+                                stepNumber = 2,
+                                isBn = isBn,
+                                onPickFile = { map2PickerLauncher.launch("*/*") },
+                                onPickGallery = { map2PickerLauncher.launch("image/*") },
+                                onPickCamera = {
+                                    cameraTargetMap = 2
+                                    val uri = createTempImageUri()
+                                    tempCameraUri = uri
+                                    cameraLauncher.launch(uri)
+                                }
+                            )
+                        }
+                    }
+                    else -> {
+                        if (bmp1 != null && bmp2 != null && vm.map1Points.size >= vm.selectedPointsMode && vm.map2Points.size >= vm.selectedPointsMode) {
+                            PantagraphSuperimposeCanvasView(
+                                map1Bitmap = bmp1,
+                                map2Bitmap = bmp2,
+                                map1Points = vm.map1Points.toList(),
+                                map2Points = vm.map2Points.toList(),
+                                pointCount = vm.selectedPointsMode,
+                                opacityPercent = vm.opacityPercent,
+                                viewMode = vm.viewMode,
+                                splitRatio = vm.splitRatio,
+                                onSplitRatioChange = { vm.splitRatio = it },
+                                map1Color = vm.map1Color.color,
+                                map2Color = vm.map2Color.color,
+                                onUpdateMap1Point = { idx, newPt ->
+                                    if (idx in vm.map1Points.indices) {
+                                        vm.map1Points[idx] = newPt
+                                    }
+                                },
+                                onTransformChange = { s, ox, oy ->
+                                    superimposeScale = s
+                                    superimposeOffsetX = ox
+                                    superimposeOffsetY = oy
+                                },
+                                isBn = isBn
+                            )
+                        } else {
+                            // Step 3 Incomplete Prompt
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(70.dp),
+                                    shape = CircleShape,
+                                    color = Color(0xFFF3E5F5)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(imageVector = Icons.Default.Layers, contentDescription = null, tint = Color(0xFF7B1FA2), modifier = Modifier.size(34.dp))
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                Text(
+                                    text = if (isBn) "পয়েন্ট মেলানো সম্পন্ন হয়নি" else "Point Alignment Incomplete",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DarkNavy
+                                )
+
+                                Text(
+                                    text = if (isBn) "প্যান্টাগ্রাফ সুপারইম্পোজ দেখতে উভয় নকশায় ${vm.selectedPointsMode}টি করে সাধারণ পয়েন্ট দিন।" else "Set ${vm.selectedPointsMode} matching points on both maps to view Pantagraph",
+                                    fontSize = 12.sp,
+                                    color = Color.Gray,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
+                                )
+
+                                // Point Status Badges
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = Color(0xFFFFEBEE),
+                                        border = BorderStroke(1.dp, Color(0xFFFFCDD2))
+                                    ) {
+                                        Text(
+                                            text = if (isBn) "● নকশা ১ (লাল): ${toBengaliNumerals(vm.map1Points.size)}/${vm.selectedPointsMode}" else "● Map 1 (Red): ${vm.map1Points.size}/${vm.selectedPointsMode}",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFFD32F2F),
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = Color(0xFFE3F2FD),
+                                        border = BorderStroke(1.dp, Color(0xFFBBDEFB))
+                                    ) {
+                                        Text(
+                                            text = if (isBn) "● নকশা ২ (নীল): ${toBengaliNumerals(vm.map2Points.size)}/${vm.selectedPointsMode}" else "● Map 2 (Blue): ${vm.map2Points.size}/${vm.selectedPointsMode}",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF1E88E5),
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Button(
+                                    onClick = {
+                                        vm.activeStepTab = if (vm.map1Points.size < vm.selectedPointsMode) 1 else 2
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = DarkNavy),
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = if (vm.map1Points.size < vm.selectedPointsMode) (if (isBn) "➔ নকশা ১-এ পয়েন্ট দিন" else "➔ Set points on Map 1") else (if (isBn) "➔ নকশা ২-এ পয়েন্ট দিন" else "➔ Set points on Map 2"),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Bottom Pantagraph Controls
+            PantagraphBottomControls(
+                isFullScreenMode = isFullScreenMode,
+                activeStepTab = vm.activeStepTab,
+                isAligned = isAligned,
+                opacityPercent = vm.opacityPercent,
+                cleanStrength = vm.cleanStrength,
+                hasMap1 = vm.alphaMask1Bitmap != null || vm.rawMap1Bitmap != null,
+                hasMap2 = vm.alphaMask2Bitmap != null || vm.rawMap2Bitmap != null,
+                map1Color = vm.map1Color,
+                map2Color = vm.map2Color,
+                viewMode = vm.viewMode,
+                isCrosshairEnabled = isCrosshairEnabled,
+                showMap1ColorMenu = showMap1ColorMenu,
+                showMap2ColorMenu = showMap2ColorMenu,
+                showViewModeMenu = showViewModeMenu,
+                isBn = isBn,
+                onOpacityChange = { vm.opacityPercent = it },
+                onCleanStrengthChange = { vm.cleanStrength = it },
+                onOpenReportPreview = { showReportPreviewModal = true },
+                onToggleMap1ColorMenu = { showMap1ColorMenu = it },
+                onSelectMap1Color = { vm.map1Color = it; showMap1ColorMenu = false },
+                onToggleMap2ColorMenu = { showMap2ColorMenu = it },
+                onSelectMap2Color = { vm.map2Color = it; showMap2ColorMenu = false },
+                onToggleViewModeMenu = { showViewModeMenu = it },
+                onSelectViewMode = { vm.viewMode = it; showViewModeMenu = false },
+                onToggleCrosshair = { isCrosshairEnabled = !isCrosshairEnabled }
+            )
+        }
+
+        // Exit Fullscreen Floating Chip
+        if (isFullScreenMode) {
+            Surface(
+                onClick = { isFullScreenMode = false },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 16.dp, end = 16.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = DarkNavy,
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(imageVector = Icons.Default.FullscreenExit, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = if (isBn) "ফুল-স্ক্রিন বন্ধ" else "Exit Fullscreen", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    // Centered Processing Loader Dialog
+    PantagraphProcessingLoaderDialog(
+        isProcessingMap1 = isProcessingMap1 || isGeneratingPdf,
+        isProcessingMap2 = isProcessingMap2,
+        isBn = isBn
+    )
+
+    // Plot Number Input Dialog
+    PlotNumberInputDialog(
+        showDialog = showPlotLabelDialog,
+        isBn = isBn,
+        onDismiss = {
+            showPlotLabelDialog = false
+            pendingLabelPoint = null
+        },
+        onConfirmSave = { labelText, usePill ->
+            val pt = pendingLabelPoint
+            if (pt != null) {
+                val newLabel = PlotNumberLabel(
+                    numberText = labelText,
+                    pos = pt,
+                    usePillBackground = usePill
+                )
+                if (vm.activeStepTab == 1) {
+                    vm.map1PlotLabels.add(newLabel)
+                } else {
+                    vm.map2PlotLabels.add(newLabel)
+                }
+            }
+            showPlotLabelDialog = false
+            pendingLabelPoint = null
+        }
+    )
+
+    // Report Preview Modal
+    PantagraphReportPreviewModal(
+        showModal = showReportPreviewModal,
+        isZoomViewSelected = isZoomViewSelected,
+        isBn = isBn,
+        onDismiss = { showReportPreviewModal = false },
+        onSelectZoomView = { isZoomViewSelected = it },
+        onOpenMetadataDialog = {
+            showReportPreviewModal = false
+            showPdfMetadataDialog = true
+        }
+    )
+
+    // PDF Survey Metadata Dialog
+    PantagraphPdfMetadataDialog(
+        showDialog = showPdfMetadataDialog,
+        surveyMouzaName = surveyMouzaName,
+        surveyJlNo = surveyJlNo,
+        surveyUpazilaDistrict = surveyUpazilaDistrict,
+        surveyorName = surveyorName,
+        surveyNotes = surveyNotes,
+        isBn = isBn,
+        onDismiss = { showPdfMetadataDialog = false },
+        onUpdateMouzaName = { surveyMouzaName = it },
+        onUpdateJlNo = { surveyJlNo = it },
+        onUpdateUpazilaDistrict = { surveyUpazilaDistrict = it },
+        onUpdateSurveyorName = { surveyorName = it },
+        onUpdateNotes = { surveyNotes = it },
+        onConfirmGeneratePdf = {
+            val b1 = cleanedMap1Bitmap ?: vm.rawMap1Bitmap
+            val b2 = cleanedMap2Bitmap ?: vm.rawMap2Bitmap
+            if (b1 != null && b2 != null) {
+                val matrix = PantagraphAlignmentEngine.buildAlignmentMatrix(b1, b2, vm.map1Points.toList(), vm.map2Points.toList(), vm.selectedPointsMode)
+                if (matrix == null) {
+                    Toast.makeText(context, if (isBn) "পয়েন্ট আলাদা জায়গায় দিন" else "Place points apart", Toast.LENGTH_SHORT).show()
+                    return@PantagraphPdfMetadataDialog
+                }
+                showPdfMetadataDialog = false
+                isGeneratingPdf = true
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        val pdfFile = PantagraphPdfGenerator.generatePantagraphPdfReport(
+                            context = context,
+                            map1Bitmap = b1,
+                            map2Bitmap = b2,
+                            map1Points = vm.map1Points.toList(),
+                            map2Points = vm.map2Points.toList(),
+                            alignmentMatrix = matrix,
+                            pointCount = vm.selectedPointsMode,
+                            opacityPercent = vm.opacityPercent,
+                            viewMode = vm.viewMode,
+                            mouzaName = surveyMouzaName,
+                            jlNo = surveyJlNo,
+                            upazilaDistrict = surveyUpazilaDistrict,
+                            surveyorName = surveyorName,
+                            notes = surveyNotes,
+                            viewW = 1000f,
+                            viewH = 1000f,
+                            scale = superimposeScale,
+                            offsetX = superimposeOffsetX,
+                            offsetY = superimposeOffsetY,
+                            splitRatio = vm.splitRatio,
+                            isBn = isBn
+                        )
+                        withContext(Dispatchers.Main) {
+                            PantagraphPdfGenerator.sharePdfOnWhatsApp(context, pdfFile)
+                        }
+                    } catch (e: Throwable) {
+                        e.printStackTrace()
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, if (isBn) "পিডিএফ তৈরিতে সমস্যা হয়েছে" else "PDF generation failed", Toast.LENGTH_SHORT).show()
+                        }
+                    } finally {
+                        withContext(Dispatchers.Main) {
+                            isGeneratingPdf = false
+                        }
+                    }
+                }
+            }
+        }
+    )
+}
+
+@Composable
+fun PlotNumberInputDialog(
+    showDialog: Boolean,
+    isBn: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmSave: (text: String, usePill: Boolean) -> Unit
+) {
+    if (showDialog) {
+        var textValue by remember { mutableStateOf("") }
+        var usePill by remember { mutableStateOf(true) }
+
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = {
+                Text(
+                    text = if (isBn) "দাগ নম্বর লিখুন" else "Enter Plot Number",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DarkNavy
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = textValue,
+                        onValueChange = { textValue = it },
+                        label = { Text(if (isBn) "দাগ নম্বর (যেমন: ১২৪ বা 452/A)" else "Plot Number (e.g. 124)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Checkbox(
+                            checked = usePill,
+                            onCheckedChange = { usePill = it }
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isBn) "সাদা পিল (পুরনো নম্বর ঢাকা)" else "White pill cover background",
+                            fontSize = 12.sp,
+                            color = DarkNavy
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (textValue.isNotBlank()) {
+                            onConfirmSave(textValue.trim(), usePill)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkNavy)
+                ) {
+                    Text(if (isBn) "সংরক্ষণ করুন" else "Save Label", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(if (isBn) "বাতিল" else "Cancel", color = Color.Gray)
+                }
+            }
+        )
+    }
+}

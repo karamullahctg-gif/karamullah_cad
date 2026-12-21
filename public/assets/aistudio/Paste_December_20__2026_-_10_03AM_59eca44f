@@ -1,0 +1,581 @@
+package com.advkaramullah.diary.ui.screens
+
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.Paint
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.advkaramullah.diary.ui.utils.DarkNavy
+import com.advkaramullah.diary.ui.utils.toBengaliNumerals
+import java.util.Locale
+
+/**
+ * Interactive Zoomable & Pannable Map Canvas for Tab 1 & Tab 2
+ * Renders large Mouza Maps using BitmapPyramid and supports Plot Polygon & Crisp Vector Plot Number Labels Overlay.
+ */
+@Composable
+fun InteractiveMapCanvasView(
+    bitmap: Bitmap,
+    points: List<DrawingPoint>,
+    maxPoints: Int,
+    pointColor: Color,
+    isCrosshairEnabled: Boolean,
+    onAddPoint: (DrawingPoint) -> Unit,
+    onUndoPoint: () -> Unit,
+    onChangeMap: () -> Unit,
+    mapBadgeTitle: String = "",
+    mapFileName: String = "",
+    isPolygonModeEnabled: Boolean = false,
+    polygonPoints: List<DrawingPoint> = emptyList(),
+    mapScale: MouzaMapScale = MouzaMapScale.SCALE_16_INCH,
+    onAddPolygonPoint: (DrawingPoint) -> Unit = {},
+    onUndoPolygonPoint: () -> Unit = {},
+    isAddPlotLabelMode: Boolean = false,
+    plotLabels: List<PlotNumberLabel> = emptyList(),
+    onAddPlotLabelAtPoint: (DrawingPoint) -> Unit = {},
+    isBn: Boolean
+) {
+    val textMeasurer = rememberTextMeasurer()
+
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+
+    // Multi-level image pyramid for large scans
+    val pyramid = remember(bitmap) { BitmapPyramid(bitmap) }
+    DisposableEffect(pyramid) {
+        onDispose {
+            pyramid.recycleGeneratedLevels()
+        }
+    }
+    val drawPaint = remember { Paint().apply { isFilterBitmap = true; isAntiAlias = true; isDither = true } }
+    val viewMatrix = remember { Matrix() }
+    val loupeMatrix = remember { Matrix() }
+    val tmpMatrix = remember { Matrix() }
+
+    var isPinchZooming by remember { mutableStateOf(false) }
+    val isPinningActive = if (isPolygonModeEnabled || isAddPlotLabelMode) true else points.size < maxPoints
+    val showLoupe = isCrosshairEnabled && isPinningActive && isPinchZooming
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current.density
+        val canvasW = this.maxWidth.value * density
+        val canvasH = this.maxHeight.value * density
+        val imgW = bitmap.width.toFloat()
+        val imgH = bitmap.height.toFloat()
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .pointerInput(bitmap) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressedCount = event.changes.count { it.pressed }
+                            isPinchZooming = pressedCount >= 2
+                        }
+                    }
+                }
+                .pointerInput(bitmap) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        val viewW = size.width.toFloat()
+                        val viewH = size.height.toFloat()
+                        val fitScale = minOf(viewW / imgW, viewH / imgH)
+                        val maxScale = (4f / fitScale).coerceAtLeast(10f)
+
+                        val oldScale = scale
+                        val newScale = (scale * zoom).coerceIn(0.2f, maxScale)
+
+                        val baseX = (viewW - imgW * fitScale) / 2f
+                        val baseY = (viewH - imgH * fitScale) / 2f
+
+                        val newOffsetX = centroid.x - (centroid.x - (baseX + offsetX)) * (newScale / oldScale) - baseX + pan.x
+                        val newOffsetY = centroid.y - (centroid.y - (baseY + offsetY)) * (newScale / oldScale) - baseY + pan.y
+
+                        scale = newScale
+                        offsetX = newOffsetX.coerceIn(-viewW * 8f, viewW * 8f)
+                        offsetY = newOffsetY.coerceIn(-viewH * 8f, viewH * 8f)
+                    }
+                }
+                .pointerInput(points.size, maxPoints, polygonPoints.size, plotLabels.size, isPolygonModeEnabled, isAddPlotLabelMode, bitmap) {
+                    detectTapGestures { tapOffset ->
+                        val viewW = size.width.toFloat()
+                        val viewH = size.height.toFloat()
+                        val fitScale = minOf(viewW / imgW, viewH / imgH)
+
+                        val imgLeft = (viewW - imgW * fitScale) / 2f + offsetX
+                        val imgTop = (viewH - imgH * fitScale) / 2f + offsetY
+
+                        val localX = (tapOffset.x - imgLeft) / (fitScale * scale)
+                        val localY = (tapOffset.y - imgTop) / (fitScale * scale)
+
+                        val normX = (localX / imgW).coerceIn(0f, 1f)
+                        val normY = (localY / imgH).coerceIn(0f, 1f)
+
+                        if (isAddPlotLabelMode) {
+                            onAddPlotLabelAtPoint(DrawingPoint(normX, normY))
+                        } else if (isPolygonModeEnabled) {
+                            onAddPolygonPoint(DrawingPoint(normX, normY))
+                        } else if (points.size < maxPoints) {
+                            onAddPoint(DrawingPoint(normX, normY))
+                        }
+                    }
+                }
+        ) {
+            val viewW = size.width
+            val viewH = size.height
+
+            val fitScale = minOf(viewW / imgW, viewH / imgH)
+            val baseX = (viewW - imgW * fitScale) / 2f
+            val baseY = (viewH - imgH * fitScale) / 2f
+
+            val totalScale = fitScale * scale
+            viewMatrix.setTranslate(baseX + offsetX, baseY + offsetY)
+            viewMatrix.preScale(totalScale, totalScale)
+
+            val nativeCanvas = drawContext.canvas.nativeCanvas
+
+            // 1. Draw Mouza Map using Image Pyramid & Matrix
+            pyramid.draw(nativeCanvas, viewMatrix, drawPaint, tmpMatrix)
+
+            // 2. Draw Edge-to-Edge Yellow Crosshair Guide & HD 3x Loupe Lens
+            if (isCrosshairEnabled) {
+                val cx = viewW / 2f
+                val cy = viewH / 2f
+                val yellowLineColor = Color(0xFFFBC02D)
+
+                // Full-screen horizontal and vertical yellow lines
+                drawLine(color = yellowLineColor, start = Offset(0f, cy), end = Offset(viewW, cy), strokeWidth = 1.2f)
+                drawLine(color = yellowLineColor, start = Offset(cx, 0f), end = Offset(cx, viewH), strokeWidth = 1.2f)
+
+                // Center red/yellow target reticle
+                drawCircle(color = Color(0xFFD32F2F), radius = 6f, center = Offset(cx, cy))
+                drawCircle(color = yellowLineColor, radius = 10f, center = Offset(cx, cy), style = Stroke(1.5f))
+
+                // --- 3x HD Magnifying Loupe Lens HUD (Opens on-demand when 2 fingers pinch zoom) ---
+                if (showLoupe) {
+                    val loupeRadius = 68.dp.toPx()
+                    val loupeCx = viewW / 2f
+                    val loupeCy = 110.dp.toPx()
+                    val loupeZoom = 3.0f
+
+                    val loupePath = Path().apply {
+                        addOval(androidx.compose.ui.geometry.Rect(Offset(loupeCx, loupeCy), loupeRadius))
+                    }
+
+                    clipPath(loupePath) {
+                        drawCircle(color = Color(0xFF1E293B), radius = loupeRadius, center = Offset(loupeCx, loupeCy))
+
+                        loupeMatrix.set(viewMatrix)
+                        loupeMatrix.postScale(loupeZoom, loupeZoom, cx, cy)
+                        loupeMatrix.postTranslate(loupeCx - cx, loupeCy - cy)
+
+                        pyramid.draw(nativeCanvas, loupeMatrix, drawPaint, tmpMatrix)
+
+                        // Center reticle inside Loupe
+                        drawLine(color = yellowLineColor, start = Offset(loupeCx - 20f, loupeCy), end = Offset(loupeCx + 20f, loupeCy), strokeWidth = 1.5f)
+                        drawLine(color = yellowLineColor, start = Offset(loupeCx, loupeCy - 20f), end = Offset(loupeCx, loupeCy + 20f), strokeWidth = 1.5f)
+                        drawCircle(color = Color(0xFFD32F2F), radius = 4f, center = Offset(loupeCx, loupeCy))
+                        drawCircle(color = yellowLineColor, radius = 8f, center = Offset(loupeCx, loupeCy), style = Stroke(1.5f))
+                    }
+
+                    // Outer Lens Ring
+                    drawCircle(color = DarkNavy, radius = loupeRadius, center = Offset(loupeCx, loupeCy), style = Stroke(4.dp.toPx()))
+                    drawCircle(color = yellowLineColor, radius = loupeRadius - 2.dp.toPx(), center = Offset(loupeCx, loupeCy), style = Stroke(2.dp.toPx()))
+
+                    val loupeLabel = if (isBn) "৩× এইচডি লুপ লেন্স" else "3× HD Loupe"
+                    drawText(
+                        textMeasurer = textMeasurer,
+                        text = loupeLabel,
+                        style = TextStyle(color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        topLeft = Offset(loupeCx - 36.dp.toPx(), loupeCy - loupeRadius + 6.dp.toPx())
+                    )
+                }
+            }
+
+            // 3. Draw Alignment Control Target Points (1, 2, 3, 4)
+            points.forEachIndexed { idx, pt ->
+                val px = baseX + offsetX + (pt.x * imgW * fitScale * scale)
+                val py = baseY + offsetY + (pt.y * imgH * fitScale * scale)
+
+                // Outer Target Circle Ring
+                drawCircle(color = pointColor, radius = 14.dp.toPx(), center = Offset(px, py), style = Stroke(width = 2.5.dp.toPx()))
+                drawCircle(color = Color.White, radius = 10.dp.toPx(), center = Offset(px, py))
+                drawCircle(color = pointColor, radius = 8.dp.toPx(), center = Offset(px, py))
+
+                // Point Number Label (1, 2, 3, 4)
+                val labelText = if (isBn) toBengaliNumerals(idx + 1) else "${idx + 1}"
+                drawText(
+                    textMeasurer = textMeasurer,
+                    text = labelText,
+                    style = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    topLeft = Offset(px - 4.dp.toPx(), py - 6.dp.toPx())
+                )
+            }
+
+            // 4. Draw Plot Polygon Overlay (Mode 1: Plot Polygon & Side/Area Measurement)
+            if (polygonPoints.isNotEmpty()) {
+                val polyCount = polygonPoints.size
+                val polyColor = Color(0xFF2E7D32) // Forest Green
+
+                // Draw polygon stroke lines
+                for (i in 0 until polyCount) {
+                    val p1 = polygonPoints[i]
+                    val p2 = polygonPoints[(i + 1) % polyCount]
+
+                    val px1 = baseX + offsetX + (p1.x * imgW * fitScale * scale)
+                    val py1 = baseY + offsetY + (p1.y * imgH * fitScale * scale)
+
+                    // Connect last point to first only if polyCount >= 3
+                    if (i < polyCount - 1 || polyCount >= 3) {
+                        val px2 = baseX + offsetX + (p2.x * imgW * fitScale * scale)
+                        val py2 = baseY + offsetY + (p2.y * imgH * fitScale * scale)
+                        drawLine(color = polyColor, start = Offset(px1, py1), end = Offset(px2, py2), strokeWidth = 3.dp.toPx())
+                    }
+
+                    // Corner vertex circle
+                    drawCircle(color = polyColor, radius = 7.dp.toPx(), center = Offset(px1, py1))
+                    drawCircle(color = Color.White, radius = 4.dp.toPx(), center = Offset(px1, py1))
+                }
+
+                // Calculate & Render Side Length Labels and Area Metrics
+                val (sides, areaResult) = PlotMeasurementEngine.calculatePolygonMetrics(
+                    polygonPoints,
+                    bitmap.width,
+                    bitmap.height,
+                    mapScale
+                )
+
+                // Render side length pill badges
+                sides.forEach { side ->
+                    val midPx = baseX + offsetX + (side.midpointNormX * imgW * fitScale * scale)
+                    val midPy = baseY + offsetY + (side.midpointNormY * imgH * fitScale * scale)
+
+                    val feetStr = String.format(Locale.US, "%.1f", side.feet)
+                    val linkStr = String.format(Locale.US, "%.1f", side.links)
+                    val sideLabel = if (isBn) "${toBengaliNumerals(feetStr)}ফু / ${toBengaliNumerals(linkStr)}লি" else "${feetStr}ft / ${linkStr}lk"
+
+                    val sideTextLayout = textMeasurer.measure(
+                        text = sideLabel,
+                        style = TextStyle(color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    )
+
+                    val labelW = sideTextLayout.size.width.toFloat() + 16f
+                    val labelH = sideTextLayout.size.height.toFloat() + 8f
+
+                    // Rounded pill background behind text for zero overlap
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.92f),
+                        topLeft = Offset(midPx - labelW / 2f, midPy - labelH / 2f),
+                        size = androidx.compose.ui.geometry.Size(labelW, labelH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f, 10f)
+                    )
+                    drawRoundRect(
+                        color = polyColor,
+                        topLeft = Offset(midPx - labelW / 2f, midPy - labelH / 2f),
+                        size = androidx.compose.ui.geometry.Size(labelW, labelH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f, 10f),
+                        style = Stroke(1.dp.toPx())
+                    )
+
+                    drawText(
+                        textLayoutResult = sideTextLayout,
+                        topLeft = Offset(midPx - sideTextLayout.size.width / 2f, midPy - sideTextLayout.size.height / 2f)
+                    )
+                }
+
+                // Render Central Area Summary Badge (when points >= 3)
+                if (areaResult != null) {
+                    val cPx = baseX + offsetX + (areaResult.centroidNormX * imgW * fitScale * scale)
+                    val cPy = baseY + offsetY + (areaResult.centroidNormY * imgH * fitScale * scale)
+
+                    val shatakStr = String.format(Locale.US, "%.2f", areaResult.shatak)
+                    val kathaStr = String.format(Locale.US, "%.2f", areaResult.katha)
+                    val sqFtStr = String.format(Locale.US, "%.0f", areaResult.sqFeet)
+
+                    val areaBadgeText = if (isBn)
+                        "● ${toBengaliNumerals(shatakStr)} শতক (${toBengaliNumerals(kathaStr)} কাঠা) | ${toBengaliNumerals(sqFtStr)} বর্গফুট"
+                    else
+                        "● ${shatakStr} Dec (${kathaStr} Katha) | ${sqFtStr} sq ft"
+
+                    val areaTextLayout = textMeasurer.measure(
+                        text = areaBadgeText,
+                        style = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                    )
+
+                    val areaW = areaTextLayout.size.width.toFloat() + 24f
+                    val areaH = areaTextLayout.size.height.toFloat() + 12f
+
+                    drawRoundRect(
+                        color = DarkNavy,
+                        topLeft = Offset(cPx - areaW / 2f, cPy - areaH / 2f),
+                        size = androidx.compose.ui.geometry.Size(areaW, areaH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(14f, 14f)
+                    )
+                    drawRoundRect(
+                        color = Color(0xFFFBC02D),
+                        topLeft = Offset(cPx - areaW / 2f, cPy - areaH / 2f),
+                        size = androidx.compose.ui.geometry.Size(areaW, areaH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(14f, 14f),
+                        style = Stroke(1.5.dp.toPx())
+                    )
+
+                    drawText(
+                        textLayoutResult = areaTextLayout,
+                        topLeft = Offset(cPx - areaTextLayout.size.width / 2f, cPy - areaTextLayout.size.height / 2f)
+                    )
+                }
+            }
+
+            // 5. Draw Crisp Vector Plot Number Labels Overlay Layer
+            if (plotLabels.isNotEmpty()) {
+                plotLabels.forEach { label ->
+                    val px = baseX + offsetX + (label.pos.x * imgW * fitScale * scale)
+                    val py = baseY + offsetY + (label.pos.y * imgH * fitScale * scale)
+
+                    val formattedText = if (isBn) toBengaliNumerals(label.numberText) else label.numberText
+                    val fontSp = (label.fontSizeSp * scale.coerceIn(0.8f, 2.2f)).sp
+                    val textLayout = textMeasurer.measure(
+                        text = formattedText,
+                        style = TextStyle(
+                            color = DarkNavy,
+                            fontSize = fontSp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    )
+
+                    val tw = textLayout.size.width.toFloat()
+                    val th = textLayout.size.height.toFloat()
+
+                    if (label.usePillBackground) {
+                        val padX = 8.dp.toPx()
+                        val padY = 4.dp.toPx()
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.95f),
+                            topLeft = Offset(px - tw / 2f - padX, py - th / 2f - padY),
+                            size = androidx.compose.ui.geometry.Size(tw + padX * 2f, th + padY * 2f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f, 10f)
+                        )
+                        drawRoundRect(
+                            color = Color(0xFF1E293B),
+                            topLeft = Offset(px - tw / 2f - padX, py - th / 2f - padY),
+                            size = androidx.compose.ui.geometry.Size(tw + padX * 2f, th + padY * 2f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f, 10f),
+                            style = Stroke(1.2.dp.toPx())
+                        )
+                        drawText(
+                            textLayoutResult = textLayout,
+                            topLeft = Offset(px - tw / 2f, py - th / 2f)
+                        )
+                    } else {
+                        val haloLayout = textMeasurer.measure(
+                            text = formattedText,
+                            style = TextStyle(
+                                color = Color.White,
+                                fontSize = fontSp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        )
+                        val strokeOffsets = listOf(
+                            Offset(-1.5.dp.toPx(), 0f), Offset(1.5.dp.toPx(), 0f),
+                            Offset(0f, -1.5.dp.toPx()), Offset(0f, 1.5.dp.toPx())
+                        )
+                        strokeOffsets.forEach { off ->
+                            drawText(
+                                textLayoutResult = haloLayout,
+                                topLeft = Offset(px - tw / 2f + off.x, py - th / 2f + off.y)
+                            )
+                        }
+                        drawText(
+                            textLayoutResult = textLayout,
+                            topLeft = Offset(px - tw / 2f, py - th / 2f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Top Left Loaded Map File Badge
+        if (mapBadgeTitle.isNotBlank()) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 16.dp, start = 12.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                shadowElevation = 4.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(text = mapBadgeTitle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = pointColor)
+                    if (mapFileName.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = mapFileName, fontSize = 11.sp, color = Color.Gray)
+                    }
+                }
+            }
+        }
+
+        // Top Right Vertical Control Bar (Undo, Refresh, Zoom In, Zoom Out, Reset Fit)
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 16.dp, end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = {
+                    if (isPolygonModeEnabled) onUndoPolygonPoint() else onUndoPoint()
+                },
+                shape = CircleShape,
+                color = DarkNavy,
+                shadowElevation = 4.dp,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(imageVector = Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo Point", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            Surface(
+                onClick = onChangeMap,
+                shape = CircleShape,
+                color = Color.White,
+                shadowElevation = 4.dp,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(imageVector = Icons.Default.Refresh, contentDescription = "Change Map", tint = DarkNavy, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            Surface(
+                onClick = { scale = (scale + 0.5f).coerceAtMost(10.0f) },
+                shape = CircleShape,
+                color = Color.White,
+                shadowElevation = 4.dp,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = "Zoom In", tint = DarkNavy, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            Surface(
+                onClick = { scale = (scale - 0.5f).coerceAtLeast(0.2f) },
+                shape = CircleShape,
+                color = Color.White,
+                shadowElevation = 4.dp,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(imageVector = Icons.Default.Remove, contentDescription = "Zoom Out", tint = DarkNavy, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            Surface(
+                onClick = {
+                    scale = 1f
+                    offsetX = 0f
+                    offsetY = 0f
+                },
+                shape = CircleShape,
+                color = Color.White,
+                shadowElevation = 4.dp,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(imageVector = Icons.Default.CropFree, contentDescription = "Fit Reset", tint = DarkNavy, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+
+        // Floating Crosshair 'Pin Center' Button (Bottom Center)
+        if (isCrosshairEnabled) {
+            Surface(
+                onClick = {
+                    val fitScale = minOf(canvasW / imgW, canvasH / imgH)
+                    val imgLeft = (canvasW - imgW * fitScale) / 2f + offsetX
+                    val imgTop = (canvasH - imgH * fitScale) / 2f + offsetY
+
+                    val cx = canvasW / 2f
+                    val cy = canvasH / 2f
+
+                    val localX = (cx - imgLeft) / (fitScale * scale)
+                    val localY = (cy - imgTop) / (fitScale * scale)
+
+                    val normX = (localX / imgW).coerceIn(0f, 1f)
+                    val normY = (localY / imgH).coerceIn(0f, 1f)
+
+                    if (isAddPlotLabelMode) {
+                        onAddPlotLabelAtPoint(DrawingPoint(normX, normY))
+                    } else if (isPolygonModeEnabled) {
+                        onAddPolygonPoint(DrawingPoint(normX, normY))
+                    } else if (points.size < maxPoints) {
+                        onAddPoint(DrawingPoint(normX, normY))
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = if (isAddPlotLabelMode) Color(0xFFE91E63) else if (isPolygonModeEnabled) Color(0xFF2E7D32) else pointColor,
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(text = "⊕ ", fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isAddPlotLabelMode) {
+                            if (isBn) "দাগ নম্বর পিন করুন" else "Pin Plot Number"
+                        } else if (isPolygonModeEnabled) {
+                            if (isBn) "দাগের কোণা ${toBengaliNumerals(polygonPoints.size + 1)} পিন করুন" else "Pin Corner ${polygonPoints.size + 1}"
+                        } else {
+                            if (isBn) "ক্রসে পয়েন্ট ${toBengaliNumerals(points.size + 1)} বসান" else "Pin Point ${points.size + 1}"
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}

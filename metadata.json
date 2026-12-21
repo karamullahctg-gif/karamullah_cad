@@ -1,0 +1,6 @@
+{
+  "name": "Karamullah Cad",
+  "description": "Karamullah Cad — মৌজা নকশা সুপারইম্পোজ (প্যান্টাগ্রাফ), স্যাটেলাইট ম্যাপে নকশা ওভারলে এবং অফলাইন প্লট প্ল্যানিং CAD টুলকিট।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

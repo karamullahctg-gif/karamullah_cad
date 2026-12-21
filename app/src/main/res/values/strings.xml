@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Karamullah Cad</string>
+    <string name="hub_subtitle">জমি জরিপ ও মৌজা নকশা টুলকিট</string>
+    <string name="hub_section_tools">স্বতন্ত্র টুলসমূহ</string>
+    <string name="hub_tool_pantograph_title">প্যান্টাগ্রাফ</string>
+    <string name="hub_tool_pantograph_desc">২, ৪ বা ৫+ পয়েন্ট মিলিয়ে দুটি মৌজা নকশা সুপারইম্পোজ, সূক্ষ্ম সমন্বয় ও হাইব্রিড PDF রিপোর্ট তৈরি করুন।</string>
+    <string name="hub_tool_pantograph_cta">প্যান্টাগ্রাফ খুলুন</string>
+    <string name="hub_tool_map_title">স্যাটেলাইট ম্যাপে নকশা</string>
+    <string name="hub_tool_map_desc">স্যাটেলাইট + লেবেল ও ওপেন স্ট্রিট ম্যাপে ২ বা ৪ পয়েন্ট মিলিয়ে মৌজা নকশা নিখুঁতভাবে ওভারলে করুন।</string>
+    <string name="hub_tool_map_cta">ম্যাপে নকশা খুলুন</string>
+    <string name="map_noksha_title">ম্যাপে নকশা ওভারলে</string>
+    <string name="map_noksha_subtitle">২ বা ৪ পয়েন্ট মিলিয়ে স্যাটেলাইট ম্যাপে বসান</string>
+    <string name="map_noksha_pick_pdf">PDF নকশা</string>
+    <string name="map_noksha_pick_image">ছবি নিন</string>
+    <string name="map_noksha_load_sample">নমুনা নকশা</string>
+    <string name="map_noksha_search_hint">স্থান বা Lat, Lng খুঁজুন...</string>
+    <string name="map_noksha_layer_sheet_title">ম্যাপ লেয়ার নির্বাচন করুন</string>
+    <string name="cd_back_to_hub">হোম ড্যাশবোর্ডে ফিরে যান</string>
+    <string name="cd_my_location">আমার বর্তমান অবস্থান</string>
+</resources>
