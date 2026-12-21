@@ -876,7 +876,7 @@ fun MapNokshaOsmMapView(
                 overlayManager.tilesOverlay.loadingLineColor = Color.TRANSPARENT
                 overlayManager.tilesOverlay.loadingBackgroundColor = Color.rgb(22, 32, 46)
                 minZoomLevel = 4.0
-                maxZoomLevel = 21.0
+                maxZoomLevel = 20.0
                 controller.setZoom(state.mapCameraZoom)
                 controller.setCenter(state.mapCameraTarget)
 

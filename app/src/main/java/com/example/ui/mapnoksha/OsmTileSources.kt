@@ -1,11 +1,17 @@
 package com.example.ui.mapnoksha
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.MapTileIndex
+import java.io.InputStream
+import kotlin.math.abs
 
 /**
  * Free, legal, keyless tile sources for osmdroid.
@@ -38,8 +44,50 @@ object OsmTileSources {
         isConfigured = true
     }
 
+    /**
+     * Esri World Imagery returns HTTP 200 with a solid light-gray JPEG saying
+     * "Map data not yet available" in areas/zooms without high-res imagery.
+     * Rejecting it lets osmdroid's MapTileApproximater seamlessly overzoom
+     * the real crisp satellite tile from the parent zoom level (z-1 / z-2).
+     */
+    private fun isEsriPlaceholderBitmap(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 16 || h < 16) return false
+        var total = 0
+        var grayBg = 0
+        var neutralLight = 0
+        var darkOrColorful = 0
+        val steps = 16
+        for (iy in 1 until steps) {
+            val y = (iy * h) / steps
+            for (ix in 1 until steps) {
+                val x = (ix * w) / steps
+                val px = bitmap.getPixel(x, y)
+                val r = Color.red(px)
+                val g = Color.green(px)
+                val b = Color.blue(px)
+                val maxDiff = maxOf(abs(r - g), abs(g - b), abs(r - b))
+                total++
+                if (maxDiff <= 8 && r in 188..224 && g in 188..224 && b in 188..224) {
+                    grayBg++
+                    neutralLight++
+                } else if (maxDiff <= 10 && r >= 224 && g >= 224 && b >= 224) {
+                    // White placeholder label text ("Map data not yet available")
+                    neutralLight++
+                } else if (r < 145 || g < 145 || b < 145 || maxDiff > 22) {
+                    darkOrColorful++
+                }
+            }
+        }
+        if (total == 0) return false
+        return (grayBg.toFloat() / total) >= 0.72f &&
+            (neutralLight.toFloat() / total) >= 0.90f &&
+            darkOrColorful <= 3
+    }
+
     val ESRI_WORLD_IMAGERY: OnlineTileSourceBase = object : OnlineTileSourceBase(
-        "EsriWorldImagery",
+        "EsriWorldImageryClean",
         0,
         19,
         256,
@@ -54,6 +102,22 @@ object OsmTileSources {
             val x = MapTileIndex.getX(pMapTileIndex)
             val y = MapTileIndex.getY(pMapTileIndex)
             return "$baseUrl$z/$y/$x"
+        }
+
+        override fun getDrawable(aFilePath: String?): Drawable? {
+            if (aFilePath == null) return null
+            val drawable = super.getDrawable(aFilePath) ?: return null
+            val bmp = (drawable as? BitmapDrawable)?.bitmap
+            if (bmp != null && isEsriPlaceholderBitmap(bmp)) return null
+            return drawable
+        }
+
+        override fun getDrawable(aFileInputStream: InputStream?): Drawable? {
+            if (aFileInputStream == null) return null
+            val drawable = super.getDrawable(aFileInputStream) ?: return null
+            val bmp = (drawable as? BitmapDrawable)?.bitmap
+            if (bmp != null && isEsriPlaceholderBitmap(bmp)) return null
+            return drawable
         }
     }
 
