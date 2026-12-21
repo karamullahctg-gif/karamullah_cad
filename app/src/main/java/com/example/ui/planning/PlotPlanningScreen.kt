@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Polyline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TextFields
@@ -318,6 +319,8 @@ fun PlotPlanningScreen(
                             isAddNoteMode = false
                             vm.onTapForNote(pt)
                         },
+                        onAutoCloseDrawing = vm::finishDrawing,
+                        onDeleteVertex = vm::deleteVertexOnSelectedPlot,
                         modifier = Modifier.fillMaxSize().testTag("planning_canvas"),
                     )
 
@@ -565,7 +568,11 @@ fun PlotPlanningScreen(
                                 icon = Icons.Filled.Edit,
                                 iconBg = Color(0xFF0288D1),
                                 title = if (state.activeTool == PlanningTool.DRAW_ROAD) "রাস্তা আঁকার মোড (${toBengaliDigits("%.0f".format(state.defaultRoadWidthFt))}')" else "কাস্টম ড্রয়িং মোড",
-                                subtitle = "${toBengaliDigits(state.drawingPoints.size)}টি বিন্দু চিহ্নিত হয়েছে",
+                                subtitle = if (state.activeTool == PlanningTool.DRAW_PLOT && state.drawingPoints.size >= 3) {
+                                    "${toBengaliDigits(state.drawingPoints.size)}টি বিন্দু • ১ম সবুজ বিন্দুতে ট্যাপ করলে অটো-যুক্ত হবে"
+                                } else {
+                                    "${toBengaliDigits(state.drawingPoints.size)}টি বিন্দু চিহ্নিত হয়েছে"
+                                },
                                 onUndo = vm::undoDrawingPoint,
                                 secondaryLabel = null,
                                 onSecondary = {},
@@ -605,6 +612,21 @@ fun PlotPlanningScreen(
                                 modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 14.dp, vertical = 12.dp),
                             )
                         }
+                        state.activeTool == PlanningTool.DELETE_VERTEX -> {
+                            DarkModeStatusBar(
+                                icon = Icons.Filled.RemoveCircleOutline,
+                                iconBg = MapRed,
+                                title = "বিন্দু মুছুন মোড",
+                                subtitle = "যে কোণা/বাহু মুছতে চান লাল বিন্দুতে ট্যাপ করুন (কমপক্ষে ৩টি থাকবে)",
+                                onUndo = vm::undo,
+                                secondaryLabel = null,
+                                onSecondary = {},
+                                primaryLabel = "বন্ধ",
+                                primaryColor = Color(0xFF475569),
+                                onPrimary = { vm.setTool(PlanningTool.MOVE) },
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 14.dp, vertical = 12.dp),
+                            )
+                        }
                         isAddNoteMode -> {
                             DarkModeStatusBar(
                                 icon = Icons.Filled.TextFields,
@@ -636,6 +658,12 @@ fun PlotPlanningScreen(
                         BottomToolTile("পুরো সরান", Icons.Filled.OpenWith, if (state.activeTool == PlanningTool.MOVE_WHOLE_PLOT) PureWhite else MapGreen, if (state.activeTool == PlanningTool.MOVE_WHOLE_PLOT) MapGreen else Color(0xFFE8F5E9)) { isAddNoteMode = false; vm.setTool(if (state.activeTool == PlanningTool.MOVE_WHOLE_PLOT) PlanningTool.MOVE else PlanningTool.MOVE_WHOLE_PLOT) }
                         BottomToolTile("ত্রিভুজ কর্ণ", Icons.Filled.ChangeHistory, Color(0xFF1565C0), Color(0xFFEFF6FF), vm::toggleDiagonals)
                         BottomToolTile("বিন্দু যোগ", Icons.Filled.AddLocationAlt, MapGreen, Color(0xFFE8F5E9)) { isAddNoteMode = false; vm.setTool(PlanningTool.ADD_VERTEX) }
+                        BottomToolTile(
+                            label = "বিন্দু মুছুন",
+                            icon = Icons.Filled.RemoveCircleOutline,
+                            tint = if (state.activeTool == PlanningTool.DELETE_VERTEX) PureWhite else MapRed,
+                            bg = if (state.activeTool == PlanningTool.DELETE_VERTEX) MapRed else Color(0xFFFFF1F2),
+                        ) { isAddNoteMode = false; vm.setTool(if (state.activeTool == PlanningTool.DELETE_VERTEX) PlanningTool.MOVE else PlanningTool.DELETE_VERTEX) }
                         BottomToolTile("রাস্তা আঁকুন", Icons.Filled.ForkRight, Color(0xFF334155), Color(0xFFF1F5F9)) { isAddNoteMode = false; vm.setTool(PlanningTool.DRAW_ROAD) }
                         BottomToolTile("টেক্সট", Icons.Filled.TextFields, Color(0xFF0288D1), Color(0xFFEFF6FF)) { isAddNoteMode = true; vm.setTool(PlanningTool.MOVE) }
                         BottomToolTile("বাহু ডিজাইন", Icons.Filled.AutoAwesome, MapGreen, Color(0xFFE8F5E9)) { vm.setShowDesignBySidesDialog(true) }
@@ -672,7 +700,13 @@ fun PlotPlanningScreen(
         )
     }
     if (state.showDesignBySidesDialog) {
-        DesignBySidesDialog(onCreate = vm::addPlotFromSides, onDismiss = { vm.setShowDesignBySidesDialog(false) })
+        val targetPlot = state.selectedPlot?.takeUnless { it.isRoad }
+        DesignBySidesDialog(
+            hasSelectedPlot = targetPlot != null,
+            selectedPlotLabel = targetPlot?.label,
+            onCreate = vm::addPlotFromSides,
+            onDismiss = { vm.setShowDesignBySidesDialog(false) },
+        )
     }
     if (state.showAddNoteDialog) {
         AddNoteDialog(onConfirm = vm::addNote, onDismiss = vm::dismissAddNoteDialog)
@@ -830,7 +864,7 @@ private fun BottomToolTile(label: String, icon: ImageVector, tint: Color, bg: Co
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.8.sp), color = if (bg == MapGreen) PureWhite else SurveyNavy, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.8.sp), color = if (bg == MapGreen || bg == MapRed) PureWhite else SurveyNavy, maxLines = 1)
         }
     }
 }

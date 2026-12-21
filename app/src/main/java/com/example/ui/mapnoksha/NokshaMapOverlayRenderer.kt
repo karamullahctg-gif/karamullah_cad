@@ -49,6 +49,8 @@ internal class NokshaMapOverlayRenderer(
     var sheetInkStyle: NokshaInkStyle = NokshaInkStyle.RED
     var sheetPoints: List<PointFData> = emptyList()
     var mapPoints: List<GeoPoint> = emptyList()
+    var renderSheetPoints: List<PointFData> = emptyList()
+    var renderMapPoints: List<GeoPoint> = emptyList()
     var requiredPoints: Int = 2
     var extraSheets: List<GeoReferencedSheet> = emptyList()
     var sheetAlpha: Float = 0.65f
@@ -149,6 +151,9 @@ internal class NokshaMapOverlayRenderer(
         sheetInkStyle = state.sheetInkStyle
         sheetPoints = state.sheetPoints
         mapPoints = state.effectiveMapPoints
+        val anchorPair = state.renderAnchorPair
+        renderSheetPoints = anchorPair.first
+        renderMapPoints = anchorPair.second
         extraSheets = state.extraSheets
         requiredPoints = state.mode.pointCount
         sheetAlpha = state.sheetAlpha
@@ -181,14 +186,15 @@ internal class NokshaMapOverlayRenderer(
         if (extraSheets.isNotEmpty()) {
             extraSheets.forEach { extra ->
                 if (!extra.isVisible || extra.opacity <= 0.01f) return@forEach
-                val extraMapPts = extra.effectiveMapPoints
-                val extraCount = minOf(extra.sheetPoints.size, extraMapPts.size, extra.mode.pointCount)
+                val (extraSheetPts, extraMapPts) = extra.renderAnchorPair
+                val extraTargetCount = if (extra.mode == MapNokshaMode.ONE_POINT) 2 else extra.mode.pointCount
+                val extraCount = minOf(extraSheetPts.size, extraMapPts.size, extraTargetCount)
                 if (extraCount == 2 || extraCount == 4) {
                     val src = if (extraCount == 2) srcPts2 else srcPts4
                     val dst = if (extraCount == 2) dstPts2 else dstPts4
                     for (i in 0 until extraCount) {
-                        src[i * 2] = extra.sheetPoints[i].x
-                        src[i * 2 + 1] = extra.sheetPoints[i].y
+                        src[i * 2] = extraSheetPts[i].x
+                        src[i * 2 + 1] = extraSheetPts[i].y
                         toPixels(extraMapPts[i], reusedPt)
                         dst[i * 2] = reusedPt.x.toFloat()
                         dst[i * 2 + 1] = reusedPt.y.toFloat()
@@ -203,14 +209,15 @@ internal class NokshaMapOverlayRenderer(
 
         // 1b. Active warped Mouza sheet overlay (with seamless HD PDF sub-region tile)
         val bmp = sheetBitmap
-        val count = minOf(sheetPoints.size, mapPoints.size, requiredPoints)
+        val warpTargetCount = if (requiredPoints == 1) 2 else requiredPoints
+        val count = minOf(renderSheetPoints.size, renderMapPoints.size, warpTargetCount)
         if (showOverlay && bmp != null && (count == 2 || count == 4) && sheetAlpha > 0.01f) {
             val src = if (count == 2) srcPts2 else srcPts4
             val dst = if (count == 2) dstPts2 else dstPts4
             for (i in 0 until count) {
-                src[i * 2] = sheetPoints[i].x
-                src[i * 2 + 1] = sheetPoints[i].y
-                toPixels(mapPoints[i], reusedPt)
+                src[i * 2] = renderSheetPoints[i].x
+                src[i * 2 + 1] = renderSheetPoints[i].y
+                toPixels(renderMapPoints[i], reusedPt)
                 dst[i * 2] = reusedPt.x.toFloat()
                 dst[i * 2 + 1] = reusedPt.y.toFloat()
             }
@@ -567,16 +574,17 @@ internal class NokshaMapOverlayRenderer(
         toPixels: (GeoPoint, Point) -> Unit,
     ): FloatArray? {
         val bmp = sheetBitmap ?: return null
-        val count = minOf(sheetPoints.size, mapPoints.size, requiredPoints)
+        val warpTargetCount = if (requiredPoints == 1) 2 else requiredPoints
+        val count = minOf(renderSheetPoints.size, renderMapPoints.size, warpTargetCount)
         if (!showOverlay || (count != 2 && count != 4)) return null
         if (viewWidth <= 1f || viewHeight <= 1f) return null
 
         val src = FloatArray(count * 2)
         val dst = FloatArray(count * 2)
         for (i in 0 until count) {
-            src[i * 2] = sheetPoints[i].x
-            src[i * 2 + 1] = sheetPoints[i].y
-            toPixels(mapPoints[i], reusedPt)
+            src[i * 2] = renderSheetPoints[i].x
+            src[i * 2 + 1] = renderSheetPoints[i].y
+            toPixels(renderMapPoints[i], reusedPt)
             dst[i * 2] = reusedPt.x.toFloat()
             dst[i * 2 + 1] = reusedPt.y.toFloat()
         }

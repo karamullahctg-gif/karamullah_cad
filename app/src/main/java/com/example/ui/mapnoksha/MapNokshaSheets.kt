@@ -298,7 +298,11 @@ fun MapNokshaHistorySheet(
                                             }
                                         }
                                     }
-                                    val modeText = if (entry.modeName == MapNokshaMode.FOUR_POINT.name) "৪ পয়েন্ট" else "২ পয়েন্ট"
+                                    val modeText = when (entry.modeName) {
+                                        MapNokshaMode.ONE_POINT.name -> "১ পয়েন্ট"
+                                        MapNokshaMode.FOUR_POINT.name -> "৪ পয়েন্ট"
+                                        else -> "২ পয়েন্ট"
+                                    }
                                     Text(
                                         text = "$modeText • ${toBengaliDigits(entry.mapPoints.size)} পিন • ${dateFmt.format(Date(entry.timestampMillis))}",
                                         style = MaterialTheme.typography.bodySmall,

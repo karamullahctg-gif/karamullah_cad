@@ -102,6 +102,27 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(isFullScreenControls = !it.isFullScreenControls, showOverflowMenu = false) }
     }
 
+    fun toggleAdjustButtonHidden() {
+        val current = _uiState.value
+        val nextHidden = !current.isAdjustButtonHidden
+        val shouldSave = nextHidden && current.showAdjustPanel
+        _uiState.update {
+            it.copy(
+                isAdjustButtonHidden = nextHidden,
+                showAdjustPanel = if (nextHidden) false else it.showAdjustPanel,
+                showOverflowMenu = false,
+                statusMessage = if (nextHidden) {
+                    "এডজাস্ট বাটন লুকানো হয়েছে — ⋮ মেনু থেকে দেখাতে পারবেন"
+                } else {
+                    "এডজাস্ট বাটন আবার দেখানো হয়েছে"
+                },
+            )
+        }
+        if (shouldSave) {
+            saveCurrentToHistory()
+        }
+    }
+
     fun selectMode(mode: MapNokshaMode) {
         if (_uiState.value.isActiveLayerLocked) {
             showStatusMessage("লেয়ারটি লক করা আছে — মোড বদলাতে আগে আনলক করুন")
@@ -835,7 +856,11 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
                 sheetPoints = updated,
                 step = if (autoAdvance) MapNokshaStep.MAP else MapNokshaStep.SHEET,
                 statusMessage = if (autoAdvance) {
-                    "নকশা শিটের ${toBengaliDigits(targetCount)}টি পয়েন্ট সম্পন্ন! এবার ম্যাপে একই পয়েন্ট বসান"
+                    if (targetCount == 1) {
+                        "১টি পয়েন্ট বসানো হয়েছে! এবার ম্যাপে ঠিক একই জায়গায় পয়েন্ট বসান"
+                    } else {
+                        "নকশা শিটের ${toBengaliDigits(targetCount)}টি পয়েন্ট সম্পন্ন! এবার ম্যাপে একই পয়েন্ট বসান"
+                    }
                 } else {
                     "নকশা শিটে পয়েন্ট ${toBengaliDigits(updated.size)} বসানো হয়েছে"
                 },
@@ -867,6 +892,8 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
                 mapPoints = updated,
                 isOverlayVisible = if (done) true else current.isOverlayVisible,
                 statusMessage = when {
+                    done && current.mode == MapNokshaMode.ONE_POINT ->
+                        "নকশা ১ পয়েন্টে বসেছে! ‘এডজাস্ট’ দিয়ে ঘুরিয়ে বা ছোট-বড় করে মিলিয়ে নিন"
                     done && scaleHintMsg != null -> scaleHintMsg
                     done -> "নকশা ম্যাপের ওপর বসানো হয়েছে! চাইলে ‘মাপুন’ বাটনে গিয়ে দাগ মাপুন"
                     else -> "ম্যাপে পয়েন্ট ${toBengaliDigits(updated.size)} বসানো হয়েছে"
@@ -988,6 +1015,7 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(
                 showAdjustPanel = nextShow,
+                isAdjustButtonHidden = if (nextShow) false else it.isAdjustButtonHidden,
                 isOverlayVisible = if (nextShow) true else it.isOverlayVisible,
                 step = if (nextShow) MapNokshaStep.MAP else it.step,
             )

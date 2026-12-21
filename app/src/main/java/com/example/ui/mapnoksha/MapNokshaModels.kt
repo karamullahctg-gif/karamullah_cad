@@ -19,6 +19,7 @@ import org.osmdroid.util.GeoPoint
 import java.util.UUID
 
 enum class MapNokshaMode(val pointCount: Int, val labelBn: String) {
+    ONE_POINT(1, "১ পয়েন্ট"),
     TWO_POINT(2, "২ পয়েন্ট"),
     FOUR_POINT(4, "৪ পয়েন্ট"),
 }
@@ -136,10 +137,21 @@ data class GeoReferencedSheet(
 ) {
     val effectiveMapPoints: List<GeoPoint>
         get() = if (sheetPoints.size >= mode.pointCount && mapPoints.size >= mode.pointCount) {
-            adjustment.applyTo(mapPoints)
+            adjustment.applyTo(mapPoints, pivotOnFirstPoint = mode == MapNokshaMode.ONE_POINT)
         } else {
             mapPoints
         }
+
+    val renderAnchorPair: Pair<List<PointFData>, List<GeoPoint>>
+        get() = resolveRenderAnchorPoints(
+            mode = mode,
+            sheetPoints = sheetPoints,
+            baseMapPoints = mapPoints,
+            adjustment = adjustment,
+            bitmapWidth = displayBitmap.width,
+            pdfPageWidthPt = pdfPageWidthPt,
+            scaleInchesPerMile = scaleInchesPerMile,
+        )
 }
 
 enum class GpsStatus {
@@ -173,10 +185,10 @@ data class OverlayAdjustment(
             kotlin.math.abs(rotationDeg) < 0.05f &&
             kotlin.math.abs(scaleFactor - 1f) < 0.001f
 
-    fun applyTo(basePoints: List<GeoPoint>): List<GeoPoint> {
+    fun applyTo(basePoints: List<GeoPoint>, pivotOnFirstPoint: Boolean = false): List<GeoPoint> {
         if (basePoints.isEmpty() || isIdentity) return basePoints
-        val cLat = basePoints.map { it.latitude }.average()
-        val cLng = basePoints.map { it.longitude }.average()
+        val cLat = if (pivotOnFirstPoint) basePoints[0].latitude else basePoints.map { it.latitude }.average()
+        val cLng = if (pivotOnFirstPoint) basePoints[0].longitude else basePoints.map { it.longitude }.average()
         val cosLat = kotlin.math.cos(Math.toRadians(cLat)).coerceAtLeast(0.01)
         val rad = Math.toRadians(rotationDeg.toDouble())
         val cosR = kotlin.math.cos(rad)
@@ -205,9 +217,55 @@ data class OverlayAdjustment(
     }
 
     companion object {
-        private const val METERS_PER_DEG_LAT = 111_319.49079327358
+        const val METERS_PER_DEG_LAT = 111_319.49079327358
+        const val DEFAULT_PHOTO_SHEET_WIDTH_METERS = 300.0
         val NUDGE_STEPS = listOf(0.5f, 2f, 5f, 15f)
     }
+}
+
+/**
+ * Resolves the effective (sheetPoints, mapPoints) pair used for warping, overlay rendering,
+ * and HD PDF tile projection. In ONE_POINT mode, synthesizes a horizontal due-East baseline
+ * from the real PDF mouza scale (or a practical default photo width for JPG/PNG uploads),
+ * pivoting Rotate/Scale around the user's pinned landmark point.
+ */
+internal fun resolveRenderAnchorPoints(
+    mode: MapNokshaMode,
+    sheetPoints: List<PointFData>,
+    baseMapPoints: List<GeoPoint>,
+    adjustment: OverlayAdjustment,
+    bitmapWidth: Int,
+    pdfPageWidthPt: Float,
+    scaleInchesPerMile: Float,
+): Pair<List<PointFData>, List<GeoPoint>> {
+    if (mode == MapNokshaMode.ONE_POINT && sheetPoints.isNotEmpty() && baseMapPoints.isNotEmpty()) {
+        val s0 = sheetPoints[0]
+        val m0 = baseMapPoints[0]
+        val safeBmpW = bitmapWidth.coerceAtLeast(100)
+        val metersPerPx = if (pdfPageWidthPt > 0f && scaleInchesPerMile > 0f) {
+            val paperInchesW = pdfPageWidthPt / 72.0
+            val sheetMetersW = paperInchesW * (1609.344 / scaleInchesPerMile.toDouble())
+            (sheetMetersW / safeBmpW).coerceIn(0.01, 25.0)
+        } else {
+            (OverlayAdjustment.DEFAULT_PHOTO_SHEET_WIDTH_METERS / safeBmpW).coerceIn(0.02, 10.0)
+        }
+        val dxPx = (safeBmpW * 0.25f).coerceAtLeast(80f)
+        val dxMeters = dxPx * metersPerPx
+        val cosLat = kotlin.math.cos(Math.toRadians(m0.latitude)).coerceAtLeast(0.05)
+        val s1 = PointFData(s0.x + dxPx, s0.y)
+        val m1 = GeoPoint(
+            m0.latitude,
+            m0.longitude + dxMeters / (OverlayAdjustment.METERS_PER_DEG_LAT * cosLat),
+        )
+        val adjusted = adjustment.applyTo(listOf(m0, m1), pivotOnFirstPoint = true)
+        return listOf(s0, s1) to adjusted
+    }
+    val adjusted = if (sheetPoints.size >= mode.pointCount && baseMapPoints.size >= mode.pointCount) {
+        adjustment.applyTo(baseMapPoints)
+    } else {
+        baseMapPoints
+    }
+    return sheetPoints to adjusted
 }
 
 data class MapNokshaUiState(
@@ -272,6 +330,7 @@ data class MapNokshaUiState(
     val showCrosshair: Boolean = true,
     val isOverlayVisible: Boolean = true,
     val isFullScreenControls: Boolean = false,
+    val isAdjustButtonHidden: Boolean = false,
     val isSearchBarExpanded: Boolean = false,
     val showOpacityPopup: Boolean = false,
     val showInkStyleMenu: Boolean = false,
@@ -304,7 +363,21 @@ data class MapNokshaUiState(
             sheetPoints.size >= mode.pointCount &&
             mapPoints.size >= mode.pointCount
     val effectiveMapPoints: List<GeoPoint>
-        get() = if (isGeoReferenced) overlayAdjustment.applyTo(mapPoints) else mapPoints
+        get() = if (isGeoReferenced) {
+            overlayAdjustment.applyTo(mapPoints, pivotOnFirstPoint = mode == MapNokshaMode.ONE_POINT)
+        } else {
+            mapPoints
+        }
+    val renderAnchorPair: Pair<List<PointFData>, List<GeoPoint>>
+        get() = resolveRenderAnchorPoints(
+            mode = mode,
+            sheetPoints = sheetPoints,
+            baseMapPoints = mapPoints,
+            adjustment = overlayAdjustment,
+            bitmapWidth = displayBitmap?.width ?: sourceBitmap?.width ?: 0,
+            pdfPageWidthPt = pdfPageWidthPt,
+            scaleInchesPerMile = activeSheetScale,
+        )
     val sheetAlpha: Float get() = (1f - mapBlendRatio).coerceIn(0f, 1f)
     val sheetOpacity: Float get() = sheetAlpha
     val activePlot: MeasuredPlot
@@ -318,8 +391,8 @@ data class MapNokshaUiState(
 
     val allMapPointsForBounds: List<GeoPoint>
         get() = buildList {
-            addAll(effectiveMapPoints)
-            extraSheets.forEach { if (it.isVisible) addAll(it.effectiveMapPoints) }
+            addAll(renderAnchorPair.second)
+            extraSheets.forEach { if (it.isVisible) addAll(it.renderAnchorPair.second) }
         }
 
     companion object {

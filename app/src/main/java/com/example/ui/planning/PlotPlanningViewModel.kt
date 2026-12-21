@@ -232,6 +232,9 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
             PlanningTool.ADD_VERTEX -> {
                 insertVertexOnNearestEdge(worldPt)
             }
+            PlanningTool.DELETE_VERTEX -> {
+                deleteNearestVertexOnSelectedPlot(worldPt)
+            }
         }
     }
 
@@ -442,6 +445,39 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
         persistCurrentStateSilent()
     }
 
+    fun deleteVertexOnSelectedPlot(vertexIndex: Int) {
+        val current = _uiState.value
+        val idx = current.selectedPlotIndex.coerceIn(0, (current.plots.size - 1).coerceAtLeast(0))
+        val plot = current.plots.getOrNull(idx) ?: return
+        if (vertexIndex !in plot.points.indices) return
+        if (plot.points.size <= 3) {
+            _uiState.update {
+                it.copy(statusMessage = "প্লটে কমপক্ষে ৩টি বিন্দু থাকতে হবে — আর মুছা যাবে না")
+            }
+            return
+        }
+        pushSnapshot(current)
+        val pts = plot.points.toMutableList().apply { removeAt(vertexIndex) }
+        val updated = current.plots.toMutableList().apply { set(idx, plot.copy(points = pts)) }
+        _uiState.update {
+            it.copy(
+                plots = updated,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = false,
+                statusMessage = "১টি বিন্দু/বাহু মুছে ফেলা হয়েছে (মোট ${toBengaliDigits(pts.size)}টি কোণা বাকি)",
+            )
+        }
+        persistCurrentStateSilent()
+    }
+
+    private fun deleteNearestVertexOnSelectedPlot(pt: PlanningPoint) {
+        val current = _uiState.value
+        val idx = current.selectedPlotIndex.coerceIn(0, (current.plots.size - 1).coerceAtLeast(0))
+        val plot = current.plots.getOrNull(idx) ?: return
+        val nearestIdx = plot.points.indices.minByOrNull { PlotGeometryEngine.distance(plot.points[it], pt) } ?: return
+        deleteVertexOnSelectedPlot(nearestIdx)
+    }
+
     // ── Quick Plot Edit Actions ────────────────────────────────────────────
     fun updateSelectedPlotStyle(label: String, subLabel: String, fillArgb: Int, strokeArgb: Int) {
         val current = _uiState.value
@@ -603,31 +639,57 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
         persistCurrentStateSilent()
     }
 
-    fun addPlotFromSides(label: String, sides: List<Double>, diagonalFt: Double?) {
+    fun addPlotFromSides(label: String, sides: List<Double>, diagonalFt: Double?, replaceSelected: Boolean = false) {
         val current = _uiState.value
+        val targetIdx = current.selectedPlotIndex
+        val existingPlot = if (replaceSelected) current.plots.getOrNull(targetIdx)?.takeUnless { it.isRoad } else null
+        val fallbackLabel = existingPlot?.label ?: "প্লট ${toBengaliDigits(current.nonRoadPlotCount + 1)}"
         val result = PlotGeometryEngine.buildPolygonFromSidesDetailed(
             sides = sides,
-            label = label.ifBlank { "প্লট ${toBengaliDigits(current.nonRoadPlotCount + 1)}" },
+            label = label.trim().ifBlank { fallbackLabel },
             diagonalFt = diagonalFt,
-            offsetX = (current.plots.size % 3) * 16.0,
+            offsetX = if (existingPlot != null) 0.0 else (current.plots.size % 3) * 16.0,
             offsetY = 0.0,
         )
-        val plot = result.plot
-        if (plot == null) {
+        val built = result.plot
+        if (built == null) {
             _uiState.update { it.copy(statusMessage = result.messageBn) }
             return
         }
         pushSnapshot(current)
-        _uiState.update {
-            it.copy(
-                plots = it.plots + plot,
-                selectedPlotIndex = it.plots.size,
-                showDesignBySidesDialog = false,
-                cameraResetVersion = it.cameraResetVersion + 1,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = false,
-                statusMessage = result.messageBn,
+        if (existingPlot != null) {
+            val oldCx = existingPlot.points.map { it.x }.average()
+            val oldCy = existingPlot.points.map { it.y }.average()
+            val newCx = built.points.map { it.x }.average()
+            val newCy = built.points.map { it.y }.average()
+            val recentered = built.points.map { PlanningPoint(it.x + (oldCx - newCx), it.y + (oldCy - newCy)) }
+            val replaced = existingPlot.copy(
+                label = built.label,
+                points = recentered,
             )
+            val updated = current.plots.toMutableList().apply { set(targetIdx, replaced) }
+            _uiState.update {
+                it.copy(
+                    plots = updated,
+                    selectedPlotIndex = targetIdx,
+                    showDesignBySidesDialog = false,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = false,
+                    statusMessage = "‘${replaced.label}’ নতুন বাহুতে আপডেট হয়েছে",
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    plots = it.plots + built,
+                    selectedPlotIndex = it.plots.size,
+                    showDesignBySidesDialog = false,
+                    cameraResetVersion = it.cameraResetVersion + 1,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = false,
+                    statusMessage = result.messageBn,
+                )
+            }
         }
         persistCurrentStateSilent()
     }

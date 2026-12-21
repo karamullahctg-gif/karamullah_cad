@@ -518,9 +518,12 @@ private fun TemplateTile(
 
 @Composable
 fun DesignBySidesDialog(
-    onCreate: (label: String, sides: List<Double>, diagonalFt: Double?) -> Unit,
+    hasSelectedPlot: Boolean = false,
+    selectedPlotLabel: String? = null,
+    onCreate: (label: String, sides: List<Double>, diagonalFt: Double?, replaceSelected: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var replaceSelected by remember { mutableStateOf(false) }
     var plotName by remember { mutableStateOf("নতুন প্লট") }
     var sideCount by remember { mutableIntStateOf(4) }
     val sides = remember { mutableStateListOf("30", "40", "30", "40", "20", "20") }
@@ -532,6 +535,70 @@ fun DesignBySidesDialog(
         title = { Text("বাহু দিয়ে নিখুঁত ডিজাইন", color = SurveyNavy, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (hasSelectedPlot) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            color = if (!replaceSelected) MapGreenSoftBg else SoftCanvasTint,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (!replaceSelected) MapGreen else SubtleBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    replaceSelected = false
+                                    if (plotName == selectedPlotLabel) plotName = "নতুন প্লট"
+                                }
+                                .testTag("sides_mode_new"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = "নতুন প্লট যোগ",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (!replaceSelected) Color(0xFF005A3C) else BodyInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Surface(
+                            color = if (replaceSelected) Color(0xFFE3F2FD) else SoftCanvasTint,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (replaceSelected) Color(0xFF0277BD) else SubtleBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    replaceSelected = true
+                                    if (!selectedPlotLabel.isNullOrBlank() && plotName == "নতুন প্লট") {
+                                        plotName = selectedPlotLabel
+                                    }
+                                }
+                                .testTag("sides_mode_replace"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = "সিলেক্টেড বদলান",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (replaceSelected) Color(0xFF01579B) else BodyInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (replaceSelected && !selectedPlotLabel.isNullOrBlank()) {
+                        Text(
+                            text = "‘$selectedPlotLabel’ এর বাহু ও মাপ পরিবর্তন হবে (Undo করা যাবে)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF01579B),
+                        )
+                    }
+                }
                 OutlinedTextField(value = plotName, onValueChange = { plotName = it }, label = { Text("প্লটের নাম") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("বাহুর সংখ্যা:", fontWeight = FontWeight.SemiBold, color = BodyInk)
@@ -586,10 +653,10 @@ fun DesignBySidesDialog(
                 onClick = {
                     val parsed = List(sideCount) { i -> sides[i].toDoubleOrNull() ?: 0.0 }
                     val diag = if (sideCount == 4) diagonalText.toDoubleOrNull()?.takeIf { it > 0.0 } else null
-                    onCreate(plotName, parsed, diag)
+                    onCreate(plotName, parsed, diag, replaceSelected && hasSelectedPlot)
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MapGreen),
-            ) { Text("ডিজাইন তৈরি করুন") }
+                colors = ButtonDefaults.buttonColors(containerColor = if (replaceSelected && hasSelectedPlot) Color(0xFF0277BD) else MapGreen),
+            ) { Text(if (replaceSelected && hasSelectedPlot) "প্লট আপডেট করুন" else "ডিজাইন তৈরি করুন") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("বাতিল", color = MutedText) } },
     )

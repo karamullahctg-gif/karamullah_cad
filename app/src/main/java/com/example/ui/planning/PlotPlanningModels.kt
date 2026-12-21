@@ -46,6 +46,7 @@ enum class PlanningTool {
     SPLIT_TWO_POINT,
     DIRECT_CUT,
     ADD_VERTEX,
+    DELETE_VERTEX,
 }
 
 enum class PlanningTableFilter(val labelBn: String) {

@@ -90,6 +90,8 @@ fun PlotPlanningCanvas(
     onWholePlotDragEnd: () -> Unit,
     onAddNoteTap: (PlanningPoint) -> Unit,
     isAddNoteMode: Boolean,
+    onAutoCloseDrawing: () -> Unit = {},
+    onDeleteVertex: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val currentState by rememberUpdatedState(state)
@@ -102,6 +104,8 @@ fun PlotPlanningCanvas(
     val currentWholeEnd by rememberUpdatedState(onWholePlotDragEnd)
     val currentNoteTap by rememberUpdatedState(onAddNoteTap)
     val currentNoteMode by rememberUpdatedState(isAddNoteMode)
+    val currentAutoClose by rememberUpdatedState(onAutoCloseDrawing)
+    val currentDeleteVertex by rememberUpdatedState(onDeleteVertex)
 
     var didInitialFit by remember { mutableStateOf(false) }
     var activeSnapTarget by remember { mutableStateOf<PlanningPoint?>(null) }
@@ -340,8 +344,33 @@ fun PlotPlanningCanvas(
                     }
 
                     if (!moved) {
-                        if (currentNoteMode) currentNoteTap(startWorld)
-                        else currentTap(startWorld)
+                        val tapSt = currentState
+                        val snapClosePx = 28.dp.toPx()
+                        if (currentNoteMode) {
+                            currentNoteTap(startWorld)
+                        } else if (tapSt.activeTool == PlanningTool.DRAW_PLOT && tapSt.drawingPoints.size >= 3) {
+                            val (p1x, p1y) = worldToScreen(tapSt.drawingPoints.first(), bridge.scale, bridge.offsetX, bridge.offsetY, tapSt.northAngleDeg)
+                            if (hypot((startPos.x - p1x).toDouble(), (startPos.y - p1y).toDouble()) <= snapClosePx) {
+                                currentAutoClose()
+                            } else {
+                                currentTap(startWorld)
+                            }
+                        } else if (tapSt.activeTool == PlanningTool.DELETE_VERTEX) {
+                            val selPlot = tapSt.selectedPlot
+                            var hitVert = -1
+                            var bestDist = Double.MAX_VALUE
+                            selPlot?.points?.forEachIndexed { vIdx, wp ->
+                                val (vx, vy) = worldToScreen(wp, bridge.scale, bridge.offsetX, bridge.offsetY, tapSt.northAngleDeg)
+                                val d = hypot((startPos.x - vx).toDouble(), (startPos.y - vy).toDouble())
+                                if (d <= snapClosePx && d < bestDist) {
+                                    bestDist = d
+                                    hitVert = vIdx
+                                }
+                            }
+                            if (hitVert >= 0) currentDeleteVertex(hitVert)
+                        } else {
+                            currentTap(startWorld)
+                        }
                     }
                 }
             },
@@ -492,7 +521,7 @@ fun PlotPlanningCanvas(
                         nc.drawText("${toBengaliDigits("%.2f".format(areaDecimal))} শতক", cx, cy + 12f * density, subLabelPaint)
                     }
 
-                    // Corner handles on selected plot in MOVE mode
+                    // Corner handles on selected plot in MOVE or DELETE_VERTEX mode
                     if (isSelected && state.activeTool == PlanningTool.MOVE) {
                         plot.points.forEach { wp ->
                             val (px, py) = worldToScreen(wp, s, ox, oy, angleDeg)
@@ -501,6 +530,20 @@ fun PlotPlanningCanvas(
                             strokePaint.color = Color.parseColor("#0077E6")
                             strokePaint.strokeWidth = 2f * density
                             nc.drawCircle(px, py, 6.2f * density, strokePaint)
+                        }
+                    } else if (isSelected && state.activeTool == PlanningTool.DELETE_VERTEX) {
+                        plot.points.forEach { wp ->
+                            val (px, py) = worldToScreen(wp, s, ox, oy, angleDeg)
+                            fillPaint.color = Color.argb(55, 220, 38, 38)
+                            nc.drawCircle(px, py, 13f * density, fillPaint)
+                            fillPaint.color = Color.parseColor("#DC2626")
+                            nc.drawCircle(px, py, 8f * density, fillPaint)
+                            strokePaint.color = Color.WHITE
+                            strokePaint.strokeWidth = 1.8f * density
+                            nc.drawCircle(px, py, 8f * density, strokePaint)
+                            val xOff = 3.2f * density
+                            nc.drawLine(px - xOff, py - xOff, px + xOff, py + xOff, strokePaint)
+                            nc.drawLine(px + xOff, py - xOff, px - xOff, py + xOff, strokePaint)
                         }
                     }
                 }
@@ -548,6 +591,13 @@ fun PlotPlanningCanvas(
                     }
                     state.drawingPoints.forEachIndexed { idx, wp ->
                         val (px, py) = worldToScreen(wp, s, ox, oy, angleDeg)
+                        if (idx == 0 && state.activeTool == PlanningTool.DRAW_PLOT && state.drawingPoints.size >= 3) {
+                            fillPaint.color = Color.argb(65, 0, 168, 84)
+                            nc.drawCircle(px, py, 19f * density, fillPaint)
+                            strokePaint.color = Color.parseColor("#00A854")
+                            strokePaint.strokeWidth = 2.4f * density
+                            nc.drawCircle(px, py, 15f * density, strokePaint)
+                        }
                         fillPaint.color = if (idx == 0) Color.parseColor("#00A854") else Color.parseColor("#0288D1")
                         nc.drawCircle(px, py, (if (idx == 0) 8f else 6f) * density, fillPaint)
                         strokePaint.color = Color.WHITE

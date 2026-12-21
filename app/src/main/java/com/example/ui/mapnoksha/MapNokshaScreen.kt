@@ -464,6 +464,19 @@ fun MapNokshaScreen(
                                     leadingIcon = { Icon(Icons.Filled.Fullscreen, contentDescription = null) },
                                     onClick = vm::toggleFullScreenControls,
                                 )
+                                if (!isMeasureMode && state.isGeoReferenced) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (state.isAdjustButtonHidden) "এডজাস্ট বাটন দেখান" else "এডজাস্ট বাটন লুকান") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (state.isAdjustButtonHidden) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                                contentDescription = null,
+                                                tint = SurveyNavy,
+                                            )
+                                        },
+                                        onClick = vm::toggleAdjustButtonHidden,
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("ব্যবহার সহায়িকা") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null) },
@@ -529,14 +542,14 @@ fun MapNokshaScreen(
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Surface(
                                     color = SegmentedTrackBg,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                         MapNokshaMode.entries.forEach { mode ->
                                             val selected = state.mode == mode
                                             val bg by animateColorAsState(
@@ -555,14 +568,17 @@ fun MapNokshaScreen(
                                                     .clickable { vm.selectMode(mode) }
                                                     .testTag("map_mode_${mode.name.lowercase()}"),
                                             ) {
-                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp, vertical = 8.dp)) {
                                                     Text(
                                                         text = mode.labelBn,
                                                         style = MaterialTheme.typography.labelLarge.copy(
                                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                            fontSize = 13.sp,
+                                                            fontSize = 11.5.sp,
                                                         ),
                                                         color = if (selected) SurveyNavy else MutedText,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis,
                                                     )
                                                 }
                                             }
@@ -1171,9 +1187,9 @@ fun MapNokshaScreen(
                     SurveyCrosshairReticle(modifier = Modifier.fillMaxSize())
                 }
 
-                // Bottom-center floating pin CTA (Overlay mode only, hidden while keyboard is open)
-                if (!isMeasureMode && state.hasSheet && !state.isFullScreenControls && !isKeyboardOpen) {
-                    if (state.step == MapNokshaStep.SHEET) {
+                // Bottom-center floating pin CTA & Adjust controls (Overlay mode only, hidden while keyboard is open)
+                if (!isMeasureMode && state.hasSheet && !isKeyboardOpen) {
+                    if (state.step == MapNokshaStep.SHEET && !state.isFullScreenControls) {
                         val count = state.sheetPoints.size
                         val req = state.requiredPoints
                         FloatingPinCta(
@@ -1191,10 +1207,10 @@ fun MapNokshaScreen(
                             testTag = "sheet_pin_cta",
                             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
                         )
-                    } else {
+                    } else if (state.step == MapNokshaStep.MAP) {
                         val count = state.mapPoints.size
                         val req = state.requiredPoints
-                        if (count < req) {
+                        if (count < req && !state.isFullScreenControls) {
                             FloatingPinCta(
                                 label = "ম্যাপে পয়েন্ট ${toBengaliDigits(count + 1)} বসান",
                                 icon = Icons.Filled.AddCircleOutline,
@@ -1207,7 +1223,7 @@ fun MapNokshaScreen(
                                 testTag = "map_pin_cta",
                                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
                             )
-                        } else if (state.isGeoReferenced) {
+                        } else if (count >= req && state.isGeoReferenced) {
                             if (state.showAdjustPanel) {
                                 OverlayAdjustPanel(
                                     adjustment = state.overlayAdjustment,
@@ -1234,7 +1250,7 @@ fun MapNokshaScreen(
                                     containerHeightPx = mapViewportSizePx.height,
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 )
-                            } else {
+                            } else if (!state.isFullScreenControls || !state.isAdjustButtonHidden) {
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -1242,64 +1258,92 @@ fun MapNokshaScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Surface(
-                                        color = MapGreen,
-                                        shape = RoundedCornerShape(50),
-                                        shadowElevation = 5.dp,
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable(onClick = vm::toggleOverlayVisibility)
-                                            .testTag("map_overlay_status_pill"),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    if (!state.isFullScreenControls) {
+                                        Surface(
+                                            color = MapGreen,
+                                            shape = RoundedCornerShape(50),
+                                            shadowElevation = 5.dp,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable(onClick = vm::toggleOverlayVisibility)
+                                                .testTag("map_overlay_status_pill"),
                                         ) {
-                                            Icon(
-                                                imageVector = if (state.isOverlayVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                                                contentDescription = "ওভারলে দেখান/লুকান",
-                                                tint = PureWhite,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            Text(
-                                                text = if (state.isOverlayVisible) "নকশা চালু ✓" else "নকশা দেখান",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
-                                                color = PureWhite,
-                                                maxLines = 1,
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (state.isOverlayVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                                    contentDescription = "ওভারলে দেখান/লুকান",
+                                                    tint = PureWhite,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Text(
+                                                    text = if (state.isOverlayVisible) "নকশা চালু ✓" else "নকশা দেখান",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                                                    color = PureWhite,
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
                                     }
 
-                                    Surface(
-                                        color = SurveyNavy,
-                                        shape = RoundedCornerShape(50),
-                                        shadowElevation = 5.dp,
-                                        border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.65f)),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable(onClick = vm::toggleAdjustPanel)
-                                            .testTag("map_overlay_adjust_pill"),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    if (!state.isAdjustButtonHidden) {
+                                        Surface(
+                                            color = SurveyNavy,
+                                            shape = RoundedCornerShape(50),
+                                            shadowElevation = 5.dp,
+                                            border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.65f)),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable(onClick = vm::toggleAdjustPanel)
+                                                .testTag("map_overlay_adjust_pill"),
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.OpenWith,
-                                                contentDescription = "নকশা এডজাস্ট করুন",
-                                                tint = PureWhite,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            Text(
-                                                text = "এডজাস্ট",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
-                                                color = PureWhite,
-                                                maxLines = 1,
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.OpenWith,
+                                                    contentDescription = "নকশা এডজাস্ট করুন",
+                                                    tint = PureWhite,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Text(
+                                                    text = "এডজাস্ট",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                                                    color = PureWhite,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            color = SurveyNavy.copy(alpha = 0.88f),
+                                            shape = CircleShape,
+                                            shadowElevation = 4.dp,
+                                            border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.6f)),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(CircleShape)
+                                                .clickable(onClick = vm::toggleAdjustButtonHidden)
+                                                .testTag("map_hide_adjust_button"),
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(10.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.VisibilityOff,
+                                                    contentDescription = "এডজাস্ট বাটন লুকান",
+                                                    tint = PureWhite,
+                                                    modifier = Modifier.size(17.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1875,7 +1919,7 @@ private fun EmptySheetPlaceholder(
         ) {
             Icon(Icons.Filled.UploadFile, contentDescription = null, tint = SurveyNavy, modifier = Modifier.size(40.dp))
             Text("প্রথমে মৌজা নকশা নির্বাচন করুন", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = SurveyNavy)
-            Text("PDF বা ছবি আপলোড করে স্যাটেলাইট ম্যাপের সাথে মেলানোর জন্য ২ বা ৪টি পয়েন্ট বসান।", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MutedText)
+            Text("PDF বা ছবি আপলোড করে স্যাটেলাইট ম্যাপের সাথে মেলানোর জন্য ১, ২ বা ৪টি পয়েন্ট বসান।", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MutedText)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = onPickClick, colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy), shape = RoundedCornerShape(12.dp), modifier = Modifier.minimumInteractiveComponentSize()) {
                     Text("নকশা নিন")
@@ -1890,11 +1934,15 @@ private fun buildMapGuidanceText(state: MapNokshaUiState): String {
     return when {
         !state.hasSheet -> "প্রথমে আপনার মৌজা নকশার ছবি বা PDF ফাইল নির্বাচন করুন"
         state.step == MapNokshaStep.SHEET && state.sheetPoints.size < req ->
-            "নকশা শিটে ${toBengaliDigits(state.sheetPoints.size + 1)}নং পয়েন্ট বসান (মোট ${toBengaliDigits(req)}টি)"
+            if (req == 1) "নকশা শিটে ১টি চেনা জায়গায় পয়েন্ট বসান"
+            else "নকশা শিটে ${toBengaliDigits(state.sheetPoints.size + 1)}নং পয়েন্ট বসান (মোট ${toBengaliDigits(req)}টি)"
         state.step == MapNokshaStep.SHEET ->
             "নকশা শিটের সব পয়েন্ট প্রস্তুত! এবার ② স্যাটেলাইট ম্যাপ ট্যাবে যান"
         state.mapPoints.size < req ->
-            "স্যাটেলাইট ম্যাপে একই জায়গার ${toBengaliDigits(state.mapPoints.size + 1)}নং পয়েন্ট বসান"
+            if (req == 1) "ম্যাপে ঠিক ওই একই জায়গায় ১টি পয়েন্ট বসান"
+            else "স্যাটেলাইট ম্যাপে একই জায়গার ${toBengaliDigits(state.mapPoints.size + 1)}নং পয়েন্ট বসান"
+        req == 1 ->
+            "১ পয়েন্টে বসেছে — ‘এডজাস্ট’ দিয়ে ঘুরিয়ে/ছোট-বড় করে মিলিয়ে নিন"
         else ->
             "নকশা ম্যাপে বসে গেছে — ‘মাপুন’ বাটনে চাপ দিয়ে দাগ পরিমাপ করুন"
     }
