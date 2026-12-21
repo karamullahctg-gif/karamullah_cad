@@ -170,7 +170,8 @@ fun MapNokshaScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val sheetBridge = remember { SheetViewportBridge() }
-    var osmMapRef by remember { mutableStateOf<MapView?>(null) }
+    var mapHandle by remember { mutableStateOf<NokshaMapHandle?>(null) }
+    val useGoogleMaps = remember(context) { isGoogleMapsAvailable(context) }
     var mapViewportSizePx by remember { mutableStateOf(IntSize.Zero) }
 
     val gpsTracker = remember { NativeGpsTracker(context) }
@@ -754,17 +755,31 @@ fun MapNokshaScreen(
                     }
                 } else {
                     // Live Free Keyless Satellite / Hybrid / OSM Map
-                    MapNokshaOsmMapView(
-                        state = state,
-                        onMapViewReady = { osmMapRef = it },
-                        onTapGeoPoint = vm::onMapTappedInMeasureMode,
-                        onPlotVertexDragged = vm::onPlotVertexDragged,
-                        onTapeVertexDragged = vm::onTapeVertexDragged,
-                        onDragFinished = vm::onVertexDragFinished,
-                        onRequestHdTile = vm::requestMapHdTile,
-                        onViewportChanged = vm::updateCrosshairViewport,
-                        modifier = Modifier.fillMaxSize().testTag("osm_map_canvas"),
-                    )
+                    if (useGoogleMaps) {
+                        MapNokshaGoogleMapView(
+                            state = state,
+                            onMapHandleReady = { mapHandle = it },
+                            onTapGeoPoint = vm::onMapTappedInMeasureMode,
+                            onPlotVertexDragged = vm::onPlotVertexDragged,
+                            onTapeVertexDragged = vm::onTapeVertexDragged,
+                            onDragFinished = vm::onVertexDragFinished,
+                            onRequestHdTile = vm::requestMapHdTile,
+                            onViewportChanged = vm::updateCrosshairViewport,
+                            modifier = Modifier.fillMaxSize().testTag("google_map_canvas"),
+                        )
+                    } else {
+                        MapNokshaOsmMapView(
+                            state = state,
+                            onMapHandleReady = { mapHandle = it },
+                            onTapGeoPoint = vm::onMapTappedInMeasureMode,
+                            onPlotVertexDragged = vm::onPlotVertexDragged,
+                            onTapeVertexDragged = vm::onTapeVertexDragged,
+                            onDragFinished = vm::onVertexDragFinished,
+                            onRequestHdTile = vm::requestMapHdTile,
+                            onViewportChanged = vm::updateCrosshairViewport,
+                            modifier = Modifier.fillMaxSize().testTag("osm_map_canvas"),
+                        )
+                    }
 
                     if (isMeasureMode) {
                         // Sleek dark Measure Mode Floating Top Bars (screenshots 1, 2, 3)
@@ -982,10 +997,7 @@ fun MapNokshaScreen(
                         contentDescription = "জুম ইন",
                         onClick = {
                             if (isMeasureMode || state.step == MapNokshaStep.MAP) {
-                                osmMapRef?.let { mv ->
-                                    val target = (mv.zoomLevelDouble + 1.0).coerceAtMost(mv.maxZoomLevel)
-                                    mv.controller.zoomTo(target, 120L)
-                                }
+                                mapHandle?.zoomInFast()
                             } else vm.updateSheetCamera(sheetBridge.zoomAtCenter(1.35f))
                         },
                         testTag = "map_zoom_in_button",
@@ -995,10 +1007,7 @@ fun MapNokshaScreen(
                         contentDescription = "জুম আউট",
                         onClick = {
                             if (isMeasureMode || state.step == MapNokshaStep.MAP) {
-                                osmMapRef?.let { mv ->
-                                    val target = (mv.zoomLevelDouble - 1.0).coerceAtLeast(mv.minZoomLevel)
-                                    mv.controller.zoomTo(target, 120L)
-                                }
+                                mapHandle?.zoomOutFast()
                             } else vm.updateSheetCamera(sheetBridge.zoomAtCenter(0.74f))
                         },
                         testTag = "map_zoom_out_button",
@@ -1192,8 +1201,7 @@ fun MapNokshaScreen(
                                 color = SurveyNavy,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val center = osmMapRef?.mapCenter
-                                    val gp = if (center != null) GeoPoint(center.latitude, center.longitude) else state.mapCameraTarget
+                                    val gp = mapHandle?.mapCenterGeoPoint ?: state.mapCameraTarget
                                     vm.pinMapPoint(gp)
                                 },
                                 testTag = "map_pin_cta",
@@ -1209,7 +1217,7 @@ fun MapNokshaScreen(
                                         vm.nudgeOverlay(
                                             screenRightMeters = rightM,
                                             screenUpMeters = upM,
-                                            mapOrientationDeg = osmMapRef?.mapOrientation ?: 0f,
+                                            mapOrientationDeg = mapHandle?.mapOrientationDeg ?: 0f,
                                         )
                                     },
                                     onCycleStep = vm::cycleNudgeStep,

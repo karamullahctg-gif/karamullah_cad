@@ -127,6 +127,7 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.pdfbox.android)
   implementation(libs.play.services.location)
+  implementation(libs.play.services.maps)
   implementation(libs.osmdroid)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
