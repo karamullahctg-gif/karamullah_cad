@@ -57,11 +57,13 @@ import com.example.ui.theme.SurveyNavy
 internal fun AutoDagScaleSheet(
     preset: AutoDagScalePreset,
     pxPerChain: Float,
+    effectiveRfDenominator: Int,
     isAutoFromPdf: Boolean,
     calibrationDistance: Float,
     calibrationUnit: AutoDagCalibrationUnit,
     onSelectPreset: (AutoDagScalePreset) -> Unit,
     onAdjustPxPerChain: (Float) -> Unit,
+    onAdjustRfDenominator: (Int) -> Unit,
     onCalibrationDistanceChange: (Float) -> Unit,
     onCalibrationUnitChange: (AutoDagCalibrationUnit) -> Unit,
     onStartScaleLine: () -> Unit,
@@ -151,12 +153,49 @@ internal fun AutoDagScaleSheet(
                             colors = RadioButtonDefaults.colors(selectedColor = amber),
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(item.labelBn, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = if (selected) Color(0xFF92400E) else BodyInk)
+                            Text(item.labelBn, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (selected) Color(0xFF92400E) else BodyInk)
                             Text(
-                                "ডিফল্ট: ১ চেইন = ${AutoDagFormatter.formatPx(item.defaultPxPerChain)} px",
+                                text = if (selected) "সক্রিয় RF: ১:${AutoDagFormatter.formatNumber(effectiveRfDenominator)} • ১ চেইন = ${AutoDagFormatter.formatPx(pxPerChain)} px"
+                                else "ডিফল্ট RF: ১:${AutoDagFormatter.formatNumber(item.rfDenominator)}",
                                 fontSize = 11.sp,
-                                color = MutedText,
+                                color = if (selected) Color(0xFF92400E) else MutedText,
                             )
+                        }
+                        if (selected) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Surface(
+                                    color = PureWhite,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, amber.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onAdjustRfDenominator(effectiveRfDenominator - 10) },
+                                ) {
+                                    Icon(Icons.Filled.Remove, contentDescription = "RF কমান", tint = Color(0xFF92400E), modifier = Modifier.padding(6.dp).size(16.dp))
+                                }
+                                Text(
+                                    AutoDagFormatter.formatNumber(effectiveRfDenominator),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    color = SurveyNavy,
+                                    modifier = Modifier.padding(horizontal = 3.dp),
+                                )
+                                Surface(
+                                    color = PureWhite,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, amber.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onAdjustRfDenominator(effectiveRfDenominator + 10) },
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = "RF বাড়ান", tint = Color(0xFF92400E), modifier = Modifier.padding(6.dp).size(16.dp))
+                                }
+                            }
                         }
                     }
                 }

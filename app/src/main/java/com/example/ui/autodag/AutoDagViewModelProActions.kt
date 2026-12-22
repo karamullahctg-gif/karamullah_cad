@@ -1,0 +1,187 @@
+package com.example.ui.autodag
+
+import com.example.model.PointFData
+import com.example.model.toBengaliDigits
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import androidx.lifecycle.viewModelScope
+import kotlin.math.hypot
+
+/**
+ * Extension actions on AutoDagViewModel for the pro video-inspired workflows:
+ * - 2-point scale calibration dialog confirmation
+ * - Live RF denominator stepping (e.g., 3960 -> 3990)
+ * - Manual polygon draw mode ("দাগ পরিমাপ")
+ * - In-canvas 2-point polygon split ("২ বিন্দুতে ভাগ")
+ * - Interactive CAD Print Studio & metadata update
+ */
+internal fun AutoDagViewModel.confirmScaleCalibration(distance: Float, unit: AutoDagCalibrationUnit) {
+    val px = uiStateMutable.value.pendingScaleLinePx ?: return
+    val knownFeet = (distance * unit.feetFactor).coerceAtLeast(1f)
+    val newPxPerChain = (px / knownFeet * 66f).coerceIn(8f, 2500f)
+    val feetPerPx = 66f / newPxPerChain
+    uiStateMutable.update {
+        it.copy(
+            pendingScaleLinePx = null,
+            scaleLinePoints = emptyList(),
+            calibrationDistance = distance.coerceIn(1f, 5000f),
+            calibrationUnit = unit,
+            pxPerChain = newPxPerChain,
+            isScaleAutoFromPdf = false,
+            activeTool = AutoDagToolMode.AUTO_FILL,
+            statusMessage = "স্কেল সফলভাবে ক্যালিব্রেট হয়েছে! (1px = ${AutoDagFormatter.formatPx(feetPerPx, 3)} ফুট)",
+        )
+    }
+}
+
+internal fun AutoDagViewModel.dismissScaleCalibration() {
+    uiStateMutable.update { it.copy(pendingScaleLinePx = null, scaleLinePoints = emptyList()) }
+}
+
+internal fun AutoDagViewModel.adjustRfDenominator(targetRf: Int) {
+    uiStateMutable.update {
+        val clampedRf = targetRf.coerceIn(200, 25000)
+        val basePx = it.baselinePxPerChain
+        val newPx = (basePx * (it.scalePreset.rfDenominator / clampedRf.toFloat())).coerceIn(8f, 2500f)
+        it.copy(pxPerChain = newPx, isScaleAutoFromPdf = false)
+    }
+}
+
+internal fun AutoDagViewModel.undoLastManualPoint() {
+    uiStateMutable.update {
+        if (it.manualDrawPoints.isEmpty()) it
+        else it.copy(manualDrawPoints = it.manualDrawPoints.dropLast(1))
+    }
+}
+
+internal fun AutoDagViewModel.clearManualDraw() {
+    uiStateMutable.update { it.copy(manualDrawPoints = emptyList()) }
+}
+
+internal fun AutoDagViewModel.finishManualPlot() {
+    val state = uiStateMutable.value
+    if (state.manualDrawPoints.size < 3) {
+        uiStateMutable.update { it.copy(statusMessage = "দাগ সম্পন্ন করতে অন্তত ৩টি কোণা নির্বাচন করুন") }
+        return
+    }
+    pushUndoSnapshotInternal()
+    val num = state.nextPlotNumber
+    val color = AUTO_DAG_PLOT_COLORS[state.plots.size % AUTO_DAG_PLOT_COLORS.size]
+    val newPlot = AutoDagPlot(
+        number = num,
+        label = "দাগ ${toBengaliDigits(num.toString())}",
+        colorArgb = color,
+        points = state.manualDrawPoints,
+    )
+    uiStateMutable.update {
+        it.copy(
+            plots = it.plots + newPlot,
+            selectedPlotId = newPlot.id,
+            selectedColorArgb = color,
+            nextPlotNumber = num + 1,
+            manualDrawPoints = emptyList(),
+            statusMessage = "${newPlot.label} (${AutoDagFormatter.formatArea(newPlot.areaSqFeet(it.feetPerPx), it.displaySettings.areaUnit)})",
+        )
+    }
+}
+
+internal fun AutoDagViewModel.toggleSplitMode() {
+    uiStateMutable.update {
+        if (it.selectedPlot == null) return@update it
+        val next = !it.isSplitMode
+        it.copy(
+            isSplitMode = next,
+            splitFirstPoint = null,
+            isAddVertexMode = false,
+            isDeleteVertexMode = false,
+            activeTool = if (next) AutoDagToolMode.AUTO_FILL else it.activeTool,
+            statusMessage = if (next) "দাগের ১ম বিন্দুতে ট্যাপ করুন (যেখান থেকে ভাগ করবেন)" else null,
+        )
+    }
+}
+
+internal fun AutoDagViewModel.handleSplitTap(plot: AutoDagPlot, rawTap: PointFData) {
+    val snapped = AutoDagSplitHelper.snapToPolygonBoundary(plot.points, rawTap, 42f)
+    val first = uiStateMutable.value.splitFirstPoint
+    if (first == null) {
+        uiStateMutable.update {
+            it.copy(
+                splitFirstPoint = snapped,
+                statusMessage = "এখন ২য় বিন্দুতে ট্যাপ করুন (বিপরীত বাহুতে)",
+            )
+        }
+        return
+    }
+    val dist = hypot(snapped.x - first.x, snapped.y - first.y)
+    if (dist < 10f) {
+        uiStateMutable.update { it.copy(statusMessage = "২য় বিন্দুটি আরেকটু দূরে নির্বাচন করুন") }
+        return
+    }
+    val split = AutoDagSplitHelper.splitPolygonByLine(plot.points, first, snapped)
+    if (split == null) {
+        uiStateMutable.update {
+            it.copy(splitFirstPoint = null, statusMessage = "লাইনটি দাগের ২টি বাহু ছেদ করেনি—আবার চেষ্টা করুন")
+        }
+        return
+    }
+    pushUndoSnapshotInternal()
+    val state = uiStateMutable.value
+    val num1 = state.nextPlotNumber
+    val num2 = num1 + 1
+    val c1 = plot.colorArgb
+    val c2 = AUTO_DAG_PLOT_COLORS[(state.plots.size + 1) % AUTO_DAG_PLOT_COLORS.size]
+    val p1 = AutoDagPlot(number = num1, label = "${plot.label} (বণ্টন ১)", colorArgb = c1, points = split.first)
+    val p2 = AutoDagPlot(number = num2, label = "${plot.label} (বণ্টন ২)", colorArgb = c2, points = split.second)
+    val updatedPlots = state.plots.flatMap { p -> if (p.id == plot.id) listOf(p1, p2) else listOf(p) }
+    uiStateMutable.update {
+        it.copy(
+            plots = updatedPlots,
+            selectedPlotId = p1.id,
+            nextPlotNumber = num2 + 1,
+            isSplitMode = false,
+            splitFirstPoint = null,
+            statusMessage = "দাগ সফলভাবে ২ ভাগে বণ্টন হয়েছে!",
+        )
+    }
+}
+
+internal fun AutoDagViewModel.setShowPrintStudio(show: Boolean) {
+    uiStateMutable.update { it.copy(showPrintStudio = show) }
+}
+
+internal fun AutoDagViewModel.updatePrintSettings(transform: (AutoDagPrintSettings) -> AutoDagPrintSettings) {
+    uiStateMutable.update { it.copy(printSettings = transform(it.printSettings)) }
+}
+
+internal fun AutoDagViewModel.updateSessionMetadata(title: String, mouza: String, owner: String) {
+    uiStateMutable.update {
+        it.copy(
+            sessionTitle = title.trim().ifBlank { it.sessionTitle },
+            mouzaName = mouza.trim(),
+            ownerName = owner.trim(),
+        )
+    }
+}
+
+internal fun AutoDagViewModel.triggerExportCadPdf() {
+    val state = uiStateMutable.value
+    if (state.isExportingPdf || state.sourceBitmap == null) return
+    viewModelScope.launch {
+        uiStateMutable.update {
+            it.copy(
+                isExportingPdf = true,
+                showReportSheet = false,
+                statusMessage = "প্রিন্ট স্টুডিও PDF তৈরি হচ্ছে...",
+            )
+        }
+        runCatching {
+            AutoDagCadPdfExporter.exportCadPdf(getApplication(), state)
+        }.onSuccess { result ->
+            uiStateMutable.update { it.copy(isExportingPdf = false, lastPdfExport = result) }
+        }.onFailure { err ->
+            uiStateMutable.update {
+                it.copy(isExportingPdf = false, errorMessage = "PDF তৈরি করা যায়নি: ${err.message ?: ""}")
+            }
+        }
+    }
+}

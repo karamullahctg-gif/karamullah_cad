@@ -74,6 +74,8 @@ internal fun AutoDagCanvas(
     var offsetY by remember { mutableFloatStateOf(0f) }
     var activeLoupeScreenPos by remember { mutableStateOf<Offset?>(null) }
     var activeLoupeImagePos by remember { mutableStateOf<Offset?>(null) }
+    var activeDragPlotId by remember { mutableStateOf<String?>(null) }
+    var activeDragVertexIdx by remember { mutableStateOf(-1) }
 
     val latestState by rememberUpdatedState(state)
     val latestOnTap by rememberUpdatedState(onTapImage)
@@ -186,6 +188,8 @@ internal fun AutoDagCanvas(
                         }
 
                         if (dragPlotId != null && dragVertexIdx >= 0) {
+                            activeDragPlotId = dragPlotId
+                            activeDragVertexIdx = dragVertexIdx
                             latestDragStart()
                         }
 
@@ -233,6 +237,8 @@ internal fun AutoDagCanvas(
 
                         activeLoupeScreenPos = null
                         activeLoupeImagePos = null
+                        activeDragPlotId = null
+                        activeDragVertexIdx = -1
 
                         if (dragPlotId != null) {
                             latestDragEnd()
@@ -423,9 +429,77 @@ internal fun AutoDagCanvas(
                 }
             }
 
-            // Scale calibration points
+            // Manual draw live polygon preview ("দাগ পরিমাপ")
+            if (state.manualDrawPoints.isNotEmpty()) {
+                val drawColor = Color(0xFF0284C7)
+                val mp = state.manualDrawPoints
+                if (mp.size >= 3) {
+                    val mPath = Path().apply {
+                        moveTo(mp[0].x * scale + offsetX, mp[0].y * scale + offsetY)
+                        for (i in 1 until mp.size) lineTo(mp[i].x * scale + offsetX, mp[i].y * scale + offsetY)
+                        close()
+                    }
+                    drawPath(mPath, drawColor.copy(alpha = 0.16f))
+                }
+                for (i in 0 until mp.lastIndex) {
+                    val a = mp[i]; val b = mp[i + 1]
+                    val ax = a.x * scale + offsetX; val ay = a.y * scale + offsetY
+                    val bx = b.x * scale + offsetX; val by = b.y * scale + offsetY
+                    drawLine(drawColor, Offset(ax, ay), Offset(bx, by), strokeWidth = 2.6.dp.toPx())
+                    val ft = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) * fpp
+                    drawHaloText(
+                        text = AutoDagFormatter.formatLength(ft, ds.lengthUnit),
+                        x = (ax + bx) * 0.5f,
+                        y = (ay + by) * 0.5f - 6.dp.toPx(),
+                        sizePx = 10.5.dp.toPx() * textFactor,
+                        color = android.graphics.Color.parseColor("#0369A1"),
+                        labelPaint = labelPaint,
+                        haloPaint = haloPaint,
+                    )
+                }
+                if (mp.size >= 3) {
+                    val first = mp.first(); val last = mp.last()
+                    drawLine(
+                        drawColor.copy(alpha = 0.65f),
+                        Offset(last.x * scale + offsetX, last.y * scale + offsetY),
+                        Offset(first.x * scale + offsetX, first.y * scale + offsetY),
+                        strokeWidth = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+                    )
+                }
+                mp.forEachIndexed { idx, pt ->
+                    val sx = pt.x * scale + offsetX; val sy = pt.y * scale + offsetY
+                    drawCircle(if (idx == 0) Color(0xFF00A66C) else drawColor, radius = 6.5.dp.toPx(), center = Offset(sx, sy))
+                    drawCircle(Color.White, radius = 3.2.dp.toPx(), center = Offset(sx, sy))
+                }
+            }
+
+            // 2-point split origin marker
+            state.splitFirstPoint?.let { sp ->
+                val sx = sp.x * scale + offsetX; val sy = sp.y * scale + offsetY
+                drawCircle(Color(0xFFDC2626), radius = 11.dp.toPx(), center = Offset(sx, sy), style = Stroke(2.5.dp.toPx()))
+                drawCircle(Color(0xFFDC2626), radius = 5.dp.toPx(), center = Offset(sx, sy))
+            }
+
+            // Scale calibration line & points
             if (state.scaleLinePoints.isNotEmpty()) {
                 val amber = Color(0xFFF59E0B)
+                if (state.scaleLinePoints.size >= 2) {
+                    val a = state.scaleLinePoints[0]; val b = state.scaleLinePoints[1]
+                    val ax = a.x * scale + offsetX; val ay = a.y * scale + offsetY
+                    val bx = b.x * scale + offsetX; val by = b.y * scale + offsetY
+                    drawLine(amber, Offset(ax, ay), Offset(bx, by), strokeWidth = 3.2.dp.toPx())
+                    val pxDist = hypot(b.x - a.x, b.y - a.y)
+                    drawHaloText(
+                        text = "${AutoDagFormatter.formatPx(pxDist, 1)} px",
+                        x = (ax + bx) * 0.5f,
+                        y = (ay + by) * 0.5f - 8.dp.toPx(),
+                        sizePx = 11.5.dp.toPx(),
+                        color = android.graphics.Color.parseColor("#92400E"),
+                        labelPaint = labelPaint,
+                        haloPaint = haloPaint,
+                    )
+                }
                 state.scaleLinePoints.forEach { pt ->
                     val sx = pt.x * scale + offsetX
                     val sy = pt.y * scale + offsetY
@@ -483,6 +557,30 @@ internal fun AutoDagCanvas(
                     )
                 }
                 drawCircle(Color(0xFF0A2447), radius = radius + 2.dp.toPx(), center = loupeCenter, style = Stroke(2.5.dp.toPx()))
+
+                // Live distance readout badge directly beneath magnifier loupe
+                val dragPlot = state.plots.firstOrNull { it.id == activeDragPlotId }
+                if (dragPlot != null && activeDragVertexIdx in dragPlot.points.indices && dragPlot.points.size >= 2) {
+                    val prevIdx = if (activeDragVertexIdx == 0) dragPlot.points.lastIndex else activeDragVertexIdx - 1
+                    val prevPt = dragPlot.points[prevIdx]
+                    val curPt = dragPlot.points[activeDragVertexIdx]
+                    val ft = hypot((curPt.x - prevPt.x).toDouble(), (curPt.y - prevPt.y).toDouble()) * fpp
+                    val link = ft / 0.66
+                    val mapInches = ft / (state.effectiveRfDenominator / 12.0)
+                    val badgeTxt = "${AutoDagFormatter.formatLength(ft, ds.lengthUnit)}  •  ${AutoDagFormatter.formatPx(link.toFloat(), 1)} লি.  •  ${AutoDagFormatter.formatPx(mapInches.toFloat(), 2)}\""
+                    val badgeW = (badgeTxt.length * 6.8f).dp.toPx().coerceAtLeast(130.dp.toPx())
+                    val bx = (loupeCenter.x - badgeW * 0.5f).coerceIn(8f, size.width - badgeW - 8f)
+                    val by = loupeCenter.y + radius + 8.dp.toPx()
+                    drawRoundRect(
+                        color = Color(0xE60A2447),
+                        topLeft = Offset(bx, by),
+                        size = Size(badgeW, 24.dp.toPx()),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f),
+                    )
+                    labelPaint.textSize = 10.5.dp.toPx()
+                    labelPaint.color = android.graphics.Color.WHITE
+                    drawContext.canvas.nativeCanvas.drawText(badgeTxt, bx + badgeW * 0.5f, by + 16.dp.toPx(), labelPaint)
+                }
             }
         }
     }

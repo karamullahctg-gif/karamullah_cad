@@ -27,10 +27,12 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     private var filterJob: Job? = null
     private var dragSnapshotPushed = false
 
-    private val _uiState = MutableStateFlow(
+    internal val uiStateMutable = MutableStateFlow(
         AutoDagUiState(historyEntries = historyRepo.loadAll())
     )
-    val uiState: StateFlow<AutoDagUiState> = _uiState.asStateFlow()
+    val uiState: StateFlow<AutoDagUiState> = uiStateMutable.asStateFlow()
+
+    private val _uiState get() = uiStateMutable
 
     private fun snapshotOf(s: AutoDagUiState) = AutoDagSnapshot(
         plots = s.plots.map { it.copy(points = it.points.toList()) },
@@ -38,6 +40,8 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
         nextPlotNumber = s.nextPlotNumber,
         tapePoints = s.tapePoints.toList(),
     )
+
+    internal fun pushUndoSnapshotInternal() = pushUndoSnapshot()
 
     private fun pushUndoSnapshot() {
         undoStack.addLast(snapshotOf(_uiState.value))
@@ -340,7 +344,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                 activeTool = mode,
                 isAddVertexMode = if (mode == AutoDagToolMode.AUTO_FILL) it.isAddVertexMode else false,
                 isDeleteVertexMode = if (mode == AutoDagToolMode.AUTO_FILL) it.isDeleteVertexMode else false,
+                isSplitMode = if (mode == AutoDagToolMode.AUTO_FILL) it.isSplitMode else false,
+                splitFirstPoint = if (mode == AutoDagToolMode.AUTO_FILL) it.splitFirstPoint else null,
                 scaleLinePoints = if (mode == AutoDagToolMode.SCALE_LINE) it.scaleLinePoints else emptyList(),
+                pendingScaleLinePx = if (mode == AutoDagToolMode.SCALE_LINE) it.pendingScaleLinePx else null,
             )
         }
     }
@@ -355,6 +362,20 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                 val hit = AutoDagGeometryHelper.findPlotContaining(state.plots, imageX, imageY)
                 _uiState.update { it.copy(selectedPlotId = hit?.id) }
             }
+            AutoDagToolMode.MANUAL_DRAW -> {
+                val raw = PointFData(imageX, imageY)
+                val snapped = if (state.displaySettings.enableMagneticSnap) {
+                    val others = state.plots.flatMap { it.points } + state.manualDrawPoints
+                    AutoDagFloodFillEngine.findMagneticSnapTarget(
+                        bitmap = bmp,
+                        candidate = raw,
+                        otherVertices = others,
+                        borderThreshold = state.borderThreshold,
+                        isInvertedMode = state.filterPreset == AutoDagFilterPreset.NIGHT,
+                    ) ?: raw
+                } else raw
+                _uiState.update { it.copy(manualDrawPoints = it.manualDrawPoints + snapped) }
+            }
             AutoDagToolMode.TAPE -> {
                 pushUndoSnapshot()
                 _uiState.update {
@@ -367,25 +388,21 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update {
                         it.copy(
                             scaleLinePoints = listOf(PointFData(imageX, imageY)),
-                            statusMessage = "এখন ২য় বিন্দুতে ট্যাপ করুন (${AutoDagFormatter.formatNumber(state.calibrationDistance.toInt())} ${state.calibrationUnit.labelBn})",
+                            pendingScaleLinePx = null,
+                            statusMessage = "এখন স্কেল দাগের ২য় বিন্দুতে ট্যাপ করুন",
                         )
                     }
                 } else {
                     val p1 = pts[0]
                     val p2 = PointFData(imageX, imageY)
                     val distPx = hypot(p2.x - p1.x, p2.y - p1.y)
-                    val knownFeet = (state.calibrationDistance * state.calibrationUnit.feetFactor).coerceAtLeast(1f)
                     if (distPx < 10f) {
                         _uiState.update { it.copy(statusMessage = "দুটি বিন্দু আরেকটু দূরে নির্বাচন করুন") }
                     } else {
-                        val pxPerChain = (distPx / knownFeet * 66f).coerceIn(8f, 2500f)
                         _uiState.update {
                             it.copy(
-                                scaleLinePoints = emptyList(),
-                                pxPerChain = pxPerChain,
-                                isScaleAutoFromPdf = false,
-                                activeTool = AutoDagToolMode.AUTO_FILL,
-                                statusMessage = "স্কেল সেট হয়েছে: ১ চেইন = ${AutoDagFormatter.formatPx(pxPerChain)} px",
+                                scaleLinePoints = listOf(p1, p2),
+                                pendingScaleLinePx = distPx,
                             )
                         }
                     }
@@ -393,6 +410,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             }
             AutoDagToolMode.AUTO_FILL -> {
                 val sel = state.selectedPlot
+                if (state.isSplitMode && sel != null) {
+                    handleSplitTap(sel, PointFData(imageX, imageY))
+                    return
+                }
                 if (state.isDeleteVertexMode && sel != null) {
                     val idx = AutoDagGeometryHelper.nearestVertexIndex(sel, PointFData(imageX, imageY))
                     if (idx >= 0) deleteVertexAt(sel.id, idx)
@@ -574,7 +595,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun clearSelectedPlot() = _uiState.update {
-        it.copy(selectedPlotId = null, isAddVertexMode = false, isDeleteVertexMode = false)
+        it.copy(selectedPlotId = null, isAddVertexMode = false, isDeleteVertexMode = false, isSplitMode = false, splitFirstPoint = null)
     }
     fun selectPlot(plotId: String, focusCamera: Boolean = false) = _uiState.update {
         it.copy(

@@ -22,6 +22,7 @@ enum class AutoDagScreenMode {
 
 enum class AutoDagToolMode(val labelBn: String) {
     AUTO_FILL("অটো ফিল"),
+    MANUAL_DRAW("দাগ পরিমাপ"),
     TAPE("ফিতা মাপ"),
     SCALE_LINE("স্কেল দাগ"),
     PAN("প্যান/মুভ"),
@@ -127,6 +128,19 @@ data class AutoDagDisplaySettings(
     val sealSmallGaps: Boolean = true,
     val lengthUnit: AutoDagLengthUnit = AutoDagLengthUnit.FEET_INCH,
     val areaUnit: AutoDagAreaUnit = AutoDagAreaUnit.DECIMAL,
+)
+
+data class AutoDagPrintSettings(
+    val showNorthArrow: Boolean = true,
+    val showScaleBar: Boolean = true,
+    val showLegendTable: Boolean = true,
+    val showDiagonals: Boolean = true,
+    val cropToPlots: Boolean = false,
+    val cropCenterXNorm: Float = 0.5f,
+    val cropCenterYNorm: Float = 0.5f,
+    val cropZoom: Float = 1.0f,
+    val reportNote: String = "",
+    val activeTab: Int = 0, // 0 = Customize, 1 = Final PDF Preview
 )
 
 data class AutoDagPlot(
@@ -283,9 +297,13 @@ data class AutoDagUiState(
     val selectedPlotId: String? = null,
     val isAddVertexMode: Boolean = false,
     val isDeleteVertexMode: Boolean = false,
+    val isSplitMode: Boolean = false,
+    val splitFirstPoint: PointFData? = null,
+    val manualDrawPoints: List<PointFData> = emptyList(),
     val nextPlotNumber: Int = 101,
     val tapePoints: List<PointFData> = emptyList(),
     val scaleLinePoints: List<PointFData> = emptyList(),
+    val pendingScaleLinePx: Float? = null,
     val pendingPageSwitchIndex: Int? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -296,6 +314,8 @@ data class AutoDagUiState(
     val showBorderSheet: Boolean = false,
     val showPlotsSheet: Boolean = false,
     val showReportSheet: Boolean = false,
+    val showPrintStudio: Boolean = false,
+    val printSettings: AutoDagPrintSettings = AutoDagPrintSettings(),
     val showSaveDialog: Boolean = false,
     val showResetConfirm: Boolean = false,
     val showGuideSheet: Boolean = false,
@@ -316,6 +336,18 @@ data class AutoDagUiState(
 
     val pxPerLink: Float
         get() = pxPerChain / 100f
+
+    val baselinePxPerChain: Float
+        get() {
+            val w = filteredBitmap?.width ?: sourceBitmap?.width ?: 0
+            return AutoDagScalePreset.computePxPerChain(scalePreset, pdfPageWidthPt, w)
+        }
+
+    /** Effective RF denominator (e.g. 3960 -> 3990 when nudged live on a 16" map). */
+    val effectiveRfDenominator: Int
+        get() = (scalePreset.rfDenominator * (baselinePxPerChain / pxPerChain.coerceAtLeast(1f)))
+            .roundToInt()
+            .coerceIn(100, 50000)
 
     val selectedPlot: AutoDagPlot?
         get() = plots.firstOrNull { it.id == selectedPlotId }

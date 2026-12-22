@@ -223,6 +223,7 @@ internal fun AutoDagPlotsListSheet(
 @Composable
 internal fun AutoDagReportSheet(
     state: AutoDagUiState,
+    onOpenPrintStudio: () -> Unit,
     onExportPdf: () -> Unit,
     onExportCsv: () -> Unit,
     onDismiss: () -> Unit,
@@ -328,14 +329,24 @@ internal fun AutoDagReportSheet(
             }
 
             Button(
-                onClick = onExportPdf,
-                colors = ButtonDefaults.buttonColors(containerColor = MapGreen),
+                onClick = onOpenPrintStudio,
+                colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(50.dp),
             ) {
                 Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = PureWhite, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("উচ্চ রেজুলেশন PDF তৈরি ও শেয়ার", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PureWhite)
+                Text("প্রিন্ট স্টুডিও খুলুন (CAD লেআউট ও ক্রপ)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PureWhite)
+            }
+            Button(
+                onClick = onExportPdf,
+                colors = ButtonDefaults.buttonColors(containerColor = MapGreen),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = PureWhite, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("দ্রুত PDF তৈরি ও শেয়ার", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = PureWhite)
             }
             OutlinedButton(
                 onClick = onExportCsv,

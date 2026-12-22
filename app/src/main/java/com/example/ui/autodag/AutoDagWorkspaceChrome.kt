@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ChangeHistory
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -84,6 +86,7 @@ internal fun AutoDagTopHeader(
     onRedo: () -> Unit,
     onOpenPlots: () -> Unit,
     onToggleMenu: (Boolean) -> Unit,
+    onOpenPrintStudio: () -> Unit,
     onSharePdf: () -> Unit,
     onShareCsv: () -> Unit,
     onSave: () -> Unit,
@@ -133,9 +136,9 @@ internal fun AutoDagTopHeader(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = state.scalePreset.labelBn,
+                        text = "১:${AutoDagFormatter.formatNumber(state.effectiveRfDenominator)} • ${state.scalePreset.labelBn}",
                         color = PureWhite.copy(alpha = 0.85f),
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -181,8 +184,13 @@ internal fun AutoDagTopHeader(
                         onClick = { onToggleMenu(false); onSave() },
                     )
                     DropdownMenuItem(
-                        text = { Text("উচ্চ রেজুলেশন PDF শেয়ার", fontWeight = FontWeight.Medium) },
+                        text = { Text("প্রিন্ট স্টুডিও (CAD PDF)", fontWeight = FontWeight.SemiBold) },
                         leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = MapGreen) },
+                        onClick = { onToggleMenu(false); onOpenPrintStudio() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("দ্রুত PDF শেয়ার", fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = SurveyNavy) },
                         onClick = { onToggleMenu(false); onSharePdf() },
                     )
                     DropdownMenuItem(
@@ -229,6 +237,7 @@ internal fun AutoDagModeBar(
                 val selected = mode == activeTool
                 val icon = when (mode) {
                     AutoDagToolMode.AUTO_FILL -> Icons.Filled.AutoFixHigh
+                    AutoDagToolMode.MANUAL_DRAW -> Icons.Filled.Create
                     AutoDagToolMode.TAPE -> Icons.Filled.Straighten
                     AutoDagToolMode.SCALE_LINE -> Icons.Filled.Tune
                     AutoDagToolMode.PAN -> Icons.Filled.PanTool
@@ -300,9 +309,11 @@ internal fun AutoDagSelectedPlotBar(
     plot: AutoDagPlot,
     isAddVertexMode: Boolean,
     isDeleteVertexMode: Boolean,
+    isSplitMode: Boolean,
     onFocus: () -> Unit,
     onSendToPlanning: () -> Unit,
     onToggleDiagonals: () -> Unit,
+    onToggleSplit: () -> Unit,
     onToggleAddVertex: () -> Unit,
     onToggleDeleteVertex: () -> Unit,
     onClose: () -> Unit,
@@ -409,6 +420,35 @@ internal fun AutoDagSelectedPlotBar(
                         Text(
                             "ত্রিভুজ কর্ণ",
                             color = if (plot.showDiagonals) PureWhite else MapBlue,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                }
+                Surface(
+                    color = if (isSplitMode) Color(0xFFD97706) else Color(0xFFFFF8E1),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFFD97706)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onToggleSplit)
+                        .testTag("autodag_split_plot"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.ContentCut,
+                            contentDescription = null,
+                            tint = if (isSplitMode) PureWhite else Color(0xFFB45309),
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            "২ বিন্দুতে ভাগ",
+                            color = if (isSplitMode) PureWhite else Color(0xFFB45309),
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.5.sp,
                         )
@@ -578,6 +618,69 @@ internal fun AutoDagPageChip(
             )
             IconButton(onClick = onNext, enabled = pageIndex < pageCount - 1) {
                 Icon(Icons.Filled.Add, contentDescription = "পরের পৃষ্ঠা", modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AutoDagManualDrawBar(
+    pointCount: Int,
+    onUndoPoint: () -> Unit,
+    onClear: () -> Unit,
+    onFinish: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = PureWhite,
+        shape = RoundedCornerShape(16.dp),
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, MapBlueBorder),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "বিন্দু: ${AutoDagFormatter.formatNumber(pointCount)}",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = SurveyNavy,
+                modifier = Modifier.weight(1f),
+            )
+            if (pointCount > 0) {
+                Surface(
+                    color = MapBlueSoftBg,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(10.dp)).clickable(onClick = onUndoPoint),
+                ) {
+                    Text("মুছুন", color = MapBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+                }
+                Surface(
+                    color = Color(0xFFFFEBEE),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClear),
+                ) {
+                    Text("বাতিল", color = MapRed, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+                }
+            }
+            Surface(
+                color = if (pointCount >= 3) MapGreen else MutedText.copy(alpha = 0.4f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = pointCount >= 3, onClick = onFinish),
+            ) {
+                Text(
+                    "দাগ সম্পন্ন",
+                    color = PureWhite,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
             }
         }
     }

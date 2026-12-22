@@ -310,7 +310,7 @@ object AutoDagExportHelper {
         )
     }
 
-    private fun drawReportTablePages(doc: PdfDocument, state: AutoDagUiState, fpp: Double) {
+    internal fun drawReportTablePages(doc: PdfDocument, state: AutoDagUiState, fpp: Double) {
         val lengthUnit = state.displaySettings.lengthUnit
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0A2447")
@@ -429,7 +429,7 @@ object AutoDagExportHelper {
         return lines
     }
 
-    private fun copyToDownloads(context: Context, src: File, displayName: String): String {
+    internal fun copyToDownloads(context: Context, src: File, displayName: String): String {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, displayName)

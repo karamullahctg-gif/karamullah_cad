@@ -107,6 +107,15 @@ fun AutoDagScreen(
             onDeleteHistory = vm::deleteHistoryEntry,
             onOpenGuide = { vm.setShowGuideSheet(true) },
         )
+    } else if (state.showPrintStudio) {
+        AutoDagPrintStudioScreen(
+            state = state,
+            onUpdatePrintSettings = vm::updatePrintSettings,
+            onUpdateMetadata = vm::updateSessionMetadata,
+            onExportPdf = vm::triggerExportCadPdf,
+            onExportCsv = vm::triggerExportCsv,
+            onDismiss = { vm.setShowPrintStudio(false) },
+        )
     } else {
         BackHandler { vm.backToHome() }
 
@@ -124,6 +133,7 @@ fun AutoDagScreen(
                     onRedo = vm::redo,
                     onOpenPlots = { vm.setShowPlotsSheet(true) },
                     onToggleMenu = vm::setShowOverflowMenu,
+                    onOpenPrintStudio = { vm.setShowPrintStudio(true) },
                     onSharePdf = vm::triggerExportPdf,
                     onShareCsv = vm::triggerExportCsv,
                     onSave = { vm.setShowSaveDialog(true) },
@@ -167,10 +177,34 @@ fun AutoDagScreen(
                             ) {
                                 Text(
                                     text = if (state.scaleLinePoints.isEmpty())
-                                        "১ম বিন্দুতে ক্লিক করুন (পরিচিত দূরত্ব: ${AutoDagFormatter.formatNumber(state.calibrationDistance.toInt())} ${state.calibrationUnit.labelBn})"
+                                        "স্কেল দাগ বা পরিচিত বাহুর ১ম বিন্দুতে ট্যাপ করুন"
                                     else
-                                        "এখন ২য় বিন্দুতে ক্লিক করুন (${AutoDagFormatter.formatNumber(state.calibrationDistance.toInt())} ${state.calibrationUnit.labelBn})",
+                                        "এখন ২য় বিন্দুতে ট্যাপ করুন — দৈর্ঘ্য লেখার পপআপ আসবে",
                                     color = Color(0xFF92400E),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = state.isSplitMode,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                        ) {
+                            Surface(
+                                color = Color(0xFFFFEBEE),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MapRed.copy(alpha = 0.6f)),
+                                shadowElevation = 2.dp,
+                            ) {
+                                Text(
+                                    text = if (state.splitFirstPoint == null)
+                                        "২ বিন্দুতে ভাগ: ১ম বাহুতে ট্যাপ করুন"
+                                    else
+                                        "এখন বিপরীত বাহুতে ২য় বিন্দু ট্যাপ করুন",
+                                    color = MapRed,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.5.sp,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -282,14 +316,26 @@ fun AutoDagScreen(
                         }
                     }
 
-                    state.selectedPlot?.let { selected ->
+                    if (state.activeTool == AutoDagToolMode.MANUAL_DRAW) {
+                        AutoDagManualDrawBar(
+                            pointCount = state.manualDrawPoints.size,
+                            onUndoPoint = vm::undoLastManualPoint,
+                            onClear = vm::clearManualDraw,
+                            onFinish = vm::finishManualPlot,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    } else state.selectedPlot?.let { selected ->
                         AutoDagSelectedPlotBar(
                             plot = selected,
                             isAddVertexMode = state.isAddVertexMode,
                             isDeleteVertexMode = state.isDeleteVertexMode,
+                            isSplitMode = state.isSplitMode,
                             onFocus = vm::triggerFocusSelectedPlot,
                             onSendToPlanning = { onOpenPlanning(selected.toMeasuredPlotForPlanning(state.feetPerPx)) },
                             onToggleDiagonals = vm::toggleSelectedDiagonals,
+                            onToggleSplit = vm::toggleSplitMode,
                             onToggleAddVertex = vm::toggleAddVertexMode,
                             onToggleDeleteVertex = vm::toggleDeleteVertexMode,
                             onClose = vm::clearSelectedPlot,
@@ -335,11 +381,13 @@ fun AutoDagScreen(
         AutoDagScaleSheet(
             preset = state.scalePreset,
             pxPerChain = state.pxPerChain,
+            effectiveRfDenominator = state.effectiveRfDenominator,
             isAutoFromPdf = state.isScaleAutoFromPdf,
             calibrationDistance = state.calibrationDistance,
             calibrationUnit = state.calibrationUnit,
             onSelectPreset = vm::setScalePreset,
             onAdjustPxPerChain = vm::adjustPxPerChain,
+            onAdjustRfDenominator = vm::adjustRfDenominator,
             onCalibrationDistanceChange = vm::setCalibrationDistance,
             onCalibrationUnitChange = vm::setCalibrationUnit,
             onStartScaleLine = {
@@ -375,6 +423,7 @@ fun AutoDagScreen(
     if (state.showReportSheet) {
         AutoDagReportSheet(
             state = state,
+            onOpenPrintStudio = { vm.setShowReportSheet(false); vm.setShowPrintStudio(true) },
             onExportPdf = vm::triggerExportPdf,
             onExportCsv = vm::triggerExportCsv,
             onDismiss = { vm.setShowReportSheet(false) },
@@ -425,6 +474,15 @@ fun AutoDagScreen(
             onDismiss = vm::dismissPdfExportDialog,
             onShareWhatsApp = { AutoDagExportHelper.sharePdf(context, result.shareUri, "com.whatsapp") },
             onShareOther = { AutoDagExportHelper.sharePdf(context, result.shareUri, null) },
+        )
+    }
+    state.pendingScaleLinePx?.let { measuredPx ->
+        AutoDagScaleCalibrationDialog(
+            measuredPx = measuredPx,
+            initialDistance = state.calibrationDistance,
+            initialUnit = state.calibrationUnit,
+            onConfirm = vm::confirmScaleCalibration,
+            onDismiss = vm::dismissScaleCalibration,
         )
     }
     if (state.showGuideSheet) {
