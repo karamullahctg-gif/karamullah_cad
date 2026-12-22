@@ -2,6 +2,7 @@ package com.example.ui.mapnoksha
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
+import com.example.data.HybridPdfExportResult
 import com.example.model.CameraState
 import com.example.model.DEFAULT_MOUZA_SCALE_INCHES
 import com.example.model.PointFData
@@ -341,6 +342,9 @@ data class MapNokshaUiState(
     val showHistorySheet: Boolean = false,
     val showExportSheet: Boolean = false,
     val isExportingKmz: Boolean = false,
+    val pdfExportScope: NokshaPdfExportScope = NokshaPdfExportScope.AUTO,
+    val isExportingPdf: Boolean = false,
+    val lastPdfExport: HybridPdfExportResult? = null,
     val historyEntries: List<MapNokshaHistoryEntry> = emptyList(),
     val searchQuery: String = "",
     val isSearching: Boolean = false,

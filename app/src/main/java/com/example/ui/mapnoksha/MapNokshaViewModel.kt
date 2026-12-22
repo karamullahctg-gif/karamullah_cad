@@ -685,6 +685,11 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setPdfExportScope(scope: NokshaPdfExportScope) = _uiState.update { it.copy(pdfExportScope = scope) }
+    fun dismissPdfExportDialog() = _uiState.update { it.copy(lastPdfExport = null) }
+    fun exportPdfInBackground(scope: NokshaPdfExportScope = _uiState.value.pdfExportScope) =
+        MapNokshaPdfExporter.launchExport(getApplication<Application>(), viewModelScope, _uiState, scope)
+
     // ── Measure Mode Delegates ─────────────────────────────────────────────
     fun onMapTappedInMeasureMode(point: GeoPoint) = measureController.onMapTapped(point)
     fun onPlotVertexDragged(plotIndex: Int, vertexIndex: Int, newPoint: GeoPoint) =

@@ -58,6 +58,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import com.example.data.HybridPdfExporter
+import com.example.ui.components.ExportPdfSuccessDialog
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -552,7 +554,10 @@ fun MapNokshaScreen(
                     }
                 }
 
-                if (state.isLoading) {
+                if (state.isLoading || state.isExportingPdf) {
+                    if (state.isExportingPdf) {
+                        BackHandler(enabled = true) { /* Block back while generating PDF */ }
+                    }
                     Box(
                         modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.Center,
@@ -564,7 +569,11 @@ fun MapNokshaScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 CircularProgressIndicator(color = SurveyNavy, strokeWidth = 2.6.dp, modifier = Modifier.size(22.dp))
-                                Text("নকশা প্রস্তুত হচ্ছে...", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = SurveyNavy)
+                                Text(
+                                    if (state.isExportingPdf) "উচ্চ রেজুলেশন PDF তৈরি হচ্ছে..." else "নকশা প্রস্তুত হচ্ছে...",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = SurveyNavy,
+                                )
                             }
                         }
                     }
@@ -622,6 +631,8 @@ fun MapNokshaScreen(
     }
     if (state.showExportSheet) {
         MapNokshaExportSheet(
+            pdfExportScope = state.pdfExportScope,
+            onSelectPdfScope = vm::setPdfExportScope,
             onExportKml = {
                 vm.setShowExportSheet(false)
                 val hasContent = state.effectiveMapPoints.isNotEmpty() ||
@@ -645,6 +656,7 @@ fun MapNokshaScreen(
                 }
             },
             onExportKmz = vm::exportKmzInBackground,
+            onExportPdf = { vm.exportPdfInBackground(state.pdfExportScope) },
             onShareText = {
                 vm.setShowExportSheet(false)
                 val hasContent = state.effectiveMapPoints.isNotEmpty() ||
@@ -668,6 +680,20 @@ fun MapNokshaScreen(
                 }
             },
             onDismiss = { vm.setShowExportSheet(false) },
+        )
+    }
+    state.lastPdfExport?.let { pdfExport ->
+        ExportPdfSuccessDialog(
+            result = pdfExport,
+            onDismiss = vm::dismissPdfExportDialog,
+            onShareWhatsApp = {
+                runCatching { HybridPdfExporter.sharePdfToWhatsApp(context, pdfExport.shareUri) }
+                    .onFailure { err -> vm.showStatusMessage("WhatsApp-এ শেয়ার করা যায়নি: ${err.message ?: ""}") }
+            },
+            onShareOther = {
+                runCatching { HybridPdfExporter.sharePdfGeneric(context, pdfExport.shareUri) }
+                    .onFailure { err -> vm.showStatusMessage("PDF শেয়ার করা যায়নি: ${err.message ?: ""}") }
+            },
         )
     }
     if (state.showExtraSheetsSheet) {

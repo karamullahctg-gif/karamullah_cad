@@ -58,6 +58,8 @@ import com.example.model.COMMON_MOUZA_SCALES
 import com.example.model.DEFAULT_MOUZA_SCALE_INCHES
 import com.example.model.formatMouzaScaleValue
 import com.example.model.toBengaliDigits
+import com.example.ui.theme.MapRed
+import com.example.ui.theme.MapRedSoftBg
 import com.example.ui.theme.BodyInk
 import com.example.ui.theme.InfoBannerBg
 import com.example.ui.theme.InfoBannerBorder
@@ -297,8 +299,11 @@ fun MapNokshaHistorySheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapNokshaExportSheet(
+    pdfExportScope: NokshaPdfExportScope = NokshaPdfExportScope.AUTO,
+    onSelectPdfScope: (NokshaPdfExportScope) -> Unit = {},
     onExportKml: () -> Unit,
     onExportKmz: () -> Unit,
+    onExportPdf: () -> Unit = {},
     onShareText: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -318,7 +323,7 @@ fun MapNokshaExportSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "গুগল ম্যাপ / KML / KMZ এক্সপোর্ট",
+                text = "গুগল ম্যাপ / KML / KMZ ও PDF এক্সপোর্ট",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 17.sp),
                 color = SurveyNavy,
             )
@@ -340,6 +345,58 @@ fun MapNokshaExportSheet(
                 onClick = onExportKml,
                 testTag = "export_kml_button",
             )
+            // High-resolution PDF export button with AUTO / FULL_OVERLAY / CURRENT_VIEW selector
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SourceOptionRow(
+                    icon = Icons.Filled.PictureAsPdf,
+                    title = "উচ্চ রেজুলেশন PDF তৈরি ও শেয়ার",
+                    subtitle = "স্যাটেলাইট ম্যাপ, সব দৃশ্যমান নকশা ও মাপ • ${pdfExportScope.labelBn}",
+                    containerColor = MapRedSoftBg,
+                    iconTint = MapRed,
+                    onClick = onExportPdf,
+                    testTag = "export_pdf_button",
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    NokshaPdfExportScope.entries.forEach { option ->
+                        val selected = pdfExportScope == option
+                        Surface(
+                            color = if (selected) SurveyNavy else SoftCanvasTint,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) SurveyNavy else SubtleBorder,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectPdfScope(option) }
+                                .testTag("pdf_scope_${option.name.lowercase()}"),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                            ) {
+                                Text(
+                                    text = option.labelBn,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                    ),
+                                    color = if (selected) PureWhite else BodyInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             SourceOptionRow(
                 icon = Icons.Filled.Share,
                 title = "পরিমাপের সারসংক্ষেপ টেক্সট শেয়ার",
