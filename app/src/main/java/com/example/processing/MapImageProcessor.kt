@@ -376,12 +376,24 @@ object MapImageProcessor {
         settings: InkSettings,
         isTile: Boolean = false,
         referencePaperLum: Float? = null,
+        fullBaseWidthPx: Int = 0,
+        fullBaseHeightPx: Int = 0,
+        tileBaseLeft: Float = 0f,
+        tileBaseTop: Float = 0f,
+        tileBaseRight: Float = 0f,
+        tileBaseBottom: Float = 0f,
     ): Bitmap = extractTintedInkArgb(
         source = source,
         targetArgb = colorOption.argb,
         settings = settings,
         isTile = isTile,
         referencePaperLum = referencePaperLum,
+        fullBaseWidthPx = fullBaseWidthPx,
+        fullBaseHeightPx = fullBaseHeightPx,
+        tileBaseLeft = tileBaseLeft,
+        tileBaseTop = tileBaseTop,
+        tileBaseRight = tileBaseRight,
+        tileBaseBottom = tileBaseBottom,
     )
 
     fun extractTintedInkArgb(
@@ -390,6 +402,12 @@ object MapImageProcessor {
         settings: InkSettings,
         isTile: Boolean = false,
         referencePaperLum: Float? = null,
+        fullBaseWidthPx: Int = 0,
+        fullBaseHeightPx: Int = 0,
+        tileBaseLeft: Float = 0f,
+        tileBaseTop: Float = 0f,
+        tileBaseRight: Float = 0f,
+        tileBaseBottom: Float = 0f,
     ): Bitmap {
         val w = source.width
         val h = source.height
@@ -482,9 +500,11 @@ object MapImageProcessor {
 
         val invTile = 1f / tileW.toFloat()
         val targetRgb = targetArgb and 0x00FFFFFF
+        val hasBounds = !isTile || (fullBaseWidthPx > 0 && fullBaseHeightPx > 0 && tileBaseRight > tileBaseLeft && tileBaseBottom > tileBaseTop)
+        val needsBorderPass = hasBounds && (settings.autoCleanBorder || settings.edgeTrimPercent > 0.0005f)
 
-        // Ultra-fast single-pass path for zoomed tiles when bold pen dilation is off
-        if (isTile && !settings.boldStroke) {
+        // Ultra-fast single-pass path for zoomed tiles when bold pen dilation and border pass are off
+        if (isTile && !settings.boldStroke && !needsBorderPass) {
             for (y in 0 until h) {
                 val gyF = (y * invTile - 0.5f).coerceIn(0f, (actualRows - 1).toFloat())
                 val gy0 = gyF.toInt()
@@ -566,6 +586,44 @@ object MapImageProcessor {
         }
 
         val finalAlpha = refineAlpha(rawAlpha, w, h, boldStroke = settings.boldStroke)
+
+        if (needsBorderPass) {
+            val effFullW = if (fullBaseWidthPx > 0) fullBaseWidthPx else w
+            val effFullH = if (fullBaseHeightPx > 0) fullBaseHeightPx else h
+            val effLeft = if (isTile) tileBaseLeft else 0f
+            val effTop = if (isTile) tileBaseTop else 0f
+            val effRight = if (isTile) tileBaseRight else w.toFloat()
+            val effBottom = if (isTile) tileBaseBottom else h.toFloat()
+
+            if (settings.autoCleanBorder) {
+                MapBorderCleaner.applyAutoBorderClean(
+                    alpha = finalAlpha,
+                    w = w,
+                    h = h,
+                    isTile = isTile,
+                    fullBaseWidthPx = effFullW,
+                    fullBaseHeightPx = effFullH,
+                    tileBaseLeft = effLeft,
+                    tileBaseTop = effTop,
+                    tileBaseRight = effRight,
+                    tileBaseBottom = effBottom,
+                )
+            }
+            if (settings.edgeTrimPercent > 0.0005f) {
+                MapBorderCleaner.applyManualEdgeTrim(
+                    alpha = finalAlpha,
+                    w = w,
+                    h = h,
+                    edgeTrimPercent = settings.edgeTrimPercent,
+                    fullBaseWidthPx = effFullW,
+                    fullBaseHeightPx = effFullH,
+                    tileBaseLeft = effLeft,
+                    tileBaseTop = effTop,
+                    tileBaseRight = effRight,
+                    tileBaseBottom = effBottom,
+                )
+            }
+        }
 
         for (i in 0 until total) {
             val a = finalAlpha[i].toInt() and 0xFF

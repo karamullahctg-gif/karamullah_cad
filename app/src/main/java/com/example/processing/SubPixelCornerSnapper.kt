@@ -83,7 +83,7 @@ object SubPixelCornerSnapper {
             val tx = ((basePoint.x - tile.baseLeft) / baseSpanX) * tileW
             val ty = ((basePoint.y - tile.baseTop) / baseSpanY) * tileH
             val pxPerScreen = (tileW / baseSpanX) / screenScale.coerceAtLeast(0.05f)
-            val searchRadius = (pxPerScreen * 22f).roundToInt().coerceIn(10, 32)
+            val searchRadius = (pxPerScreen * 7f).roundToInt().coerceIn(4, 12)
 
             val local = detectFeatureInBitmap(tile.bitmap, tx, ty, searchRadius)
                 ?: return SnapResult(basePoint, snapped = false, shiftBasePx = 0f, strength = 0f)
@@ -101,7 +101,7 @@ object SubPixelCornerSnapper {
                 kind = local.kind,
             )
         } else {
-            val searchRadius = (22f / screenScale.coerceAtLeast(0.05f)).roundToInt().coerceIn(8, 30)
+            val searchRadius = (7f / screenScale.coerceAtLeast(0.05f)).roundToInt().coerceIn(4, 12)
             val local = detectFeatureInBitmap(baseBitmap, basePoint.x, basePoint.y, searchRadius)
                 ?: return SnapResult(basePoint, snapped = false, shiftBasePx = 0f, strength = 0f)
 

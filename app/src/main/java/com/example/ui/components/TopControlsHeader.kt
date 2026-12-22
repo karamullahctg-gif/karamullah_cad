@@ -24,10 +24,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.Architecture
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.outlined.Info
@@ -97,6 +97,10 @@ fun TopControlsHeader(
     onAutoPantographClick: () -> Unit,
     onScaleClick: () -> Unit,
     onStepSelect: (AppStep) -> Unit,
+    anchorTabLabel: String? = null,
+    targetTabLabel: String? = null,
+    anchorPointsCount: Int? = null,
+    targetPointsCount: Int? = null,
 ) {
     // Opaque surface with high zIndex guarantees map canvas NEVER bleeds into header chrome
     Surface(
@@ -342,7 +346,7 @@ fun TopControlsHeader(
                                 modifier = Modifier.padding(3.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                TransformMode.entries.forEach { item ->
+                                listOf(TransformMode.TWO_POINT, TransformMode.FOUR_POINT).forEach { item ->
                                     val selected = mode == item
                                     val modeBg by animateColorAsState(
                                         targetValue = if (selected) SurveyNavy else Color.Transparent,
@@ -396,7 +400,7 @@ fun TopControlsHeader(
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable(onClick = onAutoPantographClick)
-                                .testTag("auto_pantograph_button"),
+                                .testTag("placement_setup_button"),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
@@ -404,13 +408,13 @@ fun TopControlsHeader(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.AutoFixHigh,
-                                    contentDescription = "অটো প্যান্টাগ্রাফ",
+                                    imageVector = Icons.Filled.OpenWith,
+                                    contentDescription = "অবস্থান ও স্কেল সেটআপ",
                                     tint = MapGreen,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = "অটো",
+                                    text = "অবস্থান",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = MapGreen,
                                     maxLines = 1,
@@ -466,7 +470,16 @@ fun TopControlsHeader(
                 }
 
                 // Row 2: Soft blue contextual guidance banner
-                val guidanceText = buildGuidanceText(step, mode, map1, map2)
+                val guidanceText = buildGuidanceText(
+                    step = step,
+                    mode = mode,
+                    map1 = map1,
+                    map2 = map2,
+                    anchorName = anchorTabLabel ?: "নকশা ১",
+                    targetName = targetTabLabel ?: "নকশা ২",
+                    anchorPts = anchorPointsCount ?: map1.points.size,
+                    targetPts = targetPointsCount ?: map2.points.size,
+                )
                 Surface(
                     color = InfoBannerBg,
                     shape = RoundedCornerShape(14.dp),
@@ -505,20 +518,24 @@ fun TopControlsHeader(
                         modifier = Modifier.padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
+                        val pts1 = anchorPointsCount ?: map1.points.size
+                        val pts2 = targetPointsCount ?: map2.points.size
+                        val label1 = anchorTabLabel ?: "নকশা ১"
+                        val label2 = targetTabLabel ?: "নকশা ২"
                         val m1Badge = if (mode == TransformMode.MULTI_POINT) {
-                            "${toBengaliDigits(map1.points.size)}/${toBengaliDigits(mode.maxPoints)}"
+                            "${toBengaliDigits(pts1)}/${toBengaliDigits(mode.maxPoints)}"
                         } else {
-                            "${toBengaliDigits(map1.points.size)}/${toBengaliDigits(mode.pointCount)}"
+                            "${toBengaliDigits(pts1)}/${toBengaliDigits(mode.pointCount)}"
                         }
                         val m2Badge = if (mode == TransformMode.MULTI_POINT) {
-                            "${toBengaliDigits(map2.points.size)}/${toBengaliDigits(mode.maxPoints)}"
+                            "${toBengaliDigits(pts2)}/${toBengaliDigits(mode.maxPoints)}"
                         } else {
-                            "${toBengaliDigits(map2.points.size)}/${toBengaliDigits(mode.pointCount)}"
+                            "${toBengaliDigits(pts2)}/${toBengaliDigits(mode.pointCount)}"
                         }
                         StepTab(
                             selected = step == AppStep.MAP_1,
                             icon = Icons.Filled.Architecture,
-                            label = "① নকশা ১ ($m1Badge)",
+                            label = "① $label1 ($m1Badge)",
                             accentColor = MapRed,
                             onClick = { onStepSelect(AppStep.MAP_1) },
                             testTag = "tab_map_1",
@@ -527,7 +544,7 @@ fun TopControlsHeader(
                         StepTab(
                             selected = step == AppStep.MAP_2,
                             icon = Icons.Filled.Compare,
-                            label = "② নকশা ২ ($m2Badge)",
+                            label = "② $label2 ($m2Badge)",
                             accentColor = map2.colorOption.composeColor,
                             onClick = { onStepSelect(AppStep.MAP_2) },
                             testTag = "tab_map_2",
@@ -617,6 +634,10 @@ private fun buildGuidanceText(
     mode: TransformMode,
     map1: MapLayer,
     map2: MapLayer,
+    anchorName: String = "নকশা ১",
+    targetName: String = "নকশা ২",
+    anchorPts: Int = map1.points.size,
+    targetPts: Int = map2.points.size,
 ): String {
     val minPts = mode.pointCount
     val maxPts = mode.maxPoints
@@ -624,42 +645,42 @@ private fun buildGuidanceText(
     return when (step) {
         AppStep.MAP_1 -> {
             when {
-                !map1.isLoaded -> "প্রথমে নকশা ১ (PDF বা ছবি) নির্বাচন করুন"
-                map1.points.size < minPts -> {
-                    val next = toBengaliDigits(map1.points.size + 1)
+                !map1.isLoaded -> "প্রথমে $anchorName (PDF বা ছবি) নির্বাচন করুন"
+                anchorPts < minPts -> {
+                    val next = toBengaliDigits(anchorPts + 1)
                     if (isMulti) {
-                        "নকশা ১-এ ${next}নং পয়েন্ট দিন (ন্যূনতম ${toBengaliDigits(minPts)}টি, সর্বোচ্চ ${toBengaliDigits(maxPts)}টি)"
+                        "$anchorName-এ ${next}নং পয়েন্ট দিন (ন্যূনতম ${toBengaliDigits(minPts)}টি, সর্বোচ্চ ${toBengaliDigits(maxPts)}টি)"
                     } else {
-                        "নকশা ১-এ ২নং নকশার জন্য ${next}নং পয়েন্ট দিন (রাস্তার কোণ বা প্লটের কোণা)"
+                        "$anchorName-এ $targetName-এর জন্য ${next}নং পয়েন্ট দিন (রাস্তার বা প্লটের কোণা)"
                     }
                 }
-                isMulti && map1.points.size < maxPts -> {
-                    "নকশা ১-এ ${toBengaliDigits(map1.points.size)}টি পয়েন্ট হয়েছে — আরও দিতে পারেন অথবা ② নকশা ২ ট্যাবে যান"
+                isMulti && anchorPts < maxPts -> {
+                    "$anchorName-এ ${toBengaliDigits(anchorPts)}টি পয়েন্ট হয়েছে — আরও দিতে পারেন অথবা ② $targetName ট্যাবে যান"
                 }
-                !map2.isLoaded -> "নকশা ১ প্রস্তুত! এবার ② নকশা ২ ট্যাবে গিয়ে দ্বিতীয় নকশা লোড করুন"
-                else -> "নকশা ১-এর সব পয়েন্ট বসানো শেষ — ② নকশা ২ ট্যাবে গিয়ে পয়েন্ট দিন"
+                !map2.isLoaded -> "$anchorName প্রস্তুত! এবার ② $targetName ট্যাবে গিয়ে পরের নকশা লোড করুন"
+                else -> "$anchorName-এর সব পয়েন্ট বসানো শেষ — ② $targetName ট্যাবে গিয়ে পয়েন্ট দিন"
             }
         }
         AppStep.MAP_2 -> {
             when {
-                !map2.isLoaded -> "২য় নকশা (RS/BS/CS PDF বা ছবি) যোগ করতে নিচের বাটনে চাপ দিন"
-                map2.points.size < minPts -> {
-                    val next = toBengaliDigits(map2.points.size + 1)
-                    "নকশা ২-এ একই জায়গার ${next}নং পয়েন্ট দিন (নকশা ১-এর সাথে মিল রেখে)"
+                !map2.isLoaded -> "পরের নকশা (RS/BS/CS PDF বা ছবি) যোগ করতে নিচের বাটনে চাপ দিন"
+                targetPts < minPts -> {
+                    val next = toBengaliDigits(targetPts + 1)
+                    "$targetName-এ একই জায়গার ${next}নং পয়েন্ট দিন ($anchorName-এর সাথে মিল রেখে)"
                 }
-                isMulti && map2.points.size < maxPts -> {
-                    "নকশা ২-এ ${toBengaliDigits(map2.points.size)}টি পয়েন্ট হয়েছে — আরও দিতে পারেন অথবা ③ প্যান্টাগ্রাফে যান"
+                isMulti && targetPts < maxPts -> {
+                    "$targetName-এ ${toBengaliDigits(targetPts)}টি পয়েন্ট হয়েছে — আরও দিতে পারেন অথবা ③ প্যান্টাগ্রাফে যান"
                 }
-                else -> "সব পয়েন্ট প্রস্তুত! ③ প্যান্টাগ্রাফ ট্যাবে গিয়ে সুপারইম্পোজ দেখুন"
+                else -> "সব পয়েন্ট প্রস্তুত! ③ প্যান্টাগ্রাফে গিয়ে সুপারইম্পোজ দেখুন"
             }
         }
         AppStep.PANTOGRAPH -> {
             when {
                 !map2.isLoaded -> "সুপারইম্পোজ দেখতে নকশা ২ লোড করে পয়েন্ট দিন"
-                map1.points.size < minPts || map2.points.size < minPts ->
+                anchorPts < minPts || targetPts < minPts ->
                     "নিখুঁতভাবে মেলাতে উভয় নকশায় ন্যূনতম ${toBengaliDigits(minPts)}টি করে পয়েন্ট দিন"
                 isMulti -> "লিস্ট-স্কয়ারস মেলানো প্রস্তুত — উপরের ব্যাজে ট্যাপ করে RMSE ত্রুটি রিপোর্ট দেখুন"
-                else -> "উভয় নকশা নিখুঁতভাবে মেলানো হয়েছে — উপরের ব্যাজে ট্যাপ করে মান রিপোর্ট দেখুন"
+                else -> "নকশাগুলো মেলানো হয়েছে — উপরের ব্যাজে ট্যাপ করে মান রিপোর্ট দেখুন"
             }
         }
     }

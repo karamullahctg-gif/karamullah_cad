@@ -6,6 +6,7 @@ import com.example.model.AppStep
 import com.example.model.HighResTile
 import com.example.model.InkSettings
 import com.example.model.MapLayer
+import com.example.processing.ChainAlignmentHelper
 import com.example.processing.MapImageProcessor
 import com.example.processing.PantographTransform
 import kotlinx.coroutines.CoroutineScope
@@ -144,14 +145,12 @@ internal class PantographTileController(
             postScale(scale, scale)
             postTranslate(cx + offsetX, cy + offsetY)
         }
-        val align = PantographTransform.buildAlignmentMatrix(
-            srcPoints = m2.points,
-            dstPoints = m1.points,
-            mode = state.mode,
-            fineTune = state.fineTune,
+        val align = ChainAlignmentHelper.computeLayerToWorldMatrix(
+            layer = m2,
+            allLayers = state.layers,
+            fallbackMode = state.mode,
+            fineTuneForSlot2 = state.fineTune,
             ransacProtectionEnabled = state.ransacProtectionEnabled,
-            refWidthPx = m1.width,
-            refHeightPx = m1.height,
         )
         val m2ToScreen = Matrix()
         if (align != null) {
@@ -291,6 +290,12 @@ internal class PantographTileController(
             settings = settings,
             isTile = true,
             referencePaperLum = layer.referencePaperLum,
+            fullBaseWidthPx = layer.width,
+            fullBaseHeightPx = layer.height,
+            tileBaseLeft = baseLeft,
+            tileBaseTop = baseTop,
+            tileBaseRight = baseRight,
+            tileBaseBottom = baseBottom,
         )
         if (tinted !== raw.bitmap) raw.bitmap.recycle()
         return HighResTile(

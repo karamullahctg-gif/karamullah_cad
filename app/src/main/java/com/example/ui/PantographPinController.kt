@@ -33,16 +33,19 @@ internal class PantographPinController(
     fun pinCurrentCrosshairPoint() {
         val initial = uiState.value
         if (initial.step == AppStep.PANTOGRAPH) return
-        val targetSlot = if (initial.step == AppStep.MAP_1) 1 else 2
+        val isAnchorSide = initial.step == AppStep.MAP_1
+        val targetSlot = if (isAnchorSide) initial.activeAnchorLayer.slotNumber else initial.activeTargetLayer.slotNumber
         val layer = initial.layers.firstOrNull { it.slotNumber == targetSlot } ?: return
         if (!layer.isLoaded) {
             uiState.update { it.copy(pendingPickerSlot = targetSlot, showAddMapDialog = true) }
             return
         }
-        val minPoints = initial.mode.pointCount
-        val maxPoints = initial.mode.maxPoints
-        if (layer.points.size >= maxPoints) {
-            if (targetSlot == 1) onSelectStep(AppStep.MAP_2) else onSelectStep(AppStep.PANTOGRAPH)
+        val activeMode = initial.activeEditMode
+        val minPoints = activeMode.pointCount
+        val maxPoints = activeMode.maxPoints
+        val existingPts = if (isAnchorSide) initial.activeAnchorDisplayPoints else initial.activeTargetLayer.points
+        if (existingPts.size >= maxPoints) {
+            if (isAnchorSide) onSelectStep(AppStep.MAP_2) else onSelectStep(AppStep.PANTOGRAPH)
             return
         }
         if (pinJob?.isActive == true) return
@@ -96,15 +99,30 @@ internal class PantographPinController(
         var cameraMovedOrStepChanged = false
 
         uiState.update { st ->
-            val expectedStep = if (targetSlot == 1) AppStep.MAP_1 else AppStep.MAP_2
-            if (st.step != expectedStep) return@update st
-            val currentLayer = st.layers.firstOrNull { it.slotNumber == targetSlot } ?: return@update st
-            if (currentLayer.points.size >= maxPoints) return@update st
-            val newPoints = currentLayer.points + clampedPt
-            var updatedLayers = st.layers.map {
-                if (it.slotNumber == targetSlot) it.copy(points = newPoints, camera = exactCam) else it
+            if (st.step == AppStep.PANTOGRAPH) return@update st
+            val isEditingAnchorSide = st.step == AppStep.MAP_1
+            val pairTarget = st.activeTargetLayer
+            val isPairSlot2 = pairTarget.slotNumber == 2
+            val prevPts = if (isEditingAnchorSide) st.activeAnchorDisplayPoints else pairTarget.points
+            if (prevPts.size >= maxPoints) return@update st
+            val newPoints = prevPts + clampedPt
+
+            var updatedLayers = st.layers.map { layer ->
+                when {
+                    isEditingAnchorSide && isPairSlot2 && layer.slotNumber == 1 ->
+                        layer.copy(points = newPoints, camera = exactCam)
+                    isEditingAnchorSide && isPairSlot2 && layer.slotNumber == 2 ->
+                        layer.copy(anchorPoints = newPoints)
+                    isEditingAnchorSide && !isPairSlot2 && layer.slotNumber == pairTarget.slotNumber ->
+                        layer.copy(anchorPoints = newPoints)
+                    isEditingAnchorSide && !isPairSlot2 && layer.slotNumber == targetSlot ->
+                        layer.copy(camera = exactCam)
+                    !isEditingAnchorSide && layer.slotNumber == pairTarget.slotNumber ->
+                        layer.copy(points = newPoints, camera = exactCam)
+                    else -> layer
+                }
             }
-            val updatedPinZooms = if (targetSlot == 1) {
+            val updatedPinZooms = if (isEditingAnchorSide && isPairSlot2) {
                 st.map1PinZooms + exactCam.scale
             } else st.map1PinZooms
 
@@ -121,14 +139,16 @@ internal class PantographPinController(
                     " ($kindLabel)"
                 }
             } else ""
-            val multiReadySuffix = if (st.mode == TransformMode.MULTI_POINT && newPoints.size in minPoints until maxPoints) {
-                if (targetSlot == 1) " • নকশা ২-এ যেতে পারেন বা আরও পয়েন্ট দিন"
+            val activeModeNow = st.activeEditMode
+            val multiReadySuffix = if (activeModeNow == TransformMode.MULTI_POINT && newPoints.size in minPoints until maxPoints) {
+                if (isEditingAnchorSide) " • নকশা ${toBengaliDigits(pairTarget.slotNumber)}-এ যেতে পারেন বা আরও পয়েন্ট দিন"
                 else " • প্যান্টাগ্রাফে যেতে পারেন বা আরও পয়েন্ট দিন"
             } else ""
             var msg = "নকশা ${toBengaliDigits(targetSlot)}-এ পয়েন্ট ${toBengaliDigits(newPoints.size)} বসানো হয়েছে$snapSuffix$multiReadySuffix"
 
-            val shouldAdvanceToMap2 = targetSlot == 1 && newPoints.size == maxPoints && st.map2.isLoaded
-            val shouldAdvanceToOverlay = targetSlot == 2 && newPoints.size == maxPoints && st.map1.points.size >= minPoints
+            val shouldAdvanceToMap2 = isEditingAnchorSide && newPoints.size == maxPoints && pairTarget.isLoaded
+            val anchorPtsNow = if (isEditingAnchorSide) newPoints else st.activeAnchorDisplayPoints
+            val shouldAdvanceToOverlay = !isEditingAnchorSide && newPoints.size == maxPoints && anchorPtsNow.size >= minPoints
             val nextStep = when {
                 shouldAdvanceToOverlay -> AppStep.PANTOGRAPH
                 shouldAdvanceToMap2 -> AppStep.MAP_2
@@ -148,7 +168,7 @@ internal class PantographPinController(
                 autoMatchConfidence = null,
             )
 
-            if (shouldAdvanceToMap2) {
+            if (shouldAdvanceToMap2 && isPairSlot2) {
                 cameraMovedOrStepChanged = true
                 val focusIdx = nextState.map2.points.size
                 if (focusIdx < maxPoints && nextState.map1.points.size > focusIdx) {
@@ -161,7 +181,7 @@ internal class PantographPinController(
                         msg = "নকশা ২: পয়েন্ট ${toBengaliDigits(focusIdx + 1)}-এর আনুমানিক জায়গায় নেওয়া হয়েছে"
                     }
                 }
-            } else if (targetSlot == 2 && !shouldAdvanceToOverlay && newPoints.size < maxPoints && nextState.map1.points.size > newPoints.size) {
+            } else if (!isEditingAnchorSide && isPairSlot2 && !shouldAdvanceToOverlay && newPoints.size < maxPoints && nextState.map1.points.size > newPoints.size) {
                 val smartCam = PantographFocusHelper.computeSmartFocusCameraForMap2(nextState, newPoints.size)
                 if (smartCam != null) {
                     cameraMovedOrStepChanged = true
@@ -171,7 +191,7 @@ internal class PantographPinController(
                     nextState = nextState.copy(layers = updatedLayers)
                     msg = "পয়েন্ট ${toBengaliDigits(newPoints.size + 1)}-এর আনুমানিক জায়গায় নেওয়া হয়েছে$multiReadySuffix"
                 }
-            } else if (shouldAdvanceToOverlay) {
+            } else if (shouldAdvanceToMap2 || shouldAdvanceToOverlay) {
                 cameraMovedOrStepChanged = true
             }
 

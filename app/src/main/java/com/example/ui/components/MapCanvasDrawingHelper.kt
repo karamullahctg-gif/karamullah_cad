@@ -20,6 +20,7 @@ import com.example.model.MapLayer
 import com.example.model.PointFData
 import com.example.model.TransformMode
 import com.example.model.toBengaliDigits
+import com.example.processing.ChainAlignmentHelper
 import com.example.processing.MeasureMode
 import com.example.processing.MeasurementResult
 import com.example.processing.PantographTransform
@@ -163,59 +164,29 @@ internal fun drawPantographLayers(
         }
     }
 
-    // Draw any extra layers (+ আরও নকশা)
+    // Draw any extra layers (+ আরও নকশা) via chained anchor transforms
+    val allLayers = listOf(map1, map2) + extraLayers
     for (extra in extraLayers) {
         val be = extra.tintedBitmap ?: continue
         if (!extra.isVisible) continue
         paints.overlayPaint.alpha = (extra.opacity * 255f).toInt().coerceIn(0, 255)
-        val extraFiltered = PantographTransform.filterInlierPairs(
-            srcPoints = extra.points,
-            dstPoints = map1.points,
-            mode = mode,
-            refWidthPx = map1.width,
-            refHeightPx = map1.height,
+        val extraAlign = ChainAlignmentHelper.computeLayerToWorldMatrix(
+            layer = extra,
+            allLayers = allLayers,
+            fallbackMode = mode,
+            fineTuneForSlot2 = fineTune,
             ransacProtectionEnabled = ransacProtectionEnabled,
         )
-        val extraTps = if (
-            rubberSheetEnabled &&
-            mode == TransformMode.MULTI_POINT &&
-            extraFiltered.src.size >= ThinPlateSplineWarp.MIN_POINTS
-        ) {
-            ThinPlateSplineWarp.fit(extraFiltered.src, extraFiltered.dst)
-        } else null
-        if (extraTps != null) {
-            extraTps.drawWarpedBitmap(
-                canvas = nc,
-                bitmap = be,
-                srcLeft = 0f,
-                srcTop = 0f,
-                srcRight = be.width.toFloat(),
-                srcBottom = be.height.toFloat(),
-                worldToCanvas = worldToScreen,
-                paint = paints.overlayPaint,
-                meshCols = 18,
-                meshRows = 18,
-            )
+        paints.drawMatrix.reset()
+        if (extraAlign != null) {
+            paints.drawMatrix.set(extraAlign)
+            paints.drawMatrix.postConcat(worldToScreen)
         } else {
-            val extraAlign = PantographTransform.buildAlignmentMatrix(
-                srcPoints = extra.points,
-                dstPoints = map1.points,
-                mode = mode,
-                ransacProtectionEnabled = ransacProtectionEnabled,
-                refWidthPx = map1.width,
-                refHeightPx = map1.height,
-            )
-            paints.drawMatrix.reset()
-            if (extraAlign != null) {
-                paints.drawMatrix.set(extraAlign)
-                paints.drawMatrix.postConcat(worldToScreen)
-            } else {
-                paints.drawMatrix.postTranslate(-be.width / 2f, -be.height / 2f)
-                paints.drawMatrix.postScale(activeCam.scale, activeCam.scale)
-                paints.drawMatrix.postTranslate(cx + activeCam.offsetX, cy + activeCam.offsetY)
-            }
-            nc.drawBitmap(be, paints.drawMatrix, paints.overlayPaint)
+            paints.drawMatrix.postTranslate(-be.width / 2f, -be.height / 2f)
+            paints.drawMatrix.postScale(activeCam.scale, activeCam.scale)
+            paints.drawMatrix.postTranslate(cx + activeCam.offsetX, cy + activeCam.offsetY)
         }
+        nc.drawBitmap(be, paints.drawMatrix, paints.overlayPaint)
     }
 
     // Draw aligned reference markers in Pantograph mode (flagged outliers appear crimson)

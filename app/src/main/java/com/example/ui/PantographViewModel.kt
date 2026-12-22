@@ -17,6 +17,7 @@ import com.example.model.FineTunePrecision
 import com.example.model.InkSettings
 import com.example.model.MapColorOption
 import com.example.model.MapLayer
+import com.example.model.MapPlacementOption
 import com.example.model.SavedSession
 import com.example.model.TransformMode
 import com.example.model.formatMouzaScaleShort
@@ -67,6 +68,10 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
         liveCameraBridge = liveCameraBridge,
         scheduleTileUpdate = { tileController.scheduleUpdate(it) },
         onSelectStep = { selectStep(it) },
+    )
+    private val layerActions = PantographLayerActions(
+        uiState = _uiState,
+        scheduleTileUpdate = { tileController.scheduleUpdate(it) },
     )
 
     fun onViewportChanged(width: Float, height: Float) {
@@ -140,17 +145,31 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
 
     fun selectMode(mode: TransformMode) {
         _uiState.update { state ->
-            val trimmedLayers = state.layers.map {
-                it.copy(points = it.points.take(mode.maxPoints))
+            val targetSlot = state.activeTargetLayer.slotNumber
+            if (targetSlot >= 3) {
+                val updatedLayers = state.layers.map { layer ->
+                    if (layer.slotNumber == targetSlot) {
+                        layer.copy(
+                            alignMode = mode,
+                            points = layer.points.take(mode.maxPoints),
+                            anchorPoints = layer.anchorPoints.take(mode.maxPoints),
+                        )
+                    } else layer
+                }
+                state.copy(layers = updatedLayers, fineTune = FineTuneAdjust(), autoMatchSummary = null, autoMatchConfidence = null)
+            } else {
+                val trimmedLayers = state.layers.map { layer ->
+                    if (layer.slotNumber <= 2) layer.copy(points = layer.points.take(mode.maxPoints)) else layer
+                }
+                state.copy(
+                    mode = mode,
+                    layers = trimmedLayers,
+                    map1PinZooms = state.map1PinZooms.take(mode.maxPoints),
+                    fineTune = FineTuneAdjust(),
+                    autoMatchSummary = null,
+                    autoMatchConfidence = null,
+                )
             }
-            state.copy(
-                mode = mode,
-                layers = trimmedLayers,
-                map1PinZooms = state.map1PinZooms.take(mode.maxPoints),
-                fineTune = FineTuneAdjust(),
-                autoMatchSummary = null,
-                autoMatchConfidence = null,
-            )
         }
     }
 
@@ -186,8 +205,10 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
                         highResTile = null,
                         secondaryHighResTile = null,
                     )
+                    val isPrimaryPair = base.activeTargetLayer.slotNumber == 2
                     val nextIdx = base.map2.points.size
                     val smartCam = if (
+                        isPrimaryPair &&
                         base.map2.isLoaded &&
                         nextIdx < base.mode.maxPoints &&
                         base.map1.points.size > nextIdx
@@ -243,16 +264,14 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
                     pantographCamera = newCamera,
                     hasPantographCamera = true,
                 )
-                AppStep.MAP_1 -> state.copy(
-                    layers = state.layers.map {
-                        if (it.slotNumber == 1) it.copy(camera = newCamera, hasInitialCamera = true) else it
-                    }
-                )
-                AppStep.MAP_2 -> state.copy(
-                    layers = state.layers.map {
-                        if (it.slotNumber == 2) it.copy(camera = newCamera, hasInitialCamera = true) else it
-                    }
-                )
+                AppStep.MAP_1, AppStep.MAP_2 -> {
+                    val activeSlot = state.activeLayerForSingleView.slotNumber
+                    state.copy(
+                        layers = state.layers.map {
+                            if (it.slotNumber == activeSlot) it.copy(camera = newCamera, hasInitialCamera = true) else it
+                        }
+                    )
+                }
             }
         }
         tileController.scheduleUpdate(delayMs = 25)
@@ -293,37 +312,62 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
 
     fun undoLastPoint() {
         val state = _uiState.value
-        val targetSlot = when (state.step) {
-            AppStep.MAP_1 -> 1
-            AppStep.MAP_2 -> 2
-            AppStep.PANTOGRAPH -> return
-        }
+        val targetSlot = state.activeTargetLayer.slotNumber
+        val isChained = targetSlot >= 3
         _uiState.update { st ->
-            st.copy(
-                layers = st.layers.map {
-                    if (it.slotNumber == targetSlot && it.points.isNotEmpty()) {
-                        it.copy(points = it.points.dropLast(1))
-                    } else it
-                },
-                map1PinZooms = if (targetSlot == 1 && st.map1PinZooms.isNotEmpty()) {
-                    st.map1PinZooms.dropLast(1)
-                } else st.map1PinZooms,
-                autoMatchSummary = null,
-                autoMatchConfidence = null,
-            )
+            when (st.step) {
+                AppStep.PANTOGRAPH -> st
+                AppStep.MAP_1 -> if (isChained) {
+                    st.copy(
+                        layers = st.layers.map {
+                            if (it.slotNumber == targetSlot && it.anchorPoints.isNotEmpty()) {
+                                it.copy(anchorPoints = it.anchorPoints.dropLast(1))
+                            } else it
+                        },
+                        autoMatchSummary = null,
+                        autoMatchConfidence = null,
+                    )
+                } else {
+                    st.copy(
+                        layers = st.layers.map {
+                            if (it.slotNumber == 1 && it.points.isNotEmpty()) it.copy(points = it.points.dropLast(1)) else it
+                        },
+                        map1PinZooms = if (st.map1PinZooms.isNotEmpty()) st.map1PinZooms.dropLast(1) else st.map1PinZooms,
+                        autoMatchSummary = null,
+                        autoMatchConfidence = null,
+                    )
+                }
+                AppStep.MAP_2 -> st.copy(
+                    layers = st.layers.map {
+                        if (it.slotNumber == targetSlot && it.points.isNotEmpty()) {
+                            it.copy(points = it.points.dropLast(1))
+                        } else it
+                    },
+                    autoMatchSummary = null,
+                    autoMatchConfidence = null,
+                )
+            }
         }
     }
 
     fun resetCurrentPins() {
         _uiState.update { st ->
+            val targetSlot = st.activeTargetLayer.slotNumber
+            val isChained = targetSlot >= 3
             val updated = when (st.step) {
-                AppStep.MAP_1 -> st.layers.map { if (it.slotNumber == 1) it.copy(points = emptyList()) else it }
-                AppStep.MAP_2 -> st.layers.map { if (it.slotNumber == 2) it.copy(points = emptyList()) else it }
-                AppStep.PANTOGRAPH -> st.layers.map { it.copy(points = emptyList()) }
+                AppStep.MAP_1 -> if (isChained) {
+                    st.layers.map { if (it.slotNumber == targetSlot) it.copy(anchorPoints = emptyList()) else it }
+                } else {
+                    st.layers.map { if (it.slotNumber == 1) it.copy(points = emptyList()) else it }
+                }
+                AppStep.MAP_2 -> st.layers.map {
+                    if (it.slotNumber == targetSlot) it.copy(points = emptyList()) else it
+                }
+                AppStep.PANTOGRAPH -> PantographPlacementHelper.resetPointsForSlot(st.layers, targetSlot)
             }
             st.copy(
                 layers = updated,
-                map1PinZooms = if (st.step == AppStep.MAP_1 || st.step == AppStep.PANTOGRAPH) emptyList() else st.map1PinZooms,
+                map1PinZooms = if (!isChained && (st.step == AppStep.MAP_1 || st.step == AppStep.PANTOGRAPH)) emptyList() else st.map1PinZooms,
                 fineTune = FineTuneAdjust(),
                 autoMatchSummary = null,
                 autoMatchConfidence = null,
@@ -548,6 +592,21 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(pendingPickerSlot = target, pendingPickerScale = currentScale, showAddMapDialog = true)
         }
     }
+
+    fun openSetupDialog(slotNumber: Int? = null) = layerActions.openSetupDialog(slotNumber)
+    fun dismissSetupDialog() = layerActions.dismissSetupDialog()
+    fun applyMap1Scale(scale: Float?) = layerActions.applyMap1Scale(scale)
+    fun applyLayerSetup(
+        slotNumber: Int,
+        scale: Float?,
+        anchorSlot: Int,
+        placement: MapPlacementOption,
+        alignMode: TransformMode,
+        goToManualPins: Boolean,
+    ) = layerActions.applyLayerSetup(slotNumber, scale, anchorSlot, placement, alignMode, goToManualPins)
+    fun editLayerPoints(slotNumber: Int) = layerActions.editLayerPoints(slotNumber)
+    fun resetLayerPoints(slotNumber: Int) = layerActions.resetLayerPoints(slotNumber)
+    fun removeLayer(slotNumber: Int) = layerActions.removeLayer(slotNumber)
 
     fun setPendingPickerScale(scale: Float) = _uiState.update { it.copy(pendingPickerScale = scale) }
     fun dismissAddMapDialog() = _uiState.update { it.copy(showAddMapDialog = false) }

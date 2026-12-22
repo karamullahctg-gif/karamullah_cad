@@ -25,9 +25,12 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -62,7 +65,6 @@ import com.example.data.HybridExportKind
 import com.example.data.HybridPdfExportResult
 import com.example.model.COMMON_MOUZA_SCALES
 import com.example.model.DEFAULT_MOUZA_SCALE_INCHES
-import com.example.model.InkSettings
 import com.example.model.MapColorOption
 import com.example.model.MapLayer
 import com.example.model.SavedSession
@@ -233,6 +235,10 @@ fun LayerOptionsBottomSheet(
     onOpacityChange: (Float) -> Unit,
     onVisibilityChange: () -> Unit,
     onLensCorrectionChange: (Float, Float) -> Unit = { _, _ -> },
+    onEditPlacement: (() -> Unit)? = null,
+    onEditPoints: (() -> Unit)? = null,
+    onResetPoints: (() -> Unit)? = null,
+    onRemoveLayer: (() -> Unit)? = null,
     onReplaceMap: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -447,6 +453,68 @@ fun LayerOptionsBottomSheet(
                 }
             }
 
+            if (layer.isLoaded && (onEditPlacement != null || onEditPoints != null || onResetPoints != null || onRemoveLayer != null)) {
+                HorizontalDivider(color = SubtleBorder)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "অবস্থান ও পয়েন্ট ব্যবস্থাপনা",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = SurveyNavy,
+                    )
+                    if (onEditPlacement != null) {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onEditPlacement()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("layer_edit_placement_button"),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(Icons.Filled.OpenWith, contentDescription = null, modifier = Modifier.size(18.dp), tint = SurveyNavy)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("স্কেল ও অবস্থান পরিবর্তন", color = SurveyNavy)
+                        }
+                    }
+                    if (onEditPoints != null) {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onEditPoints()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("layer_edit_points_button"),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(Icons.Filled.EditLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp), tint = MapGreen)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("ম্যানুয়াল পয়েন্ট ঠিক করুন", color = MapGreen)
+                        }
+                    }
+                    if (onResetPoints != null && layer.points.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onResetPoints()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("layer_reset_points_button"),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp), tint = SurveyNavy)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("এই নকশার পয়েন্ট রিসেট করুন", color = SurveyNavy)
+                        }
+                    }
+                }
+            }
+
             OutlinedButton(
                 onClick = {
                     onDismiss()
@@ -454,103 +522,32 @@ fun LayerOptionsBottomSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .minimumInteractiveComponentSize(),
+                    .minimumInteractiveComponentSize()
+                    .testTag("layer_replace_map_button"),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("এই নকশা পরিবর্তন করুন (PDF / ছবি)")
             }
-        }
-    }
-}
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun InkSettingsBottomSheet(
-    settings: InkSettings,
-    onDismiss: () -> Unit,
-    onChange: (InkSettings, Boolean) -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = PureWhite,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(
-                text = "রেখা ফিল্টার ও স্পষ্টতা",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = SurveyNavy,
-            )
-            Text(
-                text = "হলুদ বা মলিন কাগজের দাগ স্বয়ংক্রিয়ভাবে দূর করে শুধু স্পষ্ট দাগ নম্বর ও সীমারেখা রাখা হয়।",
-                style = MaterialTheme.typography.bodySmall,
-                color = MutedText,
-            )
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            if (onRemoveLayer != null && layer.isLoaded) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onRemoveLayer()
+                    },
+                    border = BorderStroke(1.dp, MapRed.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("layer_remove_button"),
+                    shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text(
-                        text = "দাগ পরিষ্কার (Cleanliness)",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = BodyInk,
-                    )
-                    Text(
-                        text = "${toBengaliDigits((settings.cleanliness * 100).roundToInt())}%",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                        color = SurveyNavy,
-                    )
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp), tint = MapRed)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("এই নকশা মুছে ফেলুন", color = MapRed, fontWeight = FontWeight.SemiBold)
                 }
-                Slider(
-                    value = settings.cleanliness,
-                    onValueChange = { onChange(settings.copy(cleanliness = it), true) },
-                    valueRange = 0.08f..0.75f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = SurveyNavy,
-                        activeTrackColor = SurveyNavy,
-                    ),
-                    modifier = Modifier.testTag("cleanliness_slider"),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "গাঢ় ও স্পষ্ট রেখা (Bold Pen)",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = BodyInk,
-                    )
-                    Text(
-                        text = "পাতলা স্ক্যান করা দাগগুলো কলমের দাগের মতো গাঢ় দেখায়",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MutedText,
-                    )
-                }
-                Switch(
-                    checked = settings.boldStroke,
-                    onCheckedChange = { onChange(settings.copy(boldStroke = it), true) },
-                )
-            }
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize(),
-            ) {
-                Text("ঠিক আছে")
             }
         }
     }

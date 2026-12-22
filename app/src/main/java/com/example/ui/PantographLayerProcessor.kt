@@ -16,6 +16,7 @@ import com.example.processing.LensDistortionCorrector
 import com.example.processing.MapImageProcessor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -28,6 +29,7 @@ internal class PantographLayerProcessor(
     private val uiState: MutableStateFlow<PantographUiState>,
     private val scheduleTileUpdate: (Long) -> Unit,
 ) {
+    private val reprocessJobs = mutableMapOf<Int, Job>()
     fun loadUriIntoSlot(slotNumber: Int, uri: Uri) {
         val chosenScale = uiState.value.pendingPickerScale
         scope.launch {
@@ -146,38 +148,20 @@ internal class PantographLayerProcessor(
                 isLoading = false,
                 errorMessage = null,
             )
-            val willAutoMatch = slotNumber == 2 && state.autoMatchAfterLoad
-            val smartCam = if (slotNumber == 2 && !willAutoMatch && draftState.map1.points.isNotEmpty()) {
-                PantographFocusHelper.computeSmartFocusCameraForMap2(draftState, 0)
-            } else null
-            val finalLayers = if (smartCam != null) {
-                draftState.layers.map {
-                    if (it.slotNumber == 2) it.copy(camera = smartCam, hasInitialCamera = true) else it
-                }
-            } else draftState.layers
             val scaleSuffix = " • স্কেল: ${formatMouzaScaleShort(selectedScale)}"
-            val loadMsg = if (smartCam != null) {
-                val hintLabel = if (draftState.alignHint == AlignRelationHint.OVERLAP) {
-                    "পয়েন্ট ১-এর একই জায়গায়"
-                } else {
-                    "পাশের সিটের বিপরীত সীমানায়"
-                }
-                "নকশা ২ লোড হয়েছে$scaleSuffix — $hintLabel নেওয়া হয়েছে"
-            } else {
-                "নকশা ${toBengaliDigits(slotNumber)} লোড হয়েছে$scaleSuffix"
-            }
+            val shouldOpenSetup = slotNumber == 1 || (slotNumber >= 2 && draftState.map1.isLoaded)
             draftState.copy(
-                layers = finalLayers,
-                statusMessage = loadMsg,
+                autoMatchAfterLoad = false,
+                activeEditTargetSlot = if (slotNumber >= 2) slotNumber else state.activeEditTargetSlot,
+                setupDialogSlot = if (shouldOpenSetup) slotNumber else null,
+                statusMessage = if (slotNumber == 1) {
+                    "নকশা ১ লোড হয়েছে$scaleSuffix — স্কেল নিশ্চিত করুন"
+                } else {
+                    "নকশা ${toBengaliDigits(slotNumber)} লোড হয়েছে$scaleSuffix — অবস্থান ও স্কেল নির্বাচন করুন"
+                },
             )
         }
-        val shouldAutoMatch = slotNumber == 2 && uiState.value.autoMatchAfterLoad
-        if (shouldAutoMatch) {
-            uiState.update { it.copy(autoMatchAfterLoad = false) }
-            runAutoPantograph()
-        } else {
-            scheduleTileUpdate(35L)
-        }
+        scheduleTileUpdate(35L)
     }
 
     fun runAutoPantograph() {
@@ -280,7 +264,8 @@ internal class PantographLayerProcessor(
         val k1 = layer.lensK1
         val k2 = layer.lensK2
         val settings = uiState.value.inkSettings
-        scope.launch {
+        reprocessJobs.remove(slotNumber)?.cancel()
+        reprocessJobs[slotNumber] = scope.launch {
             val tinted = withContext(Dispatchers.Default) {
                 val geometrySrc = LensDistortionCorrector.undistort(source, k1, k2)
                 try {

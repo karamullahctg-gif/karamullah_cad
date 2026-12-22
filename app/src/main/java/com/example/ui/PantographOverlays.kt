@@ -261,13 +261,16 @@ internal fun ActiveMapBadgePill(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (qReport != null) {
+                    val isFineTuned = !state.fineTune.isIdentity
                     val hasOutliers = qReport.outlierIndices.isNotEmpty()
                     val rmseBg = when {
+                        isFineTuned -> InfoBannerBg
                         hasOutliers || qReport.rmsePx > 6f -> Color(0xFFFFEFEF)
                         qReport.rmsePx <= 2f -> Color(0xFFE9F7EF)
                         else -> Color(0xFFFFF6E5)
                     }
                     val rmseTint = when {
+                        isFineTuned -> SurveyNavy
                         hasOutliers || qReport.rmsePx > 6f -> MapRed
                         qReport.rmsePx <= 2f -> MapGreen
                         else -> Color(0xFF9A5B00)
@@ -279,6 +282,7 @@ internal fun ActiveMapBadgePill(
                     ) {
                         Text(
                             text = when {
+                                isFineTuned -> "সমন্বিত • ${toBengaliDigits("%.1f".format(qReport.rmsePx))}px"
                                 hasOutliers -> "${toBengaliDigits(qReport.outlierIndices.size)} ভুল • ${toBengaliDigits("%.1f".format(qReport.rmsePx))}px"
                                 qReport.isTpsActive -> "TPS • ${toBengaliDigits("%.1f".format(qReport.rmsePx))}px"
                                 else -> "RMSE ${toBengaliDigits("%.1f".format(qReport.rmsePx))}px"
@@ -492,11 +496,16 @@ internal fun PantographPrimaryCta(
             }
         }
     } else {
-        val minPts = state.mode.pointCount
-        val maxPts = state.mode.maxPoints
-        val currentCount = activeLayer.points.size
+        val editMode = state.activeEditMode
+        val minPts = editMode.pointCount
+        val maxPts = editMode.maxPoints
+        val currentCount = if (state.step == AppStep.MAP_1) {
+            state.activeAnchorDisplayPoints.size
+        } else {
+            activeLayer.points.size
+        }
         val isMultiOptionalNext =
-            state.mode == TransformMode.MULTI_POINT &&
+            editMode == TransformMode.MULTI_POINT &&
                 currentCount >= minPts &&
                 currentCount < maxPts
         val (ctaLabel, ctaColor, ctaIcon) = if (currentCount < maxPts) {
@@ -506,7 +515,10 @@ internal fun PantographPrimaryCta(
                 Icons.Filled.AddCircleOutline,
             )
         } else {
-            val nextLabel = if (state.step == AppStep.MAP_1) "নকশা ২-এ যান" else "প্যান্টাগ্রাফ দেখুন"
+            val nextLabel = if (state.step == AppStep.MAP_1) {
+                val targetSlot = state.activeTargetLayer.slotNumber
+                if (targetSlot >= 3) "দাগ ${toBengaliDigits(targetSlot)}-এ যান" else "নকশা ২-এ যান"
+            } else "প্যান্টাগ্রাফ দেখুন"
             Triple(nextLabel, MapGreen, Icons.Filled.CheckCircle)
         }
 

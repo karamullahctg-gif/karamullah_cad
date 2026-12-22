@@ -51,7 +51,7 @@ data class PantographUiState(
     val autoMatchConfidence: Int? = null,
     val autoMatchAfterLoad: Boolean = false,
     val alignHint: AlignRelationHint = AlignRelationHint.OVERLAP,
-    val cornerSnapEnabled: Boolean = true,
+    val cornerSnapEnabled: Boolean = false,
     val rubberSheetEnabled: Boolean = false,
     val ransacProtectionEnabled: Boolean = true,
     val measureModeEnabled: Boolean = false,
@@ -89,6 +89,8 @@ data class PantographUiState(
     val isGeneratingReport: Boolean = false,
     val showScaleDialog: Boolean = false,
     val showQualityReportDialog: Boolean = false,
+    val setupDialogSlot: Int? = null,
+    val activeEditTargetSlot: Int = 2,
     val lastPdfExport: HybridPdfExportResult? = null,
 ) {
     val map1: MapLayer get() = layers.first()
@@ -97,8 +99,22 @@ data class PantographUiState(
     }
     val extraLayers: List<MapLayer> get() = if (layers.size > 2) layers.drop(2) else emptyList()
 
+    val activeTargetLayer: MapLayer
+        get() = layers.firstOrNull { it.slotNumber == activeEditTargetSlot && it.slotNumber >= 2 } ?: map2
+
+    val activeAnchorLayer: MapLayer
+        get() = layers.firstOrNull {
+            it.slotNumber == activeTargetLayer.anchorSlot && it.slotNumber != activeTargetLayer.slotNumber
+        } ?: map1
+
+    val activeAnchorDisplayPoints: List<PointFData>
+        get() = if (activeTargetLayer.slotNumber == 2) map1.points else activeTargetLayer.anchorPoints
+
+    val activeEditMode: TransformMode
+        get() = if (activeTargetLayer.slotNumber == 2) mode else activeTargetLayer.alignMode
+
     val activeLayerForSingleView: MapLayer
-        get() = if (step == AppStep.MAP_2) map2 else map1
+        get() = if (step == AppStep.MAP_2) activeTargetLayer else activeAnchorLayer
 
     val alignmentReady: Boolean
         get() = map1.isLoaded &&

@@ -36,6 +36,14 @@ enum class AlignRelationHint(val labelBn: String) {
     ADJACENT("পাশের সিট"),
 }
 
+enum class MapPlacementOption(val labelBn: String) {
+    TOP("উপরে"),
+    BOTTOM("নিচে"),
+    RIGHT("ডানে"),
+    LEFT("বামে"),
+    OVERLAP("ওভারল্যাপ"),
+}
+
 enum class MapColorOption(
     val id: String,
     val labelBn: String,
@@ -159,6 +167,10 @@ data class MapLayer(
     val opacity: Float = 1f,
     val isVisible: Boolean = true,
     val points: List<PointFData> = emptyList(),
+    val anchorSlot: Int = 1,
+    val anchorPoints: List<PointFData> = emptyList(),
+    val placementOption: MapPlacementOption? = null,
+    val alignMode: TransformMode = TransformMode.TWO_POINT,
     val camera: CameraState = CameraState(),
     val hasInitialCamera: Boolean = false,
     val scaleInchesPerMile: Float? = DEFAULT_MOUZA_SCALE_INCHES,
@@ -206,6 +218,8 @@ data class InkSettings(
     val boldStroke: Boolean = false,
     val showCrosshair: Boolean = true,
     val showPlotHighlight: Boolean = false,
+    val autoCleanBorder: Boolean = true,
+    val edgeTrimPercent: Float = 0f,
 )
 
 data class SavedSession(

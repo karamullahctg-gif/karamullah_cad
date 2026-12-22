@@ -47,6 +47,8 @@ import com.example.data.HybridPdfExporter
 import com.example.data.SurveyReportGenerator
 import com.example.model.AppStep
 import com.example.model.formatMouzaScaleShort
+import com.example.model.toBengaliDigits
+import com.example.processing.ChainAlignmentHelper
 import com.example.ui.components.AddMapDialog
 import com.example.ui.components.AlignmentQualityReportDialog
 import com.example.ui.components.BottomToolBar
@@ -59,6 +61,7 @@ import com.example.ui.components.InkSettingsBottomSheet
 import com.example.ui.components.LayerOptionsBottomSheet
 import com.example.ui.components.MapCanvasView
 import com.example.ui.components.MapScaleDialog
+import com.example.ui.components.MapSetupDialog
 import com.example.ui.components.MeasureToolPanel
 import com.example.ui.components.OriginalExportCenterSheet
 import com.example.ui.components.SurveyReportPreviewDialog
@@ -119,13 +122,24 @@ fun PantographScreen(
         containerColor = PureWhite,
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { _ ->
+        val anchorLayer = state.activeAnchorLayer
+        val targetLayer = state.activeTargetLayer
+        val isChainedEdit = targetLayer.slotNumber >= 3
+        val canvasMode = if (state.step == AppStep.PANTOGRAPH) state.mode else state.activeEditMode
+        val canvasMap1 = if (state.step == AppStep.PANTOGRAPH) state.map1 else {
+            anchorLayer.copy(points = state.activeAnchorDisplayPoints)
+        }
+        val canvasMap2 = if (state.step == AppStep.PANTOGRAPH) state.map2 else targetLayer
+        val anchorTabLabel = if (isChainedEdit) "দাগ ${toBengaliDigits(anchorLayer.slotNumber)}" else "নকশা ১"
+        val targetTabLabel = if (isChainedEdit) "দাগ ${toBengaliDigits(targetLayer.slotNumber)}" else "নকশা ২"
+
         Column(modifier = Modifier.fillMaxSize()) {
             // Solid opaque header strictly above canvas
             TopControlsHeader(
-                mode = state.mode,
+                mode = canvasMode,
                 step = state.step,
-                map1 = state.map1,
-                map2 = state.map2,
+                map1 = canvasMap1,
+                map2 = canvasMap2,
                 isFullScreen = state.isFullScreenCanvas,
                 onToggleFullScreen = { vm.toggleFullScreenCanvas() },
                 onBackClick = {
@@ -140,9 +154,20 @@ fun PantographScreen(
                 onResetClick = { vm.resetCurrentPins() },
                 onModeSelect = { vm.selectMode(it) },
                 onSwapClick = { vm.swapMaps() },
-                onAutoPantographClick = { vm.runAutoPantograph() },
+                onAutoPantographClick = {
+                    val slotToConfigure = when {
+                        targetLayer.isLoaded -> targetLayer.slotNumber
+                        state.map2.isLoaded -> 2
+                        else -> 1
+                    }
+                    vm.openSetupDialog(slotToConfigure)
+                },
                 onScaleClick = { vm.setShowScaleDialog(true) },
                 onStepSelect = { vm.selectStep(it) },
+                anchorTabLabel = anchorTabLabel,
+                targetTabLabel = targetTabLabel,
+                anchorPointsCount = if (state.step == AppStep.PANTOGRAPH) state.map1.points.size else state.activeAnchorDisplayPoints.size,
+                targetPointsCount = if (state.step == AppStep.PANTOGRAPH) state.map2.points.size else targetLayer.points.size,
             )
 
             // Strictly clipped Map Viewport Box
@@ -158,9 +183,9 @@ fun PantographScreen(
 
                 MapCanvasView(
                     step = state.step,
-                    mode = state.mode,
-                    map1 = state.map1,
-                    map2 = state.map2,
+                    mode = canvasMode,
+                    map1 = canvasMap1,
+                    map2 = canvasMap2,
                     extraLayers = state.extraLayers,
                     camera = activeCamera,
                     highResTile = state.highResTile,
@@ -184,13 +209,13 @@ fun PantographScreen(
                     onCameraChanged = { vm.updateCamera(it) },
                 )
 
-                // Empty state card when Map 1 or Map 2 is not yet chosen
+                // Empty state card when active anchor or target map is not yet chosen
                 val showEmptyCard = !state.isLoading && (
-                    (state.step == AppStep.MAP_1 && !state.map1.isLoaded) ||
-                        (state.step == AppStep.MAP_2 && !state.map2.isLoaded)
+                    (state.step == AppStep.MAP_1 && !anchorLayer.isLoaded) ||
+                        (state.step == AppStep.MAP_2 && !targetLayer.isLoaded)
                     )
                 if (showEmptyCard) {
-                    val emptySlot = if (state.step == AppStep.MAP_1) 1 else 2
+                    val emptySlot = if (state.step == AppStep.MAP_1) anchorLayer.slotNumber else targetLayer.slotNumber
                     EmptyMapSlotCard(
                         emptySlot = emptySlot,
                         onPickClick = { vm.openAddMapDialog(slotNumber = emptySlot) },
@@ -208,7 +233,7 @@ fun PantographScreen(
                 }
 
                 // Floating top-left active map badge matching reference screenshot
-                val badgeLayer = if (state.step == AppStep.MAP_2) state.map2 else state.map1
+                val badgeLayer = if (state.step == AppStep.MAP_2) targetLayer else anchorLayer
                 if ((badgeLayer.isLoaded || state.step == AppStep.PANTOGRAPH) && !(state.step == AppStep.PANTOGRAPH && state.cropModeEnabled)) {
                     ActiveMapBadgePill(
                         state = state,
@@ -225,6 +250,11 @@ fun PantographScreen(
                 }
 
                 // Floating right-side zoom/fit/undo stack matching reference screenshot
+                val hasActiveStepPoints = when (state.step) {
+                    AppStep.MAP_1 -> state.activeAnchorDisplayPoints.isNotEmpty()
+                    AppStep.MAP_2 -> targetLayer.points.isNotEmpty()
+                    AppStep.PANTOGRAPH -> false
+                }
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -232,7 +262,7 @@ fun PantographScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (state.step != AppStep.PANTOGRAPH && activeLayer.points.isNotEmpty()) {
+                    if (hasActiveStepPoints) {
                         MapControlSquareButton(
                             icon = Icons.AutoMirrored.Filled.Undo,
                             contentDescription = "শেষ পয়েন্ট বাতিল",
@@ -264,8 +294,8 @@ fun PantographScreen(
 
                 // Floating primary action pill at bottom center of canvas
                 val showPrimaryCta = !state.measureModeEnabled && when (state.step) {
-                    AppStep.MAP_1 -> state.map1.isLoaded
-                    AppStep.MAP_2 -> state.map2.isLoaded
+                    AppStep.MAP_1 -> anchorLayer.isLoaded
+                    AppStep.MAP_2 -> targetLayer.isLoaded
                     AppStep.PANTOGRAPH -> state.map1.isLoaded && !state.showFineTuneSheet
                 }
                 val fullScreenBottomInset = if (state.isFullScreenCanvas) Modifier.navigationBarsPadding() else Modifier
@@ -364,6 +394,8 @@ fun PantographScreen(
                     }
                     val inkFilterActive = state.showInkSheet ||
                         kotlin.math.abs(state.inkSettings.cleanliness - 0.32f) > 0.01f ||
+                        !state.inkSettings.autoCleanBorder ||
+                        state.inkSettings.edgeTrimPercent > 0.001f ||
                         state.inkSettings.boldStroke ||
                         state.inkSettings.showPlotHighlight
                     val fineTuneActive = state.showFineTuneSheet || !state.fineTune.isIdentity
@@ -420,6 +452,30 @@ fun PantographScreen(
         )
     }
 
+    val setupSlot = state.setupDialogSlot
+    if (setupSlot != null) {
+        val targetForSetup = state.layers.firstOrNull { it.slotNumber == setupSlot }
+        if (targetForSetup != null && targetForSetup.isLoaded) {
+            val anchorCandidates = ChainAlignmentHelper.getValidAnchorCandidates(setupSlot, state.layers)
+            MapSetupDialog(
+                targetLayer = targetForSetup,
+                anchorCandidates = anchorCandidates,
+                onDismiss = { vm.dismissSetupDialog() },
+                onConfirmMap1Scale = { scale -> vm.applyMap1Scale(scale) },
+                onConfirmPlacement = { scale, anchorSlot, placement, alignMode, goToManualPins ->
+                    vm.applyLayerSetup(
+                        slotNumber = setupSlot,
+                        scale = scale,
+                        anchorSlot = anchorSlot,
+                        placement = placement,
+                        alignMode = alignMode,
+                        goToManualPins = goToManualPins,
+                    )
+                },
+            )
+        }
+    }
+
     val colorSheetSlot = state.activeColorSheetSlot
     if (colorSheetSlot != null) {
         val layer = state.layers.firstOrNull { it.slotNumber == colorSheetSlot }
@@ -431,6 +487,10 @@ fun PantographScreen(
                 onOpacityChange = { vm.updateLayerOpacity(colorSheetSlot, it) },
                 onVisibilityChange = { vm.toggleLayerVisibility(colorSheetSlot) },
                 onLensCorrectionChange = { k1, k2 -> vm.updateLayerLensDistortion(colorSheetSlot, k1, k2) },
+                onEditPlacement = { vm.openSetupDialog(colorSheetSlot) },
+                onEditPoints = { vm.editLayerPoints(colorSheetSlot) },
+                onResetPoints = { vm.resetLayerPoints(colorSheetSlot) },
+                onRemoveLayer = { vm.removeLayer(colorSheetSlot) },
                 onReplaceMap = { vm.openAddMapDialog(colorSheetSlot) },
             )
         }
