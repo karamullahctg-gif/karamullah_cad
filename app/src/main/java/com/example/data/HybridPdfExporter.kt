@@ -660,10 +660,12 @@ object HybridPdfExporter {
     }
 
     fun sharePdfToWhatsApp(context: Context, uri: Uri) {
+        val needsNewTask = context !is android.app.Activity
         val waIntent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             setPackage("com.whatsapp")
         }
         try {
@@ -676,6 +678,7 @@ object HybridPdfExporter {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             setPackage("com.whatsapp.w4b")
         }
         try {
@@ -686,12 +689,20 @@ object HybridPdfExporter {
     }
 
     fun sharePdfGeneric(context: Context, uri: Uri) {
+        val needsNewTask = context !is android.app.Activity
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val chooser = Intent.createChooser(sendIntent, "PDF নকশা শেয়ার করুন")
-        context.startActivity(chooser)
+        val chooser = Intent.createChooser(sendIntent, "PDF নকশা শেয়ার করুন").apply {
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(chooser)
+        } catch (_: ActivityNotFoundException) {
+            // No compatible share target installed on device
+        }
     }
 }

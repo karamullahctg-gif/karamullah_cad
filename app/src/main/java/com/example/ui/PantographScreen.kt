@@ -143,10 +143,15 @@ fun PantographScreen(
                 isFullScreen = state.isFullScreenCanvas,
                 onToggleFullScreen = { vm.toggleFullScreenCanvas() },
                 onBackClick = {
-                    when (state.step) {
-                        AppStep.PANTOGRAPH -> vm.selectStep(AppStep.MAP_2)
-                        AppStep.MAP_2 -> vm.selectStep(AppStep.MAP_1)
-                        AppStep.MAP_1 -> onBackToHub?.invoke() ?: vm.fitCurrentView()
+                    when {
+                        state.isLoading -> Unit
+                        state.isFullScreenCanvas -> vm.toggleFullScreenCanvas()
+                        state.cropModeEnabled -> vm.clearCropRegion()
+                        state.measureModeEnabled -> vm.toggleMeasureMode()
+                        state.showFineTuneSheet -> vm.setShowFineTuneSheet(false)
+                        state.step == AppStep.PANTOGRAPH -> vm.selectStep(AppStep.MAP_2)
+                        state.step == AppStep.MAP_2 -> vm.selectStep(AppStep.MAP_1)
+                        else -> onBackToHub?.invoke() ?: vm.fitCurrentView()
                     }
                 },
                 onHistoryClick = { vm.setShowHistory(true) },
@@ -357,6 +362,7 @@ fun PantographScreen(
 
                 // Smooth loading overlay while rendering high-res PDF/Image
                 if (state.isLoading) {
+                    BackHandler(enabled = true) { /* Block back navigation during active load/export */ }
                     Surface(
                         color = PureWhite.copy(alpha = 0.88f),
                         modifier = Modifier.fillMaxSize(),

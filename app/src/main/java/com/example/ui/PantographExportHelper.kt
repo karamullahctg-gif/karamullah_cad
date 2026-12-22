@@ -187,7 +187,12 @@ internal class PantographExportController(
                     )
                 }
                 if (shareToWhatsApp) {
-                    HybridPdfExporter.sharePdfToWhatsApp(app, res.shareUri)
+                    runCatching { HybridPdfExporter.sharePdfToWhatsApp(app, res.shareUri) }
+                        .onFailure { e ->
+                            uiState.update {
+                                it.copy(errorMessage = "শেয়ার করা যায়নি: ${e.localizedMessage ?: "আবার চেষ্টা করুন"}")
+                            }
+                        }
                 }
             } catch (_: OutOfMemoryError) {
                 uiState.update {
@@ -242,7 +247,12 @@ internal class PantographExportController(
                     )
                 }
                 if (shareToWhatsApp) {
-                    HybridPdfExporter.sharePdfToWhatsApp(app, res.shareUri)
+                    runCatching { HybridPdfExporter.sharePdfToWhatsApp(app, res.shareUri) }
+                        .onFailure { e ->
+                            uiState.update {
+                                it.copy(errorMessage = "শেয়ার করা যায়নি: ${e.localizedMessage ?: "আবার চেষ্টা করুন"}")
+                            }
+                        }
                 }
             } catch (_: OutOfMemoryError) {
                 uiState.update {
@@ -289,7 +299,12 @@ internal class PantographExportController(
                         statusMessage = "হোয়াটসঅ্যাপে PDF পাঠানো হচ্ছে...",
                     )
                 }
-                HybridPdfExporter.sharePdfToWhatsApp(app, res.shareUri)
+                runCatching { HybridPdfExporter.sharePdfToWhatsApp(app, res.shareUri) }
+                    .onFailure { e ->
+                        uiState.update {
+                            it.copy(errorMessage = "শেয়ার করা যায়নি: ${e.localizedMessage ?: "আবার চেষ্টা করুন"}")
+                        }
+                    }
             } catch (_: OutOfMemoryError) {
                 uiState.update {
                     it.copy(
