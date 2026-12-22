@@ -19,6 +19,10 @@ import com.example.ui.hub.HomeDashboardScreen
 import com.example.ui.mapnoksha.MapNokshaScreen
 import com.example.ui.mapnoksha.MeasuredPlot
 import com.example.ui.planning.PlotPlanningScreen
+import com.example.ui.surveytools.DivisionToolsScreen
+import com.example.ui.surveytools.ShapeToolsScreen
+import com.example.ui.surveytools.SurveyToolCategory
+import com.example.ui.surveytools.SurveyToolId
 import com.example.ui.theme.PantographTheme
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SurveyNavy
@@ -29,6 +33,7 @@ private enum class AppDestination {
     MAP_NOKSHA,
     PLOT_PLANNING,
     AUTO_DAG,
+    SURVEY_TOOL,
 }
 
 class MainActivity : ComponentActivity() {
@@ -43,6 +48,7 @@ class MainActivity : ComponentActivity() {
                 var currentDestination by rememberSaveable { mutableStateOf(AppDestination.HUB) }
                 var planningReturnTo by rememberSaveable { mutableStateOf(AppDestination.HUB) }
                 var pendingPlanningPlot by remember { mutableStateOf<MeasuredPlot?>(null) }
+                var activeSurveyToolId by rememberSaveable { mutableStateOf(SurveyToolId.QUAD.id) }
 
                 Crossfade(
                     targetState = currentDestination,
@@ -59,6 +65,10 @@ class MainActivity : ComponentActivity() {
                                 currentDestination = AppDestination.PLOT_PLANNING
                             },
                             onOpenAutoDag = { currentDestination = AppDestination.AUTO_DAG },
+                            onOpenSurveyTool = { tool ->
+                                activeSurveyToolId = tool.id
+                                currentDestination = AppDestination.SURVEY_TOOL
+                            },
                         )
                         AppDestination.PANTOGRAPH -> PantographScreen(
                             onBackToHub = { currentDestination = AppDestination.HUB },
@@ -84,6 +94,20 @@ class MainActivity : ComponentActivity() {
                                 currentDestination = AppDestination.PLOT_PLANNING
                             },
                         )
+                        AppDestination.SURVEY_TOOL -> {
+                            val tool = SurveyToolId.fromId(activeSurveyToolId) ?: SurveyToolId.QUAD
+                            if (tool.category == SurveyToolCategory.SHAPE_AREA) {
+                                ShapeToolsScreen(
+                                    tool = tool,
+                                    onBack = { currentDestination = AppDestination.HUB },
+                                )
+                            } else {
+                                DivisionToolsScreen(
+                                    tool = tool,
+                                    onBack = { currentDestination = AppDestination.HUB },
+                                )
+                            }
+                        }
                     }
                 }
             }

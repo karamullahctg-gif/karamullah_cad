@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.components.AppUserGuideSheet
 import com.example.ui.components.GuideTool
+import com.example.ui.surveytools.HomeSurveyToolSections
+import com.example.ui.surveytools.SurveyToolId
 import com.example.ui.theme.BodyInk
 import com.example.ui.theme.InfoBannerBg
 import com.example.ui.theme.InfoBannerBorder
@@ -84,6 +86,7 @@ fun HomeDashboardScreen(
     onOpenMapNoksha: () -> Unit,
     onOpenPlotPlanning: () -> Unit,
     onOpenAutoDag: () -> Unit = {},
+    onOpenSurveyTool: (SurveyToolId) -> Unit = {},
 ) {
     var visible by remember { mutableStateOf(false) }
     var showGuideSheet by remember { mutableStateOf(false) }
@@ -302,7 +305,13 @@ fun HomeDashboardScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                // New Bottom Sections: Pinned Tools + শেপ ও ক্ষেত্রফল (5) + জমি বন্টন (4)
+                HomeSurveyToolSections(
+                    isWide = isWide,
+                    onOpenTool = onOpenSurveyTool,
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
