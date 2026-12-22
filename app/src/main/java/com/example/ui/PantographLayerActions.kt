@@ -90,9 +90,9 @@ internal class PantographLayerActions(
                 highResTile = null,
                 secondaryHighResTile = null,
                 statusMessage = if (goToManualPins) {
-                    "দাগ ${toBengaliDigits(res.anchorSlot)} → দাগ ${toBengaliDigits(slotNumber)} এর জন্য ম্যানুয়াল পয়েন্ট বসান"
+                    "নকশা ${toBengaliDigits(res.anchorSlot)} → নকশা ${toBengaliDigits(slotNumber)} এর জন্য ম্যানুয়াল পয়েন্ট বসান"
                 } else {
-                    "দাগ ${toBengaliDigits(slotNumber)} বসিয়ে দেওয়া হয়েছে (${placement.labelBn})"
+                    "নকশা ${toBengaliDigits(slotNumber)} বসিয়ে দেওয়া হয়েছে (${placement.labelBn})"
                 },
             )
         }
@@ -109,7 +109,7 @@ internal class PantographLayerActions(
                     step = AppStep.MAP_1,
                     highResTile = null,
                     secondaryHighResTile = null,
-                    statusMessage = "দাগ ${toBengaliDigits(slotNumber)} এর পয়েন্ট সম্পাদনা করুন",
+                    statusMessage = "নকশা ${toBengaliDigits(slotNumber)} এর পয়েন্ট সম্পাদনা করুন",
                 )
             }
         }
@@ -129,7 +129,7 @@ internal class PantographLayerActions(
                 step = AppStep.MAP_1,
                 highResTile = null,
                 secondaryHighResTile = null,
-                statusMessage = "দাগ ${toBengaliDigits(slotNumber)} এর পয়েন্ট রিসেট করা হয়েছে",
+                statusMessage = "নকশা ${toBengaliDigits(slotNumber)} এর পয়েন্ট রিসেট করা হয়েছে",
             )
         }
     }
@@ -148,7 +148,7 @@ internal class PantographLayerActions(
                 highResTile = null,
                 secondaryHighResTile = null,
                 step = if (slotNumber == 1) AppStep.MAP_1 else st.step,
-                statusMessage = "দাগ ${toBengaliDigits(slotNumber)} মুছে ফেলা হয়েছে",
+                statusMessage = "নকশা ${toBengaliDigits(slotNumber)} মুছে ফেলা হয়েছে",
             )
         }
         scheduleTileUpdate(45L)

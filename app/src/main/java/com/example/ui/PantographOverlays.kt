@@ -98,10 +98,10 @@ internal fun EmptyMapSlotCard(
                 color = SurveyNavy,
             )
             Text(
-                text = if (emptySlot == 1) {
-                    "শুরু করতে আপনার ১ম মৌজা নকশা (PDF বা পরিষ্কার ছবি) আপলোড করুন।"
-                } else {
-                    "তুলনা করার জন্য ২য় মৌজা নকশা (PDF বা পরিষ্কার ছবি) আপলোড করুন।"
+                text = when (emptySlot) {
+                    1 -> "শুরু করতে আপনার ১ম মৌজা নকশা (PDF বা পরিষ্কার ছবি) আপলোড করুন।"
+                    2 -> "তুলনা করার জন্য ২য় মৌজা নকশা (PDF বা পরিষ্কার ছবি) আপলোড করুন।"
+                    else -> "তুলনা করার জন্য ${toBengaliDigits(emptySlot)}নং মৌজা নকশা (PDF বা পরিষ্কার ছবি) আপলোড করুন।"
                 },
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                 color = MutedText,
@@ -517,7 +517,7 @@ internal fun PantographPrimaryCta(
         } else {
             val nextLabel = if (state.step == AppStep.MAP_1) {
                 val targetSlot = state.activeTargetLayer.slotNumber
-                if (targetSlot >= 3) "দাগ ${toBengaliDigits(targetSlot)}-এ যান" else "নকশা ২-এ যান"
+                "নকশা ${toBengaliDigits(targetSlot)}-এ যান"
             } else "প্যান্টাগ্রাফ দেখুন"
             Triple(nextLabel, MapGreen, Icons.Filled.CheckCircle)
         }

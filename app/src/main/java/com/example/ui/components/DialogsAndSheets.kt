@@ -254,7 +254,7 @@ fun LayerOptionsBottomSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                text = "দাগ ${toBengaliDigits(layer.slotNumber)} সেটিংস",
+                text = "নকশা ${toBengaliDigits(layer.slotNumber)} সেটিংস",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = SurveyNavy,
             )

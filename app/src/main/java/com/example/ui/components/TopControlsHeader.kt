@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Straighten
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,8 +67,6 @@ import com.example.model.formatMouzaScaleShort
 import com.example.model.toBengaliDigits
 import com.example.ui.theme.BodyInk
 import com.example.ui.theme.InfoBannerBg
-import com.example.ui.theme.InfoBannerBorder
-import com.example.ui.theme.InfoBannerText
 import com.example.ui.theme.MapGreen
 import com.example.ui.theme.MapGreenBorder
 import com.example.ui.theme.MapGreenSoftBg
@@ -101,6 +98,9 @@ fun TopControlsHeader(
     targetTabLabel: String? = null,
     anchorPointsCount: Int? = null,
     targetPointsCount: Int? = null,
+    layers: List<MapLayer> = listOf(map1, map2),
+    activeLayerSlot: Int? = null,
+    onLayerTabSelect: ((Int) -> Unit)? = null,
 ) {
     // Opaque surface with high zIndex guarantees map canvas NEVER bleeds into header chrome
     Surface(
@@ -469,96 +469,96 @@ fun TopControlsHeader(
                     }
                 }
 
-                // Row 2: Soft blue contextual guidance banner
-                val guidanceText = buildGuidanceText(
-                    step = step,
-                    mode = mode,
-                    map1 = map1,
-                    map2 = map2,
-                    anchorName = anchorTabLabel ?: "নকশা ১",
-                    targetName = targetTabLabel ?: "নকশা ২",
-                    anchorPts = anchorPointsCount ?: map1.points.size,
-                    targetPts = targetPointsCount ?: map2.points.size,
-                )
-                Surface(
-                    color = InfoBannerBg,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, InfoBannerBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            tint = InfoBannerText,
-                            modifier = Modifier.size(19.dp),
-                        )
-                        Text(
-                            text = guidanceText,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                            ),
-                            color = InfoBannerText,
-                        )
-                    }
+                // Row 2: Dynamic Serial Step Tab Bar (নকশা ১, নকশা ২, নকশা ৩, ... + প্যান্টাগ্রাফ)
+                val sortedLayers = layers.sortedBy { it.slotNumber }
+                val hasExtraLayers = sortedLayers.size > 2
+                val selectedLayerSlot = when (step) {
+                    AppStep.PANTOGRAPH -> null
+                    AppStep.MAP_1 -> activeLayerSlot ?: map1.slotNumber
+                    AppStep.MAP_2 -> activeLayerSlot ?: map2.slotNumber
                 }
-
-                // Row 3: 3-Step Tab Bar
+                val tabScroll = rememberScrollState()
                 Surface(
                     color = SegmentedTrackBg,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        val pts1 = anchorPointsCount ?: map1.points.size
-                        val pts2 = targetPointsCount ?: map2.points.size
-                        val label1 = anchorTabLabel ?: "নকশা ১"
-                        val label2 = targetTabLabel ?: "নকশা ২"
-                        val m1Badge = if (mode == TransformMode.MULTI_POINT) {
-                            "${toBengaliDigits(pts1)}/${toBengaliDigits(mode.maxPoints)}"
-                        } else {
-                            "${toBengaliDigits(pts1)}/${toBengaliDigits(mode.pointCount)}"
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { base ->
+                                    if (hasExtraLayers) base.horizontalScroll(tabScroll) else base
+                                }
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            sortedLayers.forEachIndexed { idx, layer ->
+                                val serialPrefix = stepCirclePrefix(idx + 1)
+                                val displayName = when {
+                                    layer.slotNumber == map1.slotNumber && anchorTabLabel != null && !hasExtraLayers -> anchorTabLabel
+                                    layer.slotNumber == map2.slotNumber && targetTabLabel != null && !hasExtraLayers -> targetTabLabel
+                                    else -> "নকশা ${toBengaliDigits(layer.slotNumber)}"
+                                }
+                                val layerMode = if (layer.slotNumber >= 3) layer.alignMode else mode
+                                val layerPts = when {
+                                    step != AppStep.PANTOGRAPH && layer.slotNumber == selectedLayerSlot && step == AppStep.MAP_1 ->
+                                        anchorPointsCount ?: layer.points.size
+                                    step != AppStep.PANTOGRAPH && layer.slotNumber == selectedLayerSlot && step == AppStep.MAP_2 ->
+                                        targetPointsCount ?: layer.points.size
+                                    else -> layer.points.size
+                                }
+                                val badgeMax = if (layerMode == TransformMode.MULTI_POINT) {
+                                    layerMode.maxPoints
+                                } else {
+                                    layerMode.pointCount
+                                }
+                                val badge = "${toBengaliDigits(layerPts)}/${toBengaliDigits(badgeMax)}"
+                                val tabIcon = if (idx == 0) Icons.Filled.Architecture else Icons.Filled.Compare
+                                val tabAccent = if (layer.slotNumber == 1) MapRed else layer.colorOption.composeColor
+                                val tabModifier = if (hasExtraLayers) Modifier else Modifier.weight(1f)
+                                StepTab(
+                                    selected = selectedLayerSlot == layer.slotNumber,
+                                    icon = tabIcon,
+                                    label = "$serialPrefix $displayName ($badge)",
+                                    accentColor = tabAccent,
+                                    onClick = {
+                                        if (onLayerTabSelect != null) {
+                                            onLayerTabSelect(layer.slotNumber)
+                                        } else {
+                                            onStepSelect(if (layer.slotNumber == 1) AppStep.MAP_1 else AppStep.MAP_2)
+                                        }
+                                    },
+                                    testTag = "tab_map_${layer.slotNumber}",
+                                    horizontalPaddingDp = if (hasExtraLayers) 12 else 6,
+                                    modifier = tabModifier,
+                                )
+                            }
+                            StepTab(
+                                selected = step == AppStep.PANTOGRAPH,
+                                icon = Icons.Filled.Layers,
+                                label = "${stepCirclePrefix(sortedLayers.size + 1)} প্যান্টাগ্রাফ",
+                                accentColor = SurveyNavy,
+                                onClick = { onStepSelect(AppStep.PANTOGRAPH) },
+                                testTag = "tab_pantograph",
+                                horizontalPaddingDp = if (hasExtraLayers) 12 else 6,
+                                modifier = if (hasExtraLayers) Modifier else Modifier.weight(0.95f),
+                            )
                         }
-                        val m2Badge = if (mode == TransformMode.MULTI_POINT) {
-                            "${toBengaliDigits(pts2)}/${toBengaliDigits(mode.maxPoints)}"
-                        } else {
-                            "${toBengaliDigits(pts2)}/${toBengaliDigits(mode.pointCount)}"
+                        if (hasExtraLayers && tabScroll.canScrollForward) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .width(20.dp)
+                                    .height(44.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(Color.Transparent, SegmentedTrackBg.copy(alpha = 0.94f))
+                                        )
+                                    )
+                            )
                         }
-                        StepTab(
-                            selected = step == AppStep.MAP_1,
-                            icon = Icons.Filled.Architecture,
-                            label = "① $label1 ($m1Badge)",
-                            accentColor = MapRed,
-                            onClick = { onStepSelect(AppStep.MAP_1) },
-                            testTag = "tab_map_1",
-                            modifier = Modifier.weight(1f),
-                        )
-                        StepTab(
-                            selected = step == AppStep.MAP_2,
-                            icon = Icons.Filled.Compare,
-                            label = "② $label2 ($m2Badge)",
-                            accentColor = map2.colorOption.composeColor,
-                            onClick = { onStepSelect(AppStep.MAP_2) },
-                            testTag = "tab_map_2",
-                            modifier = Modifier.weight(1f),
-                        )
-                        StepTab(
-                            selected = step == AppStep.PANTOGRAPH,
-                            icon = Icons.Filled.Layers,
-                            label = "③ প্যান্টাগ্রাফ",
-                            accentColor = SurveyNavy,
-                            onClick = { onStepSelect(AppStep.PANTOGRAPH) },
-                            testTag = "tab_pantograph",
-                            modifier = Modifier.weight(0.95f),
-                        )
                     }
                 }
             }
@@ -581,6 +581,7 @@ private fun StepTab(
     accentColor: Color,
     onClick: () -> Unit,
     testTag: String,
+    horizontalPaddingDp: Int = 6,
     modifier: Modifier = Modifier,
 ) {
     val bgColor by animateColorAsState(
@@ -604,7 +605,7 @@ private fun StepTab(
             .testTag(testTag),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = horizontalPaddingDp.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -629,59 +630,16 @@ private fun StepTab(
     }
 }
 
-private fun buildGuidanceText(
-    step: AppStep,
-    mode: TransformMode,
-    map1: MapLayer,
-    map2: MapLayer,
-    anchorName: String = "নকশা ১",
-    targetName: String = "নকশা ২",
-    anchorPts: Int = map1.points.size,
-    targetPts: Int = map2.points.size,
-): String {
-    val minPts = mode.pointCount
-    val maxPts = mode.maxPoints
-    val isMulti = mode == TransformMode.MULTI_POINT
-    return when (step) {
-        AppStep.MAP_1 -> {
-            when {
-                !map1.isLoaded -> "প্রথমে $anchorName (PDF বা ছবি) নির্বাচন করুন"
-                anchorPts < minPts -> {
-                    val next = toBengaliDigits(anchorPts + 1)
-                    if (isMulti) {
-                        "$anchorName-এ ${next}নং পয়েন্ট দিন (ন্যূনতম ${toBengaliDigits(minPts)}টি, সর্বোচ্চ ${toBengaliDigits(maxPts)}টি)"
-                    } else {
-                        "$anchorName-এ $targetName-এর জন্য ${next}নং পয়েন্ট দিন (রাস্তার বা প্লটের কোণা)"
-                    }
-                }
-                isMulti && anchorPts < maxPts -> {
-                    "$anchorName-এ ${toBengaliDigits(anchorPts)}টি পয়েন্ট হয়েছে — আরও দিতে পারেন অথবা ② $targetName ট্যাবে যান"
-                }
-                !map2.isLoaded -> "$anchorName প্রস্তুত! এবার ② $targetName ট্যাবে গিয়ে পরের নকশা লোড করুন"
-                else -> "$anchorName-এর সব পয়েন্ট বসানো শেষ — ② $targetName ট্যাবে গিয়ে পয়েন্ট দিন"
-            }
-        }
-        AppStep.MAP_2 -> {
-            when {
-                !map2.isLoaded -> "পরের নকশা (RS/BS/CS PDF বা ছবি) যোগ করতে নিচের বাটনে চাপ দিন"
-                targetPts < minPts -> {
-                    val next = toBengaliDigits(targetPts + 1)
-                    "$targetName-এ একই জায়গার ${next}নং পয়েন্ট দিন ($anchorName-এর সাথে মিল রেখে)"
-                }
-                isMulti && targetPts < maxPts -> {
-                    "$targetName-এ ${toBengaliDigits(targetPts)}টি পয়েন্ট হয়েছে — আরও দিতে পারেন অথবা ③ প্যান্টাগ্রাফে যান"
-                }
-                else -> "সব পয়েন্ট প্রস্তুত! ③ প্যান্টাগ্রাফে গিয়ে সুপারইম্পোজ দেখুন"
-            }
-        }
-        AppStep.PANTOGRAPH -> {
-            when {
-                !map2.isLoaded -> "সুপারইম্পোজ দেখতে নকশা ২ লোড করে পয়েন্ট দিন"
-                anchorPts < minPts || targetPts < minPts ->
-                    "নিখুঁতভাবে মেলাতে উভয় নকশায় ন্যূনতম ${toBengaliDigits(minPts)}টি করে পয়েন্ট দিন"
-                isMulti -> "লিস্ট-স্কয়ারস মেলানো প্রস্তুত — উপরের ব্যাজে ট্যাপ করে RMSE ত্রুটি রিপোর্ট দেখুন"
-                else -> "নকশাগুলো মেলানো হয়েছে — উপরের ব্যাজে ট্যাপ করে মান রিপোর্ট দেখুন"
-            }
-        }
-    }
+private fun stepCirclePrefix(index1Based: Int): String = when (index1Based) {
+    1 -> "①"
+    2 -> "②"
+    3 -> "③"
+    4 -> "④"
+    5 -> "⑤"
+    6 -> "⑥"
+    7 -> "⑦"
+    8 -> "⑧"
+    9 -> "⑨"
+    10 -> "⑩"
+    else -> "${toBengaliDigits(index1Based)}."
 }

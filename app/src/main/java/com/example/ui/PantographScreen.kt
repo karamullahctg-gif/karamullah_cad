@@ -124,14 +124,18 @@ fun PantographScreen(
     ) { _ ->
         val anchorLayer = state.activeAnchorLayer
         val targetLayer = state.activeTargetLayer
-        val isChainedEdit = targetLayer.slotNumber >= 3
+        val activeLayerSlot = when (state.step) {
+            AppStep.MAP_1 -> anchorLayer.slotNumber
+            AppStep.MAP_2 -> targetLayer.slotNumber
+            AppStep.PANTOGRAPH -> null
+        }
         val canvasMode = if (state.step == AppStep.PANTOGRAPH) state.mode else state.activeEditMode
         val canvasMap1 = if (state.step == AppStep.PANTOGRAPH) state.map1 else {
             anchorLayer.copy(points = state.activeAnchorDisplayPoints)
         }
         val canvasMap2 = if (state.step == AppStep.PANTOGRAPH) state.map2 else targetLayer
-        val anchorTabLabel = if (isChainedEdit) "দাগ ${toBengaliDigits(anchorLayer.slotNumber)}" else "নকশা ১"
-        val targetTabLabel = if (isChainedEdit) "দাগ ${toBengaliDigits(targetLayer.slotNumber)}" else "নকশা ২"
+        val anchorTabLabel = "নকশা ${toBengaliDigits(anchorLayer.slotNumber)}"
+        val targetTabLabel = "নকশা ${toBengaliDigits(targetLayer.slotNumber)}"
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Solid opaque header strictly above canvas
@@ -173,6 +177,9 @@ fun PantographScreen(
                 targetTabLabel = targetTabLabel,
                 anchorPointsCount = if (state.step == AppStep.PANTOGRAPH) state.map1.points.size else state.activeAnchorDisplayPoints.size,
                 targetPointsCount = if (state.step == AppStep.PANTOGRAPH) state.map2.points.size else targetLayer.points.size,
+                layers = state.layers,
+                activeLayerSlot = activeLayerSlot,
+                onLayerTabSelect = { vm.selectLayerTab(it) },
             )
 
             // Strictly clipped Map Viewport Box
@@ -409,6 +416,7 @@ fun PantographScreen(
                         step = state.step,
                         mode = state.mode,
                         layers = state.layers,
+                        activeLayerSlot = activeLayerSlot,
                         showCrosshair = state.inkSettings.showCrosshair,
                         cornerSnapEnabled = state.cornerSnapEnabled,
                         rubberSheetEnabled = state.rubberSheetEnabled,

@@ -1,5 +1,7 @@
 package com.example.ui.mapnoksha
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -15,6 +17,7 @@ import kotlinx.coroutines.withContext
 import org.osmdroid.util.GeoPoint
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.cos
@@ -27,6 +30,7 @@ data class KmzLayerInput(
     val sheetPoints: List<PointFData>,
     val mapPoints: List<GeoPoint>,
     val opacity: Float = 0.72f,
+    val warpPointCount: Int? = null,
 )
 
 private data class PreWarpedOverlay(
@@ -57,15 +61,15 @@ object KmlKmzExporter {
         .replace("\"", "&quot;")
 
     private fun argbToKmlColor(argb: Int, alphaHex: String = "CC"): String {
-        val b = String.format("%02X", Color.blue(argb))
-        val g = String.format("%02X", Color.green(argb))
-        val r = String.format("%02X", Color.red(argb))
+        val b = String.format(Locale.US, "%02X", Color.blue(argb))
+        val g = String.format(Locale.US, "%02X", Color.green(argb))
+        val r = String.format(Locale.US, "%02X", Color.red(argb))
         return "$alphaHex$b$g$r"
     }
 
     private fun opacityToKmlColor(opacity: Float): String {
         val a = (opacity.coerceIn(0.1f, 1f) * 255f).roundToInt().coerceIn(25, 255)
-        return String.format("%02XFFFFFF", a)
+        return String.format(Locale.US, "%02XFFFFFF", a)
     }
 
     /**
@@ -74,10 +78,13 @@ object KmlKmzExporter {
      */
     private fun preWarpLayer(layer: KmzLayerInput, href: String): PreWarpedOverlay? {
         val bmp = layer.bitmap
-        val count = minOf(layer.sheetPoints.size, layer.mapPoints.size)
+        if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return null
+        val available = minOf(layer.sheetPoints.size, layer.mapPoints.size)
+        val requested = layer.warpPointCount ?: available
+        val effective = minOf(available, requested)
         val useCount = when {
-            count >= 4 -> 4
-            count >= 2 -> 2
+            effective >= 4 -> 4
+            effective >= 2 -> 2
             else -> return null
         }
 
@@ -110,6 +117,7 @@ object KmlKmzExporter {
             0f, bmp.height.toFloat(),
         )
         polyMatrix.mapPoints(corners)
+        if (corners.any { !it.isFinite() }) return null
 
         val minE = minOf(corners[0], corners[2], corners[4], corners[6]).toDouble()
         val maxE = maxOf(corners[0], corners[2], corners[4], corners[6]).toDouble()
@@ -118,6 +126,9 @@ object KmlKmzExporter {
 
         val spanE = (maxE - minE).coerceAtLeast(1.0)
         val spanN = (maxS - minS).coerceAtLeast(1.0)
+        if (!spanE.isFinite() || !spanN.isFinite() || spanE > 150_000.0 || spanN > 150_000.0) {
+            return null
+        }
         val longest = max(spanE, spanN)
         val pxPerMeter = (MAX_WARPED_EXPORT_DIM.toDouble() / longest)
 
@@ -311,8 +322,10 @@ object KmlKmzExporter {
             if (mapPoints.isNotEmpty()) {
                 val center = GeoAreaCalculator.polygonCentroid(mapPoints)
                 if (center != null) {
-                    appendLine("অবস্থান: ${"%.6f".format(center.latitude)}, ${"%.6f".format(center.longitude)}")
-                    appendLine("Google Maps: https://maps.google.com/?q=${center.latitude},${center.longitude}")
+                    val latStr = String.format(Locale.US, "%.6f", center.latitude)
+                    val lngStr = String.format(Locale.US, "%.6f", center.longitude)
+                    appendLine("অবস্থান: $latStr, $lngStr")
+                    appendLine("Google Maps: https://maps.google.com/?q=$latStr,$lngStr")
                 }
             }
         }
@@ -320,7 +333,7 @@ object KmlKmzExporter {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        context.startActivity(Intent.createChooser(intent, "পরিমাপ রিপোর্ট শেয়ার করুন"))
+        launchShareChooser(context, intent, "পরিমাপ রিপোর্ট শেয়ার করুন")
     }
 
     private fun shareFile(context: Context, file: File, mimeType: String, subject: String) {
@@ -331,7 +344,21 @@ object KmlKmzExporter {
             putExtra(Intent.EXTRA_SUBJECT, subject)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "এক্সপোর্ট / শেয়ার করুন"))
+        launchShareChooser(context, intent, "এক্সপোর্ট / শেয়ার করুন")
+    }
+
+    private fun launchShareChooser(context: Context, intent: Intent, chooserTitle: String) {
+        val chooser = Intent.createChooser(intent, chooserTitle).apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            context.startActivity(chooser)
+        } catch (_: ActivityNotFoundException) {
+            throw IllegalStateException("শেয়ার করার মতো কোনো অ্যাপ পাওয়া যায়নি")
+        }
     }
 
     private fun sanitizeFileName(raw: String): String {

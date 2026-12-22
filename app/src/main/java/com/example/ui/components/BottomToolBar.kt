@@ -68,6 +68,7 @@ fun BottomToolBar(
     step: AppStep,
     mode: TransformMode,
     layers: List<MapLayer>,
+    activeLayerSlot: Int? = null,
     showCrosshair: Boolean,
     cornerSnapEnabled: Boolean,
     rubberSheetEnabled: Boolean,
@@ -90,7 +91,7 @@ fun BottomToolBar(
     onOpenReportClick: () -> Unit = {},
     onToggleCrosshair: () -> Unit,
 ) {
-    val activeSlot = when (step) {
+    val activeSlot = activeLayerSlot ?: when (step) {
         AppStep.MAP_1 -> 1
         AppStep.MAP_2 -> 2
         AppStep.PANTOGRAPH -> null
@@ -155,7 +156,7 @@ fun BottomToolBar(
                     }
                 }
 
-                // Dynamic layer pills ("দাগ ১: লাল", "দাগ ২: নীল", ...) — currently active layer gets solid highlight
+                // Dynamic layer pills ("নকশা ১: লাল", "নকশা ২: নীল", "নকশা ৩: ...") — currently active layer gets solid highlight
                 layers.forEach { layer ->
                     val colorOpt = layer.colorOption
                     val isActiveLayer = layer.slotNumber == activeSlot
@@ -196,7 +197,7 @@ fun BottomToolBar(
                                     .background(chipFg)
                             )
                             Text(
-                                text = "দাগ ${toBengaliDigits(layer.slotNumber)}: ${colorOpt.labelBn}",
+                                text = "নকশা ${toBengaliDigits(layer.slotNumber)}: ${colorOpt.labelBn}",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.5.sp,

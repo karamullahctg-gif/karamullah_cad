@@ -624,26 +624,48 @@ fun MapNokshaScreen(
         MapNokshaExportSheet(
             onExportKml = {
                 vm.setShowExportSheet(false)
-                KmlKmzExporter.exportAndShareKml(
-                    context = context,
-                    title = state.sheetFileName.ifBlank { "mouza_map" },
-                    mapPoints = state.effectiveMapPoints,
-                    plots = state.plots,
-                    tapePoints = state.tapePoints,
-                    distanceUnit = state.distanceUnit,
-                )
+                val hasContent = state.effectiveMapPoints.isNotEmpty() ||
+                    state.plots.any { it.points.size >= 3 } ||
+                    state.tapePoints.size >= 2
+                if (!hasContent) {
+                    vm.showStatusMessage("KML এক্সপোর্ট করার আগে অন্তত একটি পয়েন্ট বসান বা দাগ পরিমাপ করুন")
+                } else {
+                    runCatching {
+                        KmlKmzExporter.exportAndShareKml(
+                            context = context,
+                            title = state.sheetFileName.ifBlank { "mouza_map" },
+                            mapPoints = state.effectiveMapPoints,
+                            plots = state.plots,
+                            tapePoints = state.tapePoints,
+                            distanceUnit = state.distanceUnit,
+                        )
+                    }.onFailure { err ->
+                        vm.showStatusMessage("KML এক্সপোর্ট করা যায়নি: ${err.message ?: ""}")
+                    }
+                }
             },
             onExportKmz = vm::exportKmzInBackground,
             onShareText = {
                 vm.setShowExportSheet(false)
-                KmlKmzExporter.shareSummaryText(
-                    context = context,
-                    title = state.sheetFileName.ifBlank { "মৌজা নকশা" },
-                    mapPoints = state.effectiveMapPoints,
-                    plots = state.plots,
-                    tapePoints = state.tapePoints,
-                    distanceUnit = state.distanceUnit,
-                )
+                val hasContent = state.effectiveMapPoints.isNotEmpty() ||
+                    state.plots.any { it.points.size >= 3 } ||
+                    state.tapePoints.size >= 2
+                if (!hasContent) {
+                    vm.showStatusMessage("শেয়ার করার আগে অন্তত একটি পয়েন্ট বসান বা দাগ পরিমাপ করুন")
+                } else {
+                    runCatching {
+                        KmlKmzExporter.shareSummaryText(
+                            context = context,
+                            title = state.sheetFileName.ifBlank { "মৌজা নকশা" },
+                            mapPoints = state.effectiveMapPoints,
+                            plots = state.plots,
+                            tapePoints = state.tapePoints,
+                            distanceUnit = state.distanceUnit,
+                        )
+                    }.onFailure { err ->
+                        vm.showStatusMessage("রিপোর্ট শেয়ার করা যায়নি: ${err.message ?: ""}")
+                    }
+                }
             },
             onDismiss = { vm.setShowExportSheet(false) },
         )

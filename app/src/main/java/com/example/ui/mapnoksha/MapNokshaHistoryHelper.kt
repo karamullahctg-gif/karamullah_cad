@@ -159,29 +159,40 @@ internal object MapNokshaHistoryHelper {
 
     fun buildKmzLayers(state: MapNokshaUiState): List<KmzLayerInput> = buildList {
         state.extraSheets.forEach { extra ->
-            if (extra.isVisible && extra.sheetPoints.size >= 2 && extra.effectiveMapPoints.size >= 2) {
+            if (!extra.isVisible || extra.opacity <= 0.01f || extra.displayBitmap.isRecycled) return@forEach
+            val (sheetPts, mapPts) = extra.renderAnchorPair
+            val targetCount = if (extra.mode == MapNokshaMode.ONE_POINT) 2 else extra.mode.pointCount
+            val count = minOf(sheetPts.size, mapPts.size, targetCount)
+            if (count == 2 || count == 4) {
                 add(
                     KmzLayerInput(
                         name = extra.labelTag.ifBlank { extra.fileName },
                         bitmap = extra.displayBitmap,
-                        sheetPoints = extra.sheetPoints,
-                        mapPoints = extra.effectiveMapPoints,
+                        sheetPoints = sheetPts,
+                        mapPoints = mapPts,
                         opacity = extra.opacity,
+                        warpPointCount = count,
                     )
                 )
             }
         }
         val activeBmp = state.displayBitmap
-        if (state.isOverlayVisible && activeBmp != null && state.sheetPoints.size >= 2 && state.effectiveMapPoints.size >= 2) {
-            add(
-                KmzLayerInput(
-                    name = state.activeLayerTag.ifBlank { state.sheetFileName.ifBlank { "মৌজা নকশা" } },
-                    bitmap = activeBmp,
-                    sheetPoints = state.sheetPoints,
-                    mapPoints = state.effectiveMapPoints,
-                    opacity = state.sheetOpacity,
+        if (state.isOverlayVisible && state.sheetOpacity > 0.01f && activeBmp != null && !activeBmp.isRecycled) {
+            val (sheetPts, mapPts) = state.renderAnchorPair
+            val targetCount = if (state.mode == MapNokshaMode.ONE_POINT) 2 else state.mode.pointCount
+            val count = minOf(sheetPts.size, mapPts.size, targetCount)
+            if (count == 2 || count == 4) {
+                add(
+                    KmzLayerInput(
+                        name = state.activeLayerTag.ifBlank { state.sheetFileName.ifBlank { "মৌজা নকশা" } },
+                        bitmap = activeBmp,
+                        sheetPoints = sheetPts,
+                        mapPoints = mapPts,
+                        opacity = state.sheetOpacity,
+                        warpPointCount = count,
+                    )
                 )
-            )
+            }
         }
     }
 

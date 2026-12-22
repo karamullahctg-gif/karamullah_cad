@@ -230,6 +230,36 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
         tileController.scheduleUpdate(delayMs = 35)
     }
 
+    fun selectLayerTab(slotNumber: Int) {
+        val st = _uiState.value
+        val targetLayer = st.activeTargetLayer
+        val anchorLayer = st.activeAnchorLayer
+        when {
+            targetLayer.slotNumber >= 3 && slotNumber == targetLayer.slotNumber -> {
+                selectStep(AppStep.MAP_2)
+            }
+            targetLayer.slotNumber >= 3 && slotNumber == anchorLayer.slotNumber -> {
+                selectStep(AppStep.MAP_1)
+            }
+            slotNumber <= 1 -> {
+                if (st.activeEditTargetSlot != 2) {
+                    _uiState.update { it.copy(activeEditTargetSlot = 2) }
+                }
+                selectStep(AppStep.MAP_1)
+            }
+            slotNumber == 2 -> {
+                if (st.activeEditTargetSlot != 2) {
+                    _uiState.update { it.copy(activeEditTargetSlot = 2) }
+                }
+                selectStep(AppStep.MAP_2)
+            }
+            else -> {
+                _uiState.update { it.copy(activeEditTargetSlot = slotNumber) }
+                selectStep(AppStep.MAP_2)
+            }
+        }
+    }
+
     fun swapMaps() {
         pinController.cancelPendingPin()
         _uiState.update { state ->
