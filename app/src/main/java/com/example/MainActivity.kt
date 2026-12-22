@@ -23,6 +23,7 @@ import com.example.ui.surveytools.DivisionToolsScreen
 import com.example.ui.surveytools.ShapeToolsScreen
 import com.example.ui.surveytools.SurveyToolCategory
 import com.example.ui.surveytools.SurveyToolId
+import com.example.ui.surveytools.TrackingToolsScreen
 import com.example.ui.theme.PantographTheme
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SurveyNavy
@@ -96,13 +97,16 @@ class MainActivity : ComponentActivity() {
                         )
                         AppDestination.SURVEY_TOOL -> {
                             val tool = SurveyToolId.fromId(activeSurveyToolId) ?: SurveyToolId.QUAD
-                            if (tool.category == SurveyToolCategory.SHAPE_AREA) {
-                                ShapeToolsScreen(
+                            when (tool.category) {
+                                SurveyToolCategory.SHAPE_AREA -> ShapeToolsScreen(
                                     tool = tool,
                                     onBack = { currentDestination = AppDestination.HUB },
                                 )
-                            } else {
-                                DivisionToolsScreen(
+                                SurveyToolCategory.LAND_DIVISION -> DivisionToolsScreen(
+                                    tool = tool,
+                                    onBack = { currentDestination = AppDestination.HUB },
+                                )
+                                SurveyToolCategory.SURVEY_TRACKING -> TrackingToolsScreen(
                                     tool = tool,
                                     onBack = { currentDestination = AppDestination.HUB },
                                 )

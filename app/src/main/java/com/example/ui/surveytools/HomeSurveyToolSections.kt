@@ -8,9 +8,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -118,6 +120,18 @@ fun HomeSurveyToolSections(
                 onTogglePin = { id -> pinnedIds = repo.togglePin(id) },
             )
         }
+
+        // Survey & Tracking Tools (8 tools) — 2×4 equal-height isometric grid at the very bottom
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionHeaderRow(title = "জরিপ ও ট্র্যাকিং টুলস", badge = "৮টি টুল")
+            ToolGrid(
+                tools = SurveyToolId.trackingTools,
+                columns = if (isWide) 4 else 2,
+                pinnedIds = pinnedIds,
+                onOpenTool = onOpenTool,
+                onTogglePin = { id -> pinnedIds = repo.togglePin(id) },
+            )
+        }
     }
 }
 
@@ -161,7 +175,7 @@ private fun ToolGrid(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         tools.chunked(columns).forEach { rowTools ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 rowTools.forEach { tool ->
@@ -170,7 +184,7 @@ private fun ToolGrid(
                         isPinned = tool.id in pinnedIds,
                         onClick = { onOpenTool(tool) },
                         onTogglePin = { onTogglePin(tool.id) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
                 repeat(columns - rowTools.size) {
@@ -224,9 +238,10 @@ private fun IsometricSurveyToolCard(
                 Text(
                     text = tool.titleBn,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     color = SurveyNavy,
-                    maxLines = 1,
+                    maxLines = 2,
+                    lineHeight = 18.sp,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -237,6 +252,31 @@ private fun IsometricSurveyToolCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+
+            // Optional top-left NEW / HOT badge
+            tool.badgeBn?.let { badge ->
+                val isHot = badge.equals("HOT", ignoreCase = true)
+                val bg = if (isHot) Color(0xFFFFF3E0) else MapGreenSoftBg
+                val fg = if (isHot) Color(0xFFD84315) else MapGreen
+                val bd = if (isHot) Color(0xFFFFB74D) else MapGreen.copy(alpha = 0.45f)
+                Surface(
+                    color = bg,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, bd),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 10.dp),
+                ) {
+                    Text(
+                        text = badge,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 0.4.sp,
+                        color = fg,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
             }
 
             // Top-right 48dp accessible circular pin button

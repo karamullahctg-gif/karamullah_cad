@@ -9,6 +9,7 @@ import java.util.UUID
 enum class SurveyToolCategory(val labelBn: String) {
     SHAPE_AREA("শেপ ও ক্ষেত্রফল"),
     LAND_DIVISION("জমি বন্টন"),
+    SURVEY_TRACKING("জরিপ ও ট্র্যাকিং টুলস"),
 }
 
 enum class SurveyToolId(
@@ -17,6 +18,7 @@ enum class SurveyToolId(
     val titleBn: String,
     val subtitleBn: String,
     val imageRes: Int,
+    val badgeBn: String? = null,
 ) {
     QUAD("quad", SurveyToolCategory.SHAPE_AREA, "চতুর্ভুজ", "৪-বাহু বিশিষ্ট জমি পরিমাপ", R.drawable.img_tool_quad),
     TRIANGLE("triangle", SurveyToolCategory.SHAPE_AREA, "ত্রিভুজ", "৩-বাহু বিশিষ্ট জমি পরিমাপ", R.drawable.img_tool_triangle),
@@ -27,11 +29,21 @@ enum class SurveyToolId(
     RATIO_DIV("ratio_div", SurveyToolCategory.LAND_DIVISION, "জমি বন্টন রেশিও", "আনুপাতিক জমি বন্টন", R.drawable.img_tool_ratio_div),
     SHARE_DIV("share_div", SurveyToolCategory.LAND_DIVISION, "বন্টন", "অংশ অনুযায়ী জমি ভাগ করুন", R.drawable.img_tool_share_div),
     ROAD_DIV("road_div", SurveyToolCategory.LAND_DIVISION, "রাস্তা ভিত্তিক বন্টন", "রাস্তা ধরে অংশ ভাগ করুন", R.drawable.img_tool_road_div),
-    KHATA_DIV("khata_div", SurveyToolCategory.LAND_DIVISION, "খতিয়ান ও জমি বন্টন", "খতিয়ান, দাগ ও হিস্যা বন্টন", R.drawable.img_tool_khata_div);
+    KHATA_DIV("khata_div", SurveyToolCategory.LAND_DIVISION, "খতিয়ান ও জমি বন্টন", "খতিয়ান, দাগ ও হিস্যা বন্টন", R.drawable.img_tool_khata_div),
+
+    SAT_LINE_MAP("sat_line_map", SurveyToolCategory.SURVEY_TRACKING, "স্যাটেলাইট লাইন ম্যাপ", "সীমানা রেখার সম্পূর্ণ মানচিত্র", R.drawable.img_tool_sat_line_map),
+    ANA_GONDA("ana_gonda", SurveyToolCategory.SURVEY_TRACKING, "আনা-গণ্ডা ক্যালকুলেটর", "আনা-গণ্ডা অনুযায়ী জমি বণ্টন", R.drawable.img_tool_ana_gonda),
+    MUSLIM_FARAIZ("muslim_faraiz", SurveyToolCategory.SURVEY_TRACKING, "মুসলিম উত্তরাধিকার (ফারায়েজ)", "হানাফি ফারায়েজ ও ১৯৬১ ধারা ৪ অনুযায়ী বণ্টন", R.drawable.img_tool_muslim_faraiz, badgeBn = "NEW"),
+    HINDU_DAYABHAG("hindu_dayabhag", SurveyToolCategory.SURVEY_TRACKING, "হিন্দু উত্তরাধিকার (দায়ভাগ)", "বাংলাদেশ দায়ভাগ, ১৯৩৭ আইন ও স্ত্রীধন", R.drawable.img_tool_hindu_dayabhag, badgeBn = "NEW"),
+    SLOPE_ELEVATION("slope_elev", SurveyToolCategory.SURVEY_TRACKING, "স্লোপ / উচ্চতা", "ভূমির ঢাল ও উচ্চতা পরিমাপ", R.drawable.img_tool_slope_elev),
+    LAND_SURVEY("land_survey", SurveyToolCategory.SURVEY_TRACKING, "ল্যান্ড সার্ভে", "সম্পূর্ণ জমি জরিপ পরিচালনা", R.drawable.img_tool_land_survey),
+    CS_BS_TRACKER("cs_bs_tracker", SurveyToolCategory.SURVEY_TRACKING, "CS-BS ট্র্যাকার", "দাগ নম্বর মিলিয়ে ট্র্যাক করুন", R.drawable.img_tool_cs_bs_tracker),
+    TOTAL_STATION_CAD("total_station_cad", SurveyToolCategory.SURVEY_TRACKING, "টোটাল স্টেশন ও অটো CAD", "মেশিনের কো-অর্ডিনেট ও অটো নকশা এডিটর", R.drawable.img_tool_total_station, badgeBn = "HOT");
 
     companion object {
         val shapeTools: List<SurveyToolId> = entries.filter { it.category == SurveyToolCategory.SHAPE_AREA }
         val divisionTools: List<SurveyToolId> = entries.filter { it.category == SurveyToolCategory.LAND_DIVISION }
+        val trackingTools: List<SurveyToolId> = entries.filter { it.category == SurveyToolCategory.SURVEY_TRACKING }
         fun fromId(id: String?): SurveyToolId? = entries.firstOrNull { it.id == id }
     }
 }
