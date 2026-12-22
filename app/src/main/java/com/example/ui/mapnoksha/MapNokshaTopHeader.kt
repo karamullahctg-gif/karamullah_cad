@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,9 +64,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.toBengaliDigits
-import com.example.ui.theme.InfoBannerBg
-import com.example.ui.theme.InfoBannerBorder
-import com.example.ui.theme.InfoBannerText
 import com.example.ui.theme.MapGreen
 import com.example.ui.theme.MutedText
 import com.example.ui.theme.PureWhite
@@ -182,6 +180,8 @@ internal fun MapNokshaTopHeader(
                     DropdownMenu(
                         expanded = state.showOverflowMenu,
                         onDismissRequest = { vm.setShowOverflowMenu(false) },
+                        containerColor = PureWhite,
+                        shape = RoundedCornerShape(16.dp),
                     ) {
                         DropdownMenuItem(
                             text = { Text("প্লট প্ল্যানিং স্টুডিও (সরাসরি)", color = Color(0xFFD96400), fontWeight = FontWeight.Bold) },
@@ -192,7 +192,7 @@ internal fun MapNokshaTopHeader(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("গুগল ম্যাপ / KML / KMZ এক্সপোর্ট", color = SurveyNavy, fontWeight = FontWeight.SemiBold) },
+                            text = { Text("এক্সপোর্ট (KMZ / KML / PDF)", color = SurveyNavy, fontWeight = FontWeight.SemiBold) },
                             leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, tint = SurveyNavy) },
                             onClick = { vm.setShowExportSheet(true) },
                         )
@@ -201,6 +201,7 @@ internal fun MapNokshaTopHeader(
                             leadingIcon = { Icon(Icons.Filled.UploadFile, contentDescription = null, tint = MapGreen) },
                             onClick = { vm.setShowSourceDialog(true) },
                         )
+                        HorizontalDivider(color = SubtleBorder, modifier = Modifier.padding(vertical = 4.dp))
                         DropdownMenuItem(
                             text = { Text(if (state.isFullScreenControls) "মেনু ও এডিট চালু করুন" else "ফুল-স্ক্রিন (মেনু লুকান)") },
                             leadingIcon = { Icon(Icons.Filled.Fullscreen, contentDescription = null) },
@@ -219,6 +220,7 @@ internal fun MapNokshaTopHeader(
                                 onClick = vm::toggleAdjustButtonHidden,
                             )
                         }
+                        HorizontalDivider(color = SubtleBorder, modifier = Modifier.padding(vertical = 4.dp))
                         DropdownMenuItem(
                             text = { Text("ব্যবহার সহায়িকা") },
                             leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null) },
@@ -312,7 +314,7 @@ internal fun MapNokshaTopHeader(
                                                 text = mode.labelBn,
                                                 style = MaterialTheme.typography.labelLarge.copy(
                                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                    fontSize = 11.5.sp,
+                                                    fontSize = 12.sp,
                                                 ),
                                                 color = if (selected) SurveyNavy else MutedText,
                                                 maxLines = 1,
@@ -345,43 +347,6 @@ internal fun MapNokshaTopHeader(
                                     text = if (state.hasSheet) "বদলান" else "নকশা নিন",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
                                     color = SurveyNavy,
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        color = InfoBannerBg,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, InfoBannerBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(Icons.Filled.UploadFile, contentDescription = null, tint = InfoBannerText, modifier = Modifier.size(17.dp))
-                            Text(
-                                text = buildMapGuidanceText(state),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp, lineHeight = 16.5.sp, fontWeight = FontWeight.Medium),
-                                color = InfoBannerText,
-                                modifier = Modifier.weight(1f),
-                            )
-                            val activeCount = if (state.step == MapNokshaStep.SHEET) state.sheetPoints.size else state.mapPoints.size
-                            Surface(
-                                color = PureWhite,
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(1.dp, InfoBannerBorder),
-                            ) {
-                                Text(
-                                    text = "${toBengaliDigits(activeCount)}/${toBengaliDigits(state.requiredPoints)}",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.5.sp,
-                                    ),
-                                    color = if (activeCount >= state.requiredPoints) MapGreen else InfoBannerText,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                 )
                             }
                         }
@@ -425,11 +390,12 @@ internal fun MapStepTab(
     testTag: String,
     modifier: Modifier = Modifier,
 ) {
-    val bg by animateColorAsState(if (selected) PureWhite else Color.Transparent, tween(150), label = "step_bg")
+    val bg by animateColorAsState(if (selected) SurveyNavy else Color.Transparent, tween(150), label = "step_bg")
+    val fg by animateColorAsState(if (selected) PureWhite else MutedText, tween(150), label = "step_fg")
     Surface(
         color = bg,
         shape = RoundedCornerShape(10.dp),
-        shadowElevation = if (selected) 2.dp else 0.dp,
+        shadowElevation = if (selected) 2.5.dp else 0.dp,
         modifier = modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).testTag(testTag),
     ) {
         Row(
@@ -437,34 +403,15 @@ internal fun MapStepTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = if (selected) SurveyNavy else MutedText, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
-                color = if (selected) SurveyNavy else MutedText,
+                color = fg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-internal fun buildMapGuidanceText(state: MapNokshaUiState): String {
-    val req = state.requiredPoints
-    return when {
-        !state.hasSheet -> "প্রথমে আপনার মৌজা নকশার ছবি বা PDF ফাইল নির্বাচন করুন"
-        state.step == MapNokshaStep.SHEET && state.sheetPoints.size < req ->
-            if (req == 1) "নকশা শিটে ১টি চেনা জায়গায় পয়েন্ট বসান"
-            else "নকশা শিটে ${toBengaliDigits(state.sheetPoints.size + 1)}নং পয়েন্ট বসান (মোট ${toBengaliDigits(req)}টি)"
-        state.step == MapNokshaStep.SHEET ->
-            "নকশা শিটের সব পয়েন্ট প্রস্তুত! এবার ② স্যাটেলাইট ম্যাপ ট্যাবে যান"
-        state.mapPoints.size < req ->
-            if (req == 1) "ম্যাপে ঠিক ওই একই জায়গায় ১টি পয়েন্ট বসান"
-            else "স্যাটেলাইট ম্যাপে একই জায়গার ${toBengaliDigits(state.mapPoints.size + 1)}নং পয়েন্ট বসান"
-        req == 1 ->
-            "১ পয়েন্টে বসেছে — ‘এডজাস্ট’ দিয়ে ঘুরিয়ে/ছোট-বড় করে মিলিয়ে নিন"
-        else ->
-            "নকশা ম্যাপে বসে গেছে — ‘মাপুন’ বাটনে চাপ দিয়ে দাগ পরিমাপ করুন"
     }
 }

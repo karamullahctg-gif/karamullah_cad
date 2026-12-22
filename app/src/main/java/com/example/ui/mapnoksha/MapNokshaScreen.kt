@@ -415,6 +415,10 @@ fun MapNokshaScreen(
                     }
                 }
 
+                if (!isMeasureMode && state.showCrosshair && (state.step == MapNokshaStep.MAP || state.hasSheet)) {
+                    SurveyCrosshairReticle(modifier = Modifier.fillMaxSize())
+                }
+
                 MapRightFloatingControls(
                     state = state,
                     isMeasureMode = isMeasureMode,
@@ -427,10 +431,6 @@ fun MapNokshaScreen(
                     onOpenPlanning = onOpenPlanning,
                     modifier = Modifier.align(Alignment.TopEnd),
                 )
-
-                if (!isMeasureMode && state.showCrosshair && (state.step == MapNokshaStep.MAP || state.hasSheet)) {
-                    SurveyCrosshairReticle(modifier = Modifier.fillMaxSize())
-                }
 
                 if (!isMeasureMode && state.hasSheet && !isKeyboardOpen) {
                     if (state.step == MapNokshaStep.SHEET && !state.isFullScreenControls) {
@@ -449,7 +449,7 @@ fun MapNokshaScreen(
                                 else vm.selectStep(MapNokshaStep.MAP)
                             },
                             testTag = "sheet_pin_cta",
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
                         )
                     } else if (state.step == MapNokshaStep.MAP) {
                         val count = state.mapPoints.size
@@ -465,7 +465,7 @@ fun MapNokshaScreen(
                                     vm.pinMapPoint(gp)
                                 },
                                 testTag = "map_pin_cta",
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
                             )
                         } else if (count >= req && state.isGeoReferenced) {
                             if (state.showAdjustPanel) {

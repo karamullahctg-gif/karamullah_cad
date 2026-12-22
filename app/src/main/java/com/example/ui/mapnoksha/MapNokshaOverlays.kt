@@ -384,8 +384,8 @@ internal fun MapRightFloatingControls(
             Surface(
                 color = Color(0xFFFF7A00),
                 shape = RoundedCornerShape(14.dp),
-                shadowElevation = 5.dp,
-                border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.65f)),
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.2.dp, PureWhite.copy(alpha = 0.78f)),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(14.dp))
@@ -393,7 +393,7 @@ internal fun MapRightFloatingControls(
                     .testTag("map_right_planning_button"),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -401,11 +401,15 @@ internal fun MapRightFloatingControls(
                         imageVector = Icons.Filled.Architecture,
                         contentDescription = "প্লট প্ল্যানিং স্টুডিও",
                         tint = PureWhite,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = "প্ল্যানিং",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.5.sp),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.1.sp,
+                        ),
                         color = PureWhite,
                         maxLines = 1,
                     )
@@ -421,17 +425,21 @@ internal fun SquareFloatingControl(
     contentDescription: String,
     onClick: () -> Unit,
     testTag: String,
-    containerColor: Color = PureWhite.copy(alpha = 0.94f),
+    containerColor: Color = PureWhite.copy(alpha = 0.96f),
     iconTint: Color = SurveyNavy,
 ) {
     Surface(
         color = containerColor,
         shape = RoundedCornerShape(14.dp),
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, SubtleBorder),
-        modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).testTag(testTag),
+        shadowElevation = 5.dp,
+        border = BorderStroke(1.dp, if (containerColor == SurveyNavy) PureWhite.copy(alpha = 0.35f) else SubtleBorder),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(12.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(46.dp)) {
             Icon(imageVector = icon, contentDescription = contentDescription, tint = iconTint, modifier = Modifier.size(21.dp))
         }
     }
@@ -471,16 +479,26 @@ internal fun FloatingPinCta(
     Surface(
         color = color,
         shape = RoundedCornerShape(50),
-        shadowElevation = 6.dp,
-        modifier = modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(50)).clickable(onClick = onClick).testTag(testTag),
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.2.dp, PureWhite.copy(alpha = 0.55f)),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = PureWhite, modifier = Modifier.size(19.dp))
-            Text(label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp), color = PureWhite, maxLines = 1)
+            Icon(imageVector = icon, contentDescription = null, tint = PureWhite, modifier = Modifier.size(20.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 14.5.sp),
+                color = PureWhite,
+                maxLines = 1,
+            )
         }
     }
 }
