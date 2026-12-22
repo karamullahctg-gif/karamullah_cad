@@ -269,6 +269,7 @@ internal fun AutoDagScaleSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        Text("দূরত্ব:", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = BodyInk)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Surface(
                                 color = PureWhite,

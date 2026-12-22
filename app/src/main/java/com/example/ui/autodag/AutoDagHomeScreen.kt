@@ -1,6 +1,7 @@
 package com.example.ui.autodag
 
 import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +98,7 @@ internal fun AutoDagHomeScreen(
     onOpenGuide: () -> Unit,
 ) {
     BackHandler(onBack = onBackToHub)
+    val context = LocalContext.current
 
     val filteredHistory = remember(state.historyEntries, state.historySearchQuery) {
         val q = state.historySearchQuery.trim().lowercase()
@@ -194,22 +196,15 @@ internal fun AutoDagHomeScreen(
                     )
                 }
                 IconButton(
-                    onClick = onRefreshHistory,
+                    onClick = {
+                        onRefreshHistory()
+                        Toast.makeText(context, "হিস্ট্রি হালনাগাদ হয়েছে", Toast.LENGTH_SHORT).show()
+                    },
                     modifier = Modifier.testTag("autodag_refresh_history"),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Refresh,
                         contentDescription = "হিস্ট্রি রিফ্রেশ",
-                        tint = PureWhite,
-                    )
-                }
-                IconButton(
-                    onClick = onBackToHub,
-                    modifier = Modifier.testTag("autodag_home_icon_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Home,
-                        contentDescription = "হোম ড্যাশবোর্ড",
                         tint = PureWhite,
                     )
                 }
@@ -425,7 +420,7 @@ internal fun AutoDagHomeScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${AutoDagFormatter.formatNumber(state.plots.size)}টি দাগ • মোট ${AutoDagFormatter.formatDecimal(state.totalDecimal)} শতক",
+                                    text = "${AutoDagFormatter.formatNumber(state.plots.size)}টি দাগ • মোট ${AutoDagFormatter.formatArea(state.totalSqFeet, state.displaySettings.areaUnit)}",
                                     color = MutedText,
                                     fontSize = 12.sp,
                                 )
@@ -582,6 +577,7 @@ internal fun AutoDagHomeScreen(
                 items(filteredHistory, key = { it.id }) { entry ->
                     AutoDagHistoryCard(
                         entry = entry,
+                        areaUnit = state.displaySettings.areaUnit,
                         onOpen = { onOpenHistory(entry) },
                         onDelete = { onDeleteHistory(entry.id) },
                     )
@@ -596,6 +592,7 @@ internal fun AutoDagHomeScreen(
 @Composable
 private fun AutoDagHistoryCard(
     entry: AutoDagHistoryEntry,
+    areaUnit: AutoDagAreaUnit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -652,7 +649,7 @@ private fun AutoDagHistoryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${AutoDagFormatter.formatNumber(entry.plotCount)}টি দাগ • ${AutoDagFormatter.formatDecimal(entry.totalDecimal)} শতক • $dateLabel",
+                    text = "${AutoDagFormatter.formatNumber(entry.plotCount)}টি দাগ • ${AutoDagFormatter.formatArea(entry.totalDecimal * 435.6, areaUnit)} • $dateLabel",
                     fontSize = 11.sp,
                     color = MapGreen,
                     fontWeight = FontWeight.SemiBold,

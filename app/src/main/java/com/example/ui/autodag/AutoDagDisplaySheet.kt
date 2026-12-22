@@ -124,7 +124,7 @@ internal fun AutoDagDisplaySheet(
 
             // Slider 1: Text Size
             SliderPresetCard(
-                title = "লেখার সাইজ (Text Size)",
+                title = "লেখার সাইজ",
                 valueLabel = "${AutoDagFormatter.formatNumber(settings.textSizePercent.toInt())}%",
                 value = settings.textSizePercent,
                 valueRange = 60f..180f,
@@ -135,7 +135,7 @@ internal fun AutoDagDisplaySheet(
 
             // Slider 2: Line Width
             SliderPresetCard(
-                title = "দাগের পুরুত্ব (Line Width)",
+                title = "দাগের পুরুত্ব",
                 valueLabel = "${AutoDagFormatter.formatNumber(settings.lineWidthPercent.toInt())}%",
                 value = settings.lineWidthPercent,
                 valueRange = 40f..220f,
@@ -146,7 +146,7 @@ internal fun AutoDagDisplaySheet(
 
             // Slider 3: Fill Alpha
             SliderPresetCard(
-                title = "ভেতরের রঙের স্বচ্ছতা (Fill)",
+                title = "ভেতরের রঙের স্বচ্ছতা",
                 valueLabel = "${AutoDagFormatter.formatNumber(settings.fillAlphaPercent.toInt())}%",
                 value = settings.fillAlphaPercent,
                 valueRange = 0f..65f,
@@ -230,7 +230,7 @@ internal fun AutoDagDisplaySheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                    SettingSwitchRow("ভাঙা আইল জোড়া (Gap Seal)", settings.sealSmallGaps) { v ->
+                    SettingSwitchRow("ভাঙা আইল জোড়া লাগান", settings.sealSmallGaps) { v ->
                         onUpdate { it.copy(sealSmallGaps = v) }
                     }
                     SettingSwitchRow("বাহুর মাপ দেখান", settings.showEdgeLengths) { v ->

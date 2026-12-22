@@ -104,7 +104,7 @@ internal fun AutoDagBorderSheet(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("বর্ডার থ্রেশহোল্ড (Threshold)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = BodyInk)
+                        Text("বর্ডার থ্রেশহোল্ড", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = BodyInk)
                         Surface(color = MapPurpleSoftBg, shape = RoundedCornerShape(50)) {
                             Text(
                                 AutoDagFormatter.formatNumber(threshold),
@@ -133,8 +133,8 @@ internal fun AutoDagBorderSheet(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("দাগের পেইন্ট রঙ নির্বাচন করুন", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = BodyInk)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     AUTO_DAG_PLOT_COLORS.forEach { argb ->
@@ -142,18 +142,24 @@ internal fun AutoDagBorderSheet(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(40.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(argb))
-                                .then(
-                                    if (selected) Modifier.border(3.dp, SurveyNavy, CircleShape)
-                                    else Modifier.border(1.dp, Color.White, CircleShape)
-                                )
                                 .clickable { onSelectColor(argb) },
                         ) {
-                            if (selected) {
-                                Icon(Icons.Filled.Check, contentDescription = "নির্বাচিত", tint = PureWhite, modifier = Modifier.size(18.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb))
+                                    .then(
+                                        if (selected) Modifier.border(3.dp, SurveyNavy, CircleShape)
+                                        else Modifier.border(1.dp, Color.White, CircleShape)
+                                    ),
+                            ) {
+                                if (selected) {
+                                    Icon(Icons.Filled.Check, contentDescription = "নির্বাচিত", tint = PureWhite, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }

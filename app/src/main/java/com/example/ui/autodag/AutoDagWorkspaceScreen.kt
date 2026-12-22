@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
@@ -284,10 +286,16 @@ fun AutoDagScreen(
                     }
 
                     // Right-side vertical floating shortcut buttons
+                    val hasBottomBar = state.activeTool == AutoDagToolMode.MANUAL_DRAW || state.selectedPlot != null
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(end = 10.dp),
+                            .padding(
+                                top = 62.dp,
+                                bottom = if (hasBottomBar) 124.dp else 16.dp,
+                                end = 10.dp,
+                            )
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {

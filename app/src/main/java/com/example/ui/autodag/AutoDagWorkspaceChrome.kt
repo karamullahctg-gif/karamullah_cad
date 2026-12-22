@@ -124,9 +124,20 @@ internal fun AutoDagTopHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Surface(color = MapGreen, shape = RoundedCornerShape(50)) {
+                    val isManualCalibrated = kotlin.math.abs(state.pxPerChain - state.baselinePxPerChain) > 0.5f
+                    val badgeText = when {
+                        state.isScaleAutoFromPdf -> "PDF অটো"
+                        isManualCalibrated -> "ক্যালিব্রেটেড"
+                        else -> "ম্যানুয়াল"
+                    }
+                    val badgeColor = when {
+                        state.isScaleAutoFromPdf -> MapGreen
+                        isManualCalibrated -> MapBlue
+                        else -> Color(0xFFD97706)
+                    }
+                    Surface(color = badgeColor, shape = RoundedCornerShape(50)) {
                         Text(
-                            text = if (state.isScaleAutoFromPdf) "PDF অটো" else "Auto",
+                            text = badgeText,
                             color = PureWhite,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,

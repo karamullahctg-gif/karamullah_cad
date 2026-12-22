@@ -430,7 +430,17 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                 }
                 val hit = AutoDagGeometryHelper.findPlotContaining(state.plots, imageX, imageY)
                 if (hit != null) {
-                    _uiState.update { it.copy(selectedPlotId = hit.id) }
+                    val alreadyCurrent = hit.id == state.selectedPlotId
+                    _uiState.update {
+                        it.copy(
+                            selectedPlotId = hit.id,
+                            statusMessage = if (alreadyCurrent) {
+                                "‘${hit.label}’ আগেই সিলেক্টেড আছে"
+                            } else {
+                                "‘${hit.label}’ আগেই যুক্ত আছে (২য় বার যোগ হবে না)"
+                            },
+                        )
+                    }
                     return
                 }
                 runAutoFill(imageX, imageY)
@@ -457,6 +467,17 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             }
             when (result) {
                 is AutoDagFloodFillEngine.FillResult.Success -> {
+                    val duplicate = AutoDagGeometryHelper.findOverlappingPlot(_uiState.value.plots, result.polygon)
+                    if (duplicate != null) {
+                        _uiState.update {
+                            it.copy(
+                                isProcessingFill = false,
+                                selectedPlotId = duplicate.id,
+                                statusMessage = "এই দাগটি আগেই ‘${duplicate.label}’ হিসেবে যুক্ত আছে (২য় বার সিলেক্ট করা হয়নি)",
+                            )
+                        }
+                        return@launch
+                    }
                     pushUndoSnapshot()
                     val num = _uiState.value.nextPlotNumber
                     val color = AUTO_DAG_PLOT_COLORS[_uiState.value.plots.size % AUTO_DAG_PLOT_COLORS.size]

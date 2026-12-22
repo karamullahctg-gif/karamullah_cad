@@ -211,7 +211,7 @@ internal fun AutoDagFilterSheet(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("উজ্জ্বলতা (Brightness)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BodyInk)
+                        Text("উজ্জ্বলতা", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BodyInk)
                         Text(AutoDagFormatter.formatNumber(brightness.toInt()), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurveyNavy)
                     }
                     Slider(
@@ -221,7 +221,7 @@ internal fun AutoDagFilterSheet(
                         colors = SliderDefaults.colors(thumbColor = MapBlue, activeTrackColor = MapBlue),
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("কন্ট্রাস্ট (Contrast)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BodyInk)
+                        Text("কন্ট্রাস্ট", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BodyInk)
                         Text("${AutoDagFormatter.formatPx(contrast, 2)}x", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurveyNavy)
                     }
                     Slider(

@@ -133,8 +133,45 @@ internal fun AutoDagPrintStudioScreen(
     var previewPdfFile by remember { mutableStateOf<File?>(null) }
     var isRenderingPreview by remember { mutableStateOf(false) }
 
-    // Regenerate multi-page PDF preview when entering Tab 1 or changing key settings
-    LaunchedEffect(ps.activeTab, ps.template, ps.pageSize, state.plots.size, ps.showDiagonals, ps.showSignatures, ps.cropZoom, ps.cropToPlots) {
+    // Regenerate multi-page PDF preview when entering Tab 1 or changing any print/metadata setting
+    LaunchedEffect(
+        ps.activeTab,
+        ps.template,
+        ps.pageSize,
+        ps.institutionName,
+        ps.reportTitle,
+        ps.jlNo,
+        ps.khatianNo,
+        ps.upazilaDistrict,
+        ps.surveyorName,
+        ps.reportNote,
+        ps.showNorthArrow,
+        ps.showScaleBar,
+        ps.showScaleGrid,
+        ps.showLegendTable,
+        ps.showMiniTable,
+        ps.showDiagonals,
+        ps.showHaloOutline,
+        ps.showEdgeLengths,
+        ps.showPlotLabels,
+        ps.showCornerDots,
+        ps.showCadRulerBorder,
+        ps.showSignatures,
+        ps.textSizePercent,
+        ps.lineWidthPercent,
+        ps.fillAlphaPercent,
+        ps.cropToPlots,
+        ps.cropZoom,
+        ps.cropCenterXNorm,
+        ps.cropCenterYNorm,
+        state.sessionTitle,
+        state.mouzaName,
+        state.ownerName,
+        state.plots,
+        state.effectiveRfDenominator,
+        state.displaySettings.areaUnit,
+        state.displaySettings.lengthUnit,
+    ) {
         if (ps.activeTab == 1 && state.sourceBitmap != null) {
             isRenderingPreview = true
             runCatching {
@@ -516,6 +553,28 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
         if (tpl.isDoubleFrame) {
             drawRect(tpl.accentColor, Offset(m + innerOff, m + innerOff), Size(size.width - (m + innerOff) * 2, size.height - (m + innerOff) * 2), style = Stroke(2f * s))
         }
+        if (ps.showCadRulerBorder) {
+            val tickStep = 55f * s
+            val tickMajor = 10f * s
+            val tickMinor = 5f * s
+            val left = m; val right = size.width - m; val top = m; val bottom = size.height - m
+            var tx = left + tickStep
+            var idx = 1
+            while (tx < right - 10f * s) {
+                val len = if (idx % 2 == 0) tickMajor else tickMinor
+                drawLine(tpl.borderColor, Offset(tx, top), Offset(tx, top + len), 1.5f * s)
+                drawLine(tpl.borderColor, Offset(tx, bottom), Offset(tx, bottom - len), 1.5f * s)
+                tx += tickStep; idx++
+            }
+            var ty = top + tickStep
+            idx = 1
+            while (ty < bottom - 10f * s) {
+                val len = if (idx % 2 == 0) tickMajor else tickMinor
+                drawLine(tpl.borderColor, Offset(left, ty), Offset(left + len, ty), 1.5f * s)
+                drawLine(tpl.borderColor, Offset(right, ty), Offset(right - len, ty), 1.5f * s)
+                ty += tickStep; idx++
+            }
+        }
 
         val tbL = m + innerOff; val tbT = m + innerOff; val tbW = size.width - tbL * 2
         val tbH = (if (isLand) 152f else 198f) * s
@@ -550,8 +609,9 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
 
         val mapL = tbL + 22f * s; val mapT = tbT + tbH + 18f * s; val mapW = tbW - 44f * s
         val legH = if (ps.showLegendTable && ps.showMiniTable && state.plots.isNotEmpty() && !isLand) 220f * s else 0f
+        val sigH = if (ps.showSignatures) 66f * s else 0f
         val footH = 62f * s
-        val mapH = (size.height - tbL - footH - legH - mapT - 16f * s).coerceAtLeast(60f)
+        val mapH = (size.height - tbL - footH - sigH - legH - mapT - 16f * s).coerceAtLeast(60f)
 
         if (bmp != null && imageBitmap != null) {
             val crop = AutoDagCadPdfExporter.computeCropRect(state, bmp.width, bmp.height)
@@ -576,6 +636,11 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
                 val fpp = state.feetPerPx
                 val textFactor = ps.textSizePercent / 100f
                 val lineFactor = ps.lineWidthPercent / 100f
+                val haloPaint = android.graphics.Paint(labelPaint).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 3f * s
+                    color = android.graphics.Color.WHITE
+                }
                 state.plots.forEach { plot ->
                     if (plot.points.size < 3) return@forEach
                     val p = Path().apply {
@@ -592,13 +657,44 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
                             drawLine(tpl.accentColor, Offset(ox + (a.x - crop.left) * fit, oy + (a.y - crop.top) * fit), Offset(ox + (b.x - crop.left) * fit, oy + (b.y - crop.top) * fit), 2.2f * s * lineFactor, pathEffect = dash)
                         }
                     }
+                    if (ps.showEdgeLengths && dw > 110f) {
+                        val edgeLens = plot.edgeLengthsFeet(fpp)
+                        labelPaint.textSize = (15f * s * textFactor).coerceAtLeast(4.5f)
+                        haloPaint.textSize = labelPaint.textSize
+                        for (i in plot.points.indices) {
+                            val a = plot.points[i]; val b = plot.points[(i + 1) % plot.points.size]
+                            val mx = ox + ((a.x + b.x) * 0.5f - crop.left) * fit
+                            val my = oy + ((a.y + b.y) * 0.5f - crop.top) * fit
+                            val eTxt = AutoDagFormatter.formatLength(edgeLens.getOrElse(i) { 0.0 }, state.displaySettings.lengthUnit)
+                            if (ps.showHaloOutline) drawContext.canvas.nativeCanvas.drawText(eTxt, mx, my, haloPaint)
+                            labelPaint.color = plot.colorArgb
+                            drawContext.canvas.nativeCanvas.drawText(eTxt, mx, my, labelPaint)
+                        }
+                    }
+                    if (ps.showCornerDots) {
+                        plot.points.forEach { pt ->
+                            val cx = ox + (pt.x - crop.left) * fit
+                            val cy = oy + (pt.y - crop.top) * fit
+                            drawCircle(col, radius = (5.5f * s * lineFactor).coerceAtLeast(2f), center = Offset(cx, cy))
+                            drawCircle(Color.White, radius = (2.6f * s * lineFactor).coerceAtLeast(1f), center = Offset(cx, cy))
+                        }
+                    }
                     if (ps.showPlotLabels) {
                         val c = plot.centroid()
-                        labelPaint.color = plot.colorArgb; labelPaint.textSize = (21f * s * textFactor).coerceAtLeast(6f)
-                        drawContext.canvas.nativeCanvas.drawText(plot.label, ox + (c.x - crop.left) * fit, oy + (c.y - crop.top) * fit, labelPaint)
+                        val cx = ox + (c.x - crop.left) * fit
+                        val cy = oy + (c.y - crop.top) * fit
+                        labelPaint.textSize = (21f * s * textFactor).coerceAtLeast(6f)
+                        haloPaint.textSize = labelPaint.textSize
+                        if (ps.showHaloOutline) drawContext.canvas.nativeCanvas.drawText(plot.label, cx, cy, haloPaint)
+                        labelPaint.color = plot.colorArgb
+                        drawContext.canvas.nativeCanvas.drawText(plot.label, cx, cy, labelPaint)
                         if (dw > 90f) {
-                            labelPaint.color = tpl.primaryInt; labelPaint.textSize = (18f * s * textFactor).coerceAtLeast(5f)
-                            drawContext.canvas.nativeCanvas.drawText(AutoDagFormatter.formatArea(plot.areaSqFeet(fpp), state.displaySettings.areaUnit), ox + (c.x - crop.left) * fit, oy + (c.y - crop.top) * fit + 20f * s, labelPaint)
+                            val areaTxt = AutoDagFormatter.formatArea(plot.areaSqFeet(fpp), state.displaySettings.areaUnit)
+                            labelPaint.textSize = (18f * s * textFactor).coerceAtLeast(5f)
+                            haloPaint.textSize = labelPaint.textSize
+                            if (ps.showHaloOutline) drawContext.canvas.nativeCanvas.drawText(areaTxt, cx, cy + 20f * s, haloPaint)
+                            labelPaint.color = tpl.primaryInt
+                            drawContext.canvas.nativeCanvas.drawText(areaTxt, cx, cy + 20f * s, labelPaint)
                         }
                     }
                 }
@@ -625,6 +721,17 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
         }
 
         val footY = size.height - tbL - footH
+        if (ps.showSignatures) {
+            val lineY = footY - 30f * s
+            val sigW = (mapW * 0.28f).coerceAtLeast(40f)
+            drawLine(tpl.borderColor, Offset(mapL + 12f * s, lineY), Offset(mapL + 12f * s + sigW, lineY), 1.5f * s)
+            drawLine(tpl.borderColor, Offset(mapL + mapW - 12f * s - sigW, lineY), Offset(mapL + mapW - 12f * s, lineY), 1.5f * s)
+            labelPaint.color = android.graphics.Color.parseColor("#475569")
+            labelPaint.textSize = (14f * s).coerceAtLeast(4.5f)
+            val surveyorLbl = ps.surveyorName.ifBlank { "সার্ভেয়ারের স্বাক্ষর" }
+            drawContext.canvas.nativeCanvas.drawText(surveyorLbl, mapL + 12f * s + sigW * 0.5f, lineY + 18f * s, labelPaint)
+            drawContext.canvas.nativeCanvas.drawText("মালিক / সাক্ষীর স্বাক্ষর", mapL + mapW - 12f * s - sigW * 0.5f, lineY + 18f * s, labelPaint)
+        }
         drawRect(tpl.footerBgColor, Offset(tbL, footY), Size(tbW, footH))
         titlePaint.color = tpl.footerTextInt; titlePaint.textSize = (22f * s).coerceAtLeast(6f)
         drawContext.canvas.nativeCanvas.drawText(
