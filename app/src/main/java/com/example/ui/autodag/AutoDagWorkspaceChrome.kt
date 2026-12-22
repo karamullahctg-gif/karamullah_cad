@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
@@ -34,11 +35,17 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -62,6 +69,7 @@ import com.example.ui.theme.MapBlueSoftBg
 import com.example.ui.theme.MapGreen
 import com.example.ui.theme.MapGreenBorder
 import com.example.ui.theme.MapGreenSoftBg
+import com.example.ui.theme.MapRed
 import com.example.ui.theme.MutedText
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SubtleBorder
@@ -75,8 +83,11 @@ internal fun AutoDagTopHeader(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onOpenPlots: () -> Unit,
+    onToggleMenu: (Boolean) -> Unit,
     onSharePdf: () -> Unit,
+    onShareCsv: () -> Unit,
     onSave: () -> Unit,
+    onOpenGuide: () -> Unit,
     onReset: () -> Unit,
 ) {
     Surface(color = SurveyNavy, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
@@ -96,7 +107,7 @@ internal fun AutoDagTopHeader(
                     .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onOpenScale)
-                    .padding(horizontal = 2.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -106,13 +117,13 @@ internal fun AutoDagTopHeader(
                         text = "অটো দাগ",
                         color = PureWhite,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.5.sp,
+                        fontSize = 16.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Surface(color = MapGreen, shape = RoundedCornerShape(50)) {
                         Text(
-                            text = "Auto",
+                            text = if (state.isScaleAutoFromPdf) "PDF অটো" else "Auto",
                             color = PureWhite,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -124,7 +135,7 @@ internal fun AutoDagTopHeader(
                     Text(
                         text = state.scalePreset.labelBn,
                         color = PureWhite.copy(alpha = 0.85f),
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -153,14 +164,44 @@ internal fun AutoDagTopHeader(
             IconButton(onClick = onOpenPlots, modifier = Modifier.testTag("autodag_btn_plots_list")) {
                 Icon(Icons.Filled.Map, contentDescription = "দাগের তালিকা", tint = Color(0xFFFBBF24))
             }
-            IconButton(onClick = onSave, modifier = Modifier.testTag("autodag_btn_save")) {
-                Icon(Icons.Filled.BookmarkAdd, contentDescription = "সংরক্ষণ", tint = PureWhite)
-            }
-            IconButton(onClick = onSharePdf, modifier = Modifier.testTag("autodag_btn_share_pdf")) {
-                Icon(Icons.Filled.Share, contentDescription = "PDF শেয়ার", tint = PureWhite)
-            }
-            IconButton(onClick = onReset, modifier = Modifier.testTag("autodag_btn_reset")) {
-                Icon(Icons.Filled.DeleteOutline, contentDescription = "রিসেট", tint = Color(0xFFF87171))
+            Box {
+                IconButton(
+                    onClick = { onToggleMenu(true) },
+                    modifier = Modifier.testTag("autodag_btn_more_menu"),
+                ) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "আরো অপশন", tint = PureWhite)
+                }
+                DropdownMenu(
+                    expanded = state.showOverflowMenu,
+                    onDismissRequest = { onToggleMenu(false) },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("হিস্ট্রিতে সংরক্ষণ", fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Filled.BookmarkAdd, contentDescription = null, tint = SurveyNavy) },
+                        onClick = { onToggleMenu(false); onSave() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("উচ্চ রেজুলেশন PDF শেয়ার", fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = MapGreen) },
+                        onClick = { onToggleMenu(false); onSharePdf() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("CSV / এক্সেল রিপোর্ট শেয়ার", fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Filled.TableChart, contentDescription = null, tint = MapBlue) },
+                        onClick = { onToggleMenu(false); onShareCsv() },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("ব্যবহার নির্দেশিকা", fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = SurveyNavy) },
+                        onClick = { onToggleMenu(false); onOpenGuide() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("সব দাগ রিসেট", color = MapRed, fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = MapRed) },
+                        onClick = { onToggleMenu(false); onReset() },
+                    )
+                }
             }
         }
     }
@@ -258,10 +299,12 @@ internal fun FloatingCircleAction(
 internal fun AutoDagSelectedPlotBar(
     plot: AutoDagPlot,
     isAddVertexMode: Boolean,
+    isDeleteVertexMode: Boolean,
     onFocus: () -> Unit,
     onSendToPlanning: () -> Unit,
     onToggleDiagonals: () -> Unit,
     onToggleAddVertex: () -> Unit,
+    onToggleDeleteVertex: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -336,18 +379,12 @@ internal fun AutoDagSelectedPlotBar(
                 }
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "কোণার বিন্দু টেনে নিখুঁত করুন",
-                    fontSize = 11.sp,
-                    color = MutedText,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 Surface(
                     color = if (plot.showDiagonals) MapBlue else PureWhite,
                     shape = RoundedCornerShape(10.dp),
@@ -406,6 +443,35 @@ internal fun AutoDagSelectedPlotBar(
                         )
                     }
                 }
+                Surface(
+                    color = if (isDeleteVertexMode) MapRed else Color(0xFFFFEBEE),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MapRed.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onToggleDeleteVertex)
+                        .testTag("autodag_delete_vertex"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.RemoveCircleOutline,
+                            contentDescription = null,
+                            tint = if (isDeleteVertexMode) PureWhite else MapRed,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            "- বিন্দু বাদ",
+                            color = if (isDeleteVertexMode) PureWhite else MapRed,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                }
             }
         }
     }
@@ -450,14 +516,14 @@ internal fun AutoDagBottomSummaryBar(
                     Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = MutedText, modifier = Modifier.size(16.dp))
                 }
                 Text(
-                    text = "মোট: ${AutoDagFormatter.formatDecimal(state.totalDecimal)} শতক",
+                    text = "মোট: ${AutoDagFormatter.formatArea(state.totalSqFeet, state.displaySettings.areaUnit)}",
                     fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = SurveyNavy,
                 )
                 Text(
-                    text = "কাঠা: ${AutoDagFormatter.formatKatha(state.totalKatha)} • বর্গফুট: ${AutoDagFormatter.formatSqFt(state.totalSqFeet)}",
-                    fontSize = 11.sp,
+                    text = "শতক: ${AutoDagFormatter.formatDecimal(state.totalDecimal)} • কাঠা: ${AutoDagFormatter.formatKatha(state.totalKatha)} • বর্গফুট: ${AutoDagFormatter.formatSqFt(state.totalSqFeet)}",
+                    fontSize = 10.5.sp,
                     color = MutedText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

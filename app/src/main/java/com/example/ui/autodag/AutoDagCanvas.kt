@@ -314,7 +314,7 @@ internal fun AutoDagCanvas(
                         )
                         val diagFt = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) * fpp
                         drawHaloText(
-                            text = AutoDagFormatter.formatFeetInch(diagFt),
+                            text = AutoDagFormatter.formatLength(diagFt, ds.lengthUnit),
                             x = (ax + bx) * 0.5f,
                             y = (ay + by) * 0.5f - 4.dp.toPx(),
                             sizePx = 10.dp.toPx() * textFactor,
@@ -335,14 +335,14 @@ internal fun AutoDagCanvas(
                         val ay = a.y * scale + offsetY
                         val bx = b.x * scale + offsetX
                         val by = b.y * scale + offsetY
-                        if (hypot(bx - ax, by - ay) < 28.dp.toPx()) return@forEachIndexed
+                        if (hypot(bx - ax, by - ay) < 34.dp.toPx()) return@forEachIndexed
                         val mx = (ax + bx) * 0.5f
                         val my = (ay + by) * 0.5f
                         val angle = atan2((by - ay).toDouble(), (bx - ax).toDouble())
                         val nx = -sin(angle).toFloat() * 10.dp.toPx()
                         val ny = cos(angle).toFloat() * 10.dp.toPx()
                         drawHaloText(
-                            text = AutoDagFormatter.formatFeetInch(ft),
+                            text = AutoDagFormatter.formatLength(ft, ds.lengthUnit),
                             x = mx + nx,
                             y = my + ny + 3.dp.toPx(),
                             sizePx = 10.5.dp.toPx() * textFactor,
@@ -358,7 +358,7 @@ internal fun AutoDagCanvas(
                     val c = plot.centroid()
                     val cx = c.x * scale + offsetX
                     val cy = c.y * scale + offsetY
-                    val areaTxt = "${AutoDagFormatter.formatDecimal(plot.areaDecimal(fpp))} শতক"
+                    val areaTxt = AutoDagFormatter.formatArea(plot.areaSqFeet(fpp), ds.areaUnit)
                     drawHaloText(
                         text = plot.label,
                         x = cx,
@@ -379,14 +379,15 @@ internal fun AutoDagCanvas(
                     )
                 }
 
-                // Corner dots
+                // Corner dots (red halo when Delete Vertex mode is active)
                 if (ds.showCornerDots) {
-                    val outerR = if (isSelected) 6.5.dp.toPx() else 4.2.dp.toPx()
+                    val outerColor = if (isSelected && state.isDeleteVertexMode) Color(0xFFDC2626) else baseColor
+                    val outerR = if (isSelected) 7.dp.toPx() else 4.2.dp.toPx()
                     val innerR = if (isSelected) 4.2.dp.toPx() else 2.5.dp.toPx()
                     plot.points.forEach { pt ->
                         val sx = pt.x * scale + offsetX
                         val sy = pt.y * scale + offsetY
-                        drawCircle(baseColor, radius = outerR, center = Offset(sx, sy))
+                        drawCircle(outerColor, radius = outerR, center = Offset(sx, sy))
                         drawCircle(Color.White, radius = innerR, center = Offset(sx, sy))
                     }
                 }
@@ -405,7 +406,7 @@ internal fun AutoDagCanvas(
                     drawLine(tapeColor, Offset(ax, ay), Offset(bx, by), strokeWidth = 2.8.dp.toPx())
                     val segFt = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) * fpp
                     drawHaloText(
-                        text = AutoDagFormatter.formatFeetInch(segFt),
+                        text = AutoDagFormatter.formatLength(segFt, ds.lengthUnit),
                         x = (ax + bx) * 0.5f,
                         y = (ay + by) * 0.5f - 6.dp.toPx(),
                         sizePx = 11.dp.toPx() * textFactor,

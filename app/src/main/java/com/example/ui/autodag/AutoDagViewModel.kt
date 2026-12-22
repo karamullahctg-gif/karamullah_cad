@@ -19,13 +19,6 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.hypot
 
-private data class AutoDagSnapshot(
-    val plots: List<AutoDagPlot>,
-    val selectedPlotId: String?,
-    val nextPlotNumber: Int,
-    val tapePoints: List<PointFData>,
-)
-
 class AutoDagViewModel(application: Application) : AndroidViewModel(application) {
 
     private val historyRepo = AutoDagHistoryRepository(application)
@@ -114,6 +107,12 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                 undoStack.clear()
                 redoStack.clear()
                 val baseTitle = loaded.displayName.substringBeforeLast('.').ifBlank { "নকশা" }
+                val autoPdfScale = loaded.pdfPageWidthPt > 1f
+                val computedPxPerChain = AutoDagScalePreset.computePxPerChain(
+                    _uiState.value.scalePreset,
+                    loaded.pdfPageWidthPt,
+                    loaded.bitmap.width,
+                )
                 _uiState.update {
                     it.copy(
                         screenMode = AutoDagScreenMode.WORKSPACE,
@@ -129,6 +128,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         isPdfFile = loaded.isPdf,
                         pdfPageCount = loaded.pageCount,
                         pdfPageIndex = loaded.pageIndex,
+                        pdfPageWidthPt = loaded.pdfPageWidthPt,
+                        pdfPageHeightPt = loaded.pdfPageHeightPt,
+                        isScaleAutoFromPdf = autoPdfScale,
+                        pxPerChain = computedPxPerChain,
                         activeTool = AutoDagToolMode.AUTO_FILL,
                         filterPreset = AutoDagFilterPreset.NORMAL,
                         brightness = 0f,
@@ -136,14 +139,18 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         plots = emptyList(),
                         selectedPlotId = null,
                         isAddVertexMode = false,
+                        isDeleteVertexMode = false,
                         nextPlotNumber = 101,
                         tapePoints = emptyList(),
                         scaleLinePoints = emptyList(),
+                        pendingPageSwitchIndex = null,
                         canUndo = false,
                         canRedo = false,
                         isLoading = false,
                         fitCameraVersion = it.fitCameraVersion + 1,
-                        statusMessage = "‘${loaded.displayName}’ লোড হয়েছে—দাগের ভেতরে ট্যাপ করুন",
+                        statusMessage = if (autoPdfScale)
+                            "‘${loaded.displayName}’ লোড হয়েছে (আসল PDF স্কেল অটো-সেট)"
+                        else "‘${loaded.displayName}’ লোড হয়েছে—দাগের ভেতরে ট্যাপ করুন",
                     )
                 }
             }.onFailure { err ->
@@ -157,7 +164,25 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun loadPage(newPageIndex: Int) {
+    fun requestPageChange(newPageIndex: Int) {
+        val state = _uiState.value
+        if (newPageIndex !in 0 until state.pdfPageCount || newPageIndex == state.pdfPageIndex) return
+        if (state.plots.isNotEmpty() || state.tapePoints.isNotEmpty()) {
+            _uiState.update { it.copy(pendingPageSwitchIndex = newPageIndex) }
+        } else {
+            loadPage(newPageIndex, clearPlots = true)
+        }
+    }
+
+    fun confirmPendingPageSwitch() {
+        val target = _uiState.value.pendingPageSwitchIndex ?: return
+        _uiState.update { it.copy(pendingPageSwitchIndex = null) }
+        loadPage(target, clearPlots = true)
+    }
+
+    fun dismissPendingPageSwitch() = _uiState.update { it.copy(pendingPageSwitchIndex = null) }
+
+    fun loadPage(newPageIndex: Int, clearPlots: Boolean = false) {
         val state = _uiState.value
         val path = state.cachedSourcePath
         if (path.isBlank() || newPageIndex == state.pdfPageIndex) return
@@ -166,20 +191,30 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 withContext(Dispatchers.IO) {
                     AutoDagFileLoader.loadFromCachedFile(
-                        getApplication(),
-                        File(path),
-                        state.fileName,
-                        state.sourceMimeType,
-                        newPageIndex,
+                        getApplication(), File(path), state.fileName, state.sourceMimeType, newPageIndex
                     )
                 }
             }.onSuccess { loaded ->
+                val computed = if (loaded.pdfPageWidthPt > 1f) {
+                    AutoDagScalePreset.computePxPerChain(state.scalePreset, loaded.pdfPageWidthPt, loaded.bitmap.width)
+                } else state.pxPerChain
+                if (clearPlots) { undoStack.clear(); redoStack.clear() }
                 _uiState.update {
                     it.copy(
                         sourceBitmap = loaded.bitmap,
                         filteredBitmap = loaded.bitmap,
                         pdfPageIndex = loaded.pageIndex,
                         pdfPageCount = loaded.pageCount,
+                        pdfPageWidthPt = loaded.pdfPageWidthPt,
+                        pdfPageHeightPt = loaded.pdfPageHeightPt,
+                        isScaleAutoFromPdf = loaded.pdfPageWidthPt > 1f,
+                        pxPerChain = computed,
+                        plots = if (clearPlots) emptyList() else it.plots,
+                        selectedPlotId = if (clearPlots) null else it.selectedPlotId,
+                        tapePoints = if (clearPlots) emptyList() else it.tapePoints,
+                        scaleLinePoints = emptyList(),
+                        canUndo = if (clearPlots) false else it.canUndo,
+                        canRedo = if (clearPlots) false else it.canRedo,
                         isLoading = false,
                         fitCameraVersion = it.fitCameraVersion + 1,
                     )
@@ -202,19 +237,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 withContext(Dispatchers.IO) {
                     val loaded = AutoDagFileLoader.loadFromCachedFile(
-                        getApplication(),
-                        file,
-                        entry.sourceDisplayName,
-                        entry.sourceMimeType,
-                        0,
+                        getApplication(), file, entry.sourceDisplayName, entry.sourceMimeType, entry.pdfPageIndex
                     )
                     val preset = AutoDagFilterPreset.fromId(entry.filterPresetId)
-                    val filtered = AutoDagImageFilter.applyFilter(
-                        loaded.bitmap,
-                        preset,
-                        entry.brightness,
-                        entry.contrast,
-                    )
+                    val filtered = AutoDagImageFilter.applyFilter(loaded.bitmap, preset, entry.brightness, entry.contrast)
                     Triple(loaded, preset, filtered)
                 }
             }.onSuccess { (loaded, preset, filtered) ->
@@ -236,8 +262,11 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         isPdfFile = loaded.isPdf,
                         pdfPageCount = loaded.pageCount,
                         pdfPageIndex = loaded.pageIndex,
+                        pdfPageWidthPt = loaded.pdfPageWidthPt.takeIf { w -> w > 1f } ?: entry.pdfPageWidthPt,
+                        pdfPageHeightPt = loaded.pdfPageHeightPt.takeIf { h -> h > 1f } ?: entry.pdfPageHeightPt,
+                        isScaleAutoFromPdf = loaded.pdfPageWidthPt > 1f || entry.pdfPageWidthPt > 1f,
                         scalePreset = AutoDagScalePreset.fromInches(entry.scaleInchesPerMile),
-                        pxPerChain = entry.pxPerChain.coerceAtLeast(10f),
+                        pxPerChain = entry.pxPerChain.coerceAtLeast(8f),
                         borderThreshold = entry.borderThreshold.coerceIn(20, 235),
                         filterPreset = preset,
                         brightness = entry.brightness,
@@ -246,6 +275,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         selectedPlotId = entry.plots.firstOrNull()?.id,
                         nextPlotNumber = nextNum,
                         isAddVertexMode = false,
+                        isDeleteVertexMode = false,
                         tapePoints = emptyList(),
                         scaleLinePoints = emptyList(),
                         canUndo = false,
@@ -277,6 +307,9 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             sourceFilePath = state.cachedSourcePath,
             sourceDisplayName = state.fileName,
             sourceMimeType = state.sourceMimeType,
+            pdfPageIndex = state.pdfPageIndex,
+            pdfPageWidthPt = state.pdfPageWidthPt,
+            pdfPageHeightPt = state.pdfPageHeightPt,
             timestampMillis = System.currentTimeMillis(),
             scaleInchesPerMile = state.scalePreset.inchesPerMile,
             pxPerChain = state.pxPerChain,
@@ -306,6 +339,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 activeTool = mode,
                 isAddVertexMode = if (mode == AutoDagToolMode.AUTO_FILL) it.isAddVertexMode else false,
+                isDeleteVertexMode = if (mode == AutoDagToolMode.AUTO_FILL) it.isDeleteVertexMode else false,
                 scaleLinePoints = if (mode == AutoDagToolMode.SCALE_LINE) it.scaleLinePoints else emptyList(),
             )
         }
@@ -318,8 +352,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
 
         when (state.activeTool) {
             AutoDagToolMode.PAN -> {
-                // Allow tapping inside an existing plot to select it
-                val hit = findPlotContaining(state.plots, imageX, imageY)
+                val hit = AutoDagGeometryHelper.findPlotContaining(state.plots, imageX, imageY)
                 _uiState.update { it.copy(selectedPlotId = hit?.id) }
             }
             AutoDagToolMode.TAPE -> {
@@ -334,34 +367,42 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update {
                         it.copy(
                             scaleLinePoints = listOf(PointFData(imageX, imageY)),
-                            statusMessage = "এখন ২য় বিন্দুতে ট্যাপ করুন (১ চেইন / ১০০ লিঙ্ক)",
+                            statusMessage = "এখন ২য় বিন্দুতে ট্যাপ করুন (${AutoDagFormatter.formatNumber(state.calibrationDistance.toInt())} ${state.calibrationUnit.labelBn})",
                         )
                     }
                 } else {
                     val p1 = pts[0]
                     val p2 = PointFData(imageX, imageY)
                     val distPx = hypot(p2.x - p1.x, p2.y - p1.y)
+                    val knownFeet = (state.calibrationDistance * state.calibrationUnit.feetFactor).coerceAtLeast(1f)
                     if (distPx < 10f) {
                         _uiState.update { it.copy(statusMessage = "দুটি বিন্দু আরেকটু দূরে নির্বাচন করুন") }
                     } else {
+                        val pxPerChain = (distPx / knownFeet * 66f).coerceIn(8f, 2500f)
                         _uiState.update {
                             it.copy(
                                 scaleLinePoints = emptyList(),
-                                pxPerChain = distPx,
+                                pxPerChain = pxPerChain,
+                                isScaleAutoFromPdf = false,
                                 activeTool = AutoDagToolMode.AUTO_FILL,
-                                statusMessage = "স্কেল সেট হয়েছে: ১ চেইন = ${AutoDagFormatter.formatPx(distPx)} px",
+                                statusMessage = "স্কেল সেট হয়েছে: ১ চেইন = ${AutoDagFormatter.formatPx(pxPerChain)} px",
                             )
                         }
                     }
                 }
             }
             AutoDagToolMode.AUTO_FILL -> {
-                if (state.isAddVertexMode && state.selectedPlot != null) {
-                    insertVertexOnPlot(state.selectedPlot!!, PointFData(imageX, imageY))
+                val sel = state.selectedPlot
+                if (state.isDeleteVertexMode && sel != null) {
+                    val idx = AutoDagGeometryHelper.nearestVertexIndex(sel, PointFData(imageX, imageY))
+                    if (idx >= 0) deleteVertexAt(sel.id, idx)
                     return
                 }
-                // Check if user tapped an already detected plot to select it instead of duplicating
-                val hit = findPlotContaining(state.plots, imageX, imageY)
+                if (state.isAddVertexMode && sel != null) {
+                    insertVertexOnPlot(sel, PointFData(imageX, imageY))
+                    return
+                }
+                val hit = AutoDagGeometryHelper.findPlotContaining(state.plots, imageX, imageY)
                 if (hit != null) {
                     _uiState.update { it.copy(selectedPlotId = hit.id) }
                     return
@@ -385,6 +426,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                     tapY = imageY,
                     borderThreshold = state.borderThreshold,
                     isInvertedMode = state.filterPreset == AutoDagFilterPreset.NIGHT,
+                    sealSmallGaps = state.displaySettings.sealSmallGaps,
                 )
             }
             when (result) {
@@ -405,7 +447,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                             selectedPlotId = newPlot.id,
                             selectedColorArgb = color,
                             nextPlotNumber = num + 1,
-                            statusMessage = "${newPlot.label} (${AutoDagFormatter.formatDecimal(newPlot.areaDecimal(it.feetPerPx))} শতক)",
+                            statusMessage = "${newPlot.label} (${AutoDagFormatter.formatArea(newPlot.areaSqFeet(it.feetPerPx), it.displaySettings.areaUnit)})",
                         )
                     }
                 }
@@ -448,6 +490,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                 candidate = clamped,
                 otherVertices = others,
                 borderThreshold = state.borderThreshold,
+                isInvertedMode = state.filterPreset == AutoDagFilterPreset.NIGHT,
             ) ?: clamped
         } else {
             clamped
@@ -469,25 +512,44 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             val next = !it.isAddVertexMode
             it.copy(
                 isAddVertexMode = next,
+                isDeleteVertexMode = false,
                 activeTool = if (next) AutoDagToolMode.AUTO_FILL else it.activeTool,
                 statusMessage = if (next) "দাগের যেকোনো বাহুর কাছে ট্যাপ করে নতুন বিন্দু যোগ করুন" else null,
             )
         }
     }
 
+    fun toggleDeleteVertexMode() {
+        _uiState.update {
+            val next = !it.isDeleteVertexMode
+            it.copy(
+                isDeleteVertexMode = next,
+                isAddVertexMode = false,
+                activeTool = if (next) AutoDagToolMode.AUTO_FILL else it.activeTool,
+                statusMessage = if (next) "যে কোণার বিন্দুটি বাদ দিতে চান সেটিতে ট্যাপ করুন" else null,
+            )
+        }
+    }
+
+    fun deleteVertexAt(plotId: String, vertexIndex: Int) {
+        val plot = _uiState.value.plots.firstOrNull { it.id == plotId } ?: return
+        if (plot.points.size <= 3) {
+            _uiState.update { it.copy(statusMessage = "সর্বনিম্ন ৩টি কোণার বিন্দু থাকতে হবে") }
+            return
+        }
+        pushUndoSnapshot()
+        val updated = plot.points.toMutableList().apply { removeAt(vertexIndex) }
+        _uiState.update {
+            it.copy(
+                plots = it.plots.map { p -> if (p.id == plot.id) p.copy(points = updated) else p },
+                statusMessage = "কোণার বিন্দু বাদ দেওয়া হয়েছে",
+            )
+        }
+    }
+
     private fun insertVertexOnPlot(plot: AutoDagPlot, tap: PointFData) {
         if (plot.points.size < 3) return
-        var bestIdx = 0
-        var bestDist = Float.MAX_VALUE
-        for (i in plot.points.indices) {
-            val a = plot.points[i]
-            val b = plot.points[(i + 1) % plot.points.size]
-            val d = pointToSegmentDist(tap, a, b)
-            if (d < bestDist) {
-                bestDist = d
-                bestIdx = i + 1
-            }
-        }
+        val bestIdx = AutoDagGeometryHelper.nearestEdgeInsertIndex(plot, tap)
         pushUndoSnapshot()
         val updated = plot.points.toMutableList().apply { add(bestIdx, tap) }
         _uiState.update {
@@ -511,7 +573,9 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun clearSelectedPlot() = _uiState.update { it.copy(selectedPlotId = null, isAddVertexMode = false) }
+    fun clearSelectedPlot() = _uiState.update {
+        it.copy(selectedPlotId = null, isAddVertexMode = false, isDeleteVertexMode = false)
+    }
     fun selectPlot(plotId: String, focusCamera: Boolean = false) = _uiState.update {
         it.copy(
             selectedPlotId = plotId,
@@ -552,9 +616,12 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
         pushUndoSnapshot()
         _uiState.update {
             val remaining = it.plots.filterNot { p -> p.id == plotId }
+            val deletedSelected = it.selectedPlotId == plotId
             it.copy(
                 plots = remaining,
-                selectedPlotId = if (it.selectedPlotId == plotId) null else it.selectedPlotId,
+                selectedPlotId = if (deletedSelected) null else it.selectedPlotId,
+                isAddVertexMode = if (deletedSelected) false else it.isAddVertexMode,
+                isDeleteVertexMode = if (deletedSelected) false else it.isDeleteVertexMode,
             )
         }
     }
@@ -582,12 +649,26 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
 
     fun setScalePreset(preset: AutoDagScalePreset) {
         _uiState.update {
-            it.copy(scalePreset = preset, pxPerChain = preset.defaultPxPerChain)
+            val w = it.filteredBitmap?.width ?: it.sourceBitmap?.width ?: 0
+            val px = AutoDagScalePreset.computePxPerChain(preset, it.pdfPageWidthPt, w)
+            it.copy(
+                scalePreset = preset,
+                pxPerChain = px,
+                isScaleAutoFromPdf = it.pdfPageWidthPt > 1f,
+            )
         }
     }
 
     fun adjustPxPerChain(newVal: Float) {
-        _uiState.update { it.copy(pxPerChain = newVal.coerceIn(10f, 1200f)) }
+        _uiState.update { it.copy(pxPerChain = newVal.coerceIn(8f, 2500f), isScaleAutoFromPdf = false) }
+    }
+
+    fun setCalibrationDistance(distance: Float) {
+        _uiState.update { it.copy(calibrationDistance = distance.coerceIn(1f, 5000f)) }
+    }
+
+    fun setCalibrationUnit(unit: AutoDagCalibrationUnit) {
+        _uiState.update { it.copy(calibrationUnit = unit) }
     }
 
     fun setBorderThreshold(threshold: Int) {
@@ -656,8 +737,24 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun triggerExportCsv() {
+        val state = _uiState.value
+        if (state.plots.isEmpty()) {
+            _uiState.update { it.copy(statusMessage = "CSV শেয়ার করতে অন্তত ১টি দাগ চিহ্নিত করুন") }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                AutoDagExportHelper.shareCsv(getApplication(), state)
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = "CSV তৈরি করা যায়নি: ${err.message ?: ""}") }
+            }
+        }
+    }
+
     fun dismissPdfExportDialog() = _uiState.update { it.copy(lastPdfExport = null) }
     fun clearMessages() = _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
+    fun setShowOverflowMenu(show: Boolean) = _uiState.update { it.copy(showOverflowMenu = show) }
     fun setShowDisplaySheet(show: Boolean) = _uiState.update { it.copy(showDisplaySheet = show) }
     fun setShowFilterSheet(show: Boolean) = _uiState.update { it.copy(showFilterSheet = show) }
     fun setShowScaleSheet(show: Boolean) = _uiState.update { it.copy(showScaleSheet = show) }
@@ -667,30 +764,4 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     fun setShowSaveDialog(show: Boolean) = _uiState.update { it.copy(showSaveDialog = show) }
     fun setShowResetConfirm(show: Boolean) = _uiState.update { it.copy(showResetConfirm = show) }
     fun setShowGuideSheet(show: Boolean) = _uiState.update { it.copy(showGuideSheet = show) }
-
-    private fun findPlotContaining(plots: List<AutoDagPlot>, x: Float, y: Float): AutoDagPlot? =
-        plots.lastOrNull { plot ->
-            val pts = plot.points
-            if (pts.size < 3) return@lastOrNull false
-            var inside = false
-            var j = pts.lastIndex
-            for (i in pts.indices) {
-                val pi = pts[i]
-                val pj = pts[j]
-                val intersects = ((pi.y > y) != (pj.y > y)) &&
-                    (x < (pj.x - pi.x) * (y - pi.y) / ((pj.y - pi.y).takeIf { kotlin.math.abs(it) > 1e-5f } ?: 1e-5f) + pi.x)
-                if (intersects) inside = !inside
-                j = i
-            }
-            inside
-        }
-
-    private fun pointToSegmentDist(p: PointFData, a: PointFData, b: PointFData): Float {
-        val dx = b.x - a.x
-        val dy = b.y - a.y
-        val lenSq = dx * dx + dy * dy
-        if (lenSq < 1e-4f) return hypot(p.x - a.x, p.y - a.y)
-        val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq).coerceIn(0f, 1f)
-        return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
-    }
 }

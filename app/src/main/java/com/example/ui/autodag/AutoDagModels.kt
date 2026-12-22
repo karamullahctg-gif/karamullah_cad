@@ -8,6 +8,7 @@ import com.example.model.toBengaliDigits
 import com.example.ui.mapnoksha.GeoAreaCalculator
 import com.example.ui.mapnoksha.MeasuredPlot
 import org.osmdroid.util.GeoPoint
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.cos
@@ -46,6 +47,27 @@ enum class AutoDagFilterPreset(
     }
 }
 
+enum class AutoDagLengthUnit(val labelBn: String) {
+    FEET_INCH("ফুট' ইঞ্চি\""),
+    LINK_KORI("লিংক / কড়ি"),
+    METER("মিটার"),
+}
+
+enum class AutoDagAreaUnit(val labelBn: String, val sqFtDivisor: Double, val decimals: Int) {
+    DECIMAL("শতক", 435.6, 2),
+    KATHA("কাঠা", 720.0, 2),
+    BIGHA("বিঘা", 14400.0, 3),
+    ACRE("একর", 43560.0, 3),
+    SQ_FEET("বর্গফুট", 1.0, 1),
+    SQ_METER("বর্গমিটার", 10.7639104, 1),
+}
+
+enum class AutoDagCalibrationUnit(val labelBn: String, val feetFactor: Float) {
+    LINK("লিংক", 0.66f),
+    FEET("ফুট", 1.0f),
+    METER("মিটার", 3.28084f),
+}
+
 enum class AutoDagScalePreset(
     val inchesPerMile: Int,
     val rfDenominator: Int,
@@ -60,6 +82,23 @@ enum class AutoDagScalePreset(
     companion object {
         fun fromInches(inches: Int): AutoDagScalePreset =
             entries.firstOrNull { it.inchesPerMile == inches } ?: SCALE_16
+
+        /**
+         * Computes true pixels-per-chain (66 ft / 100 links) from PDF paper width in points.
+         * Falls back to preset default for non-PDF raster images.
+         */
+        fun computePxPerChain(
+            preset: AutoDagScalePreset,
+            pdfPageWidthPt: Float,
+            renderedWidthPx: Int,
+        ): Float {
+            if (pdfPageWidthPt <= 1f || renderedWidthPx <= 1) return preset.defaultPxPerChain
+            val paperInchesW = pdfPageWidthPt / 72.0
+            val sheetFeetW = paperInchesW * (5280.0 / preset.inchesPerMile.toDouble())
+            if (sheetFeetW <= 0.1) return preset.defaultPxPerChain
+            val pxPerFoot = renderedWidthPx.toDouble() / sheetFeetW
+            return (pxPerFoot * 66.0).toFloat().coerceIn(8f, 2500f)
+        }
     }
 }
 
@@ -85,6 +124,9 @@ data class AutoDagDisplaySettings(
     val showCornerDots: Boolean = true,
     val showMagnifier: Boolean = true,
     val enableMagneticSnap: Boolean = true,
+    val sealSmallGaps: Boolean = true,
+    val lengthUnit: AutoDagLengthUnit = AutoDagLengthUnit.FEET_INCH,
+    val areaUnit: AutoDagAreaUnit = AutoDagAreaUnit.DECIMAL,
 )
 
 data class AutoDagPlot(
@@ -194,6 +236,9 @@ data class AutoDagHistoryEntry(
     val sourceFilePath: String,
     val sourceDisplayName: String,
     val sourceMimeType: String,
+    val pdfPageIndex: Int = 0,
+    val pdfPageWidthPt: Float = 0f,
+    val pdfPageHeightPt: Float = 0f,
     val timestampMillis: Long,
     val scaleInchesPerMile: Int,
     val pxPerChain: Float,
@@ -220,9 +265,14 @@ data class AutoDagUiState(
     val isPdfFile: Boolean = false,
     val pdfPageCount: Int = 1,
     val pdfPageIndex: Int = 0,
+    val pdfPageWidthPt: Float = 0f,
+    val pdfPageHeightPt: Float = 0f,
+    val isScaleAutoFromPdf: Boolean = false,
     val activeTool: AutoDagToolMode = AutoDagToolMode.AUTO_FILL,
     val scalePreset: AutoDagScalePreset = AutoDagScalePreset.SCALE_16,
     val pxPerChain: Float = AutoDagScalePreset.SCALE_16.defaultPxPerChain,
+    val calibrationDistance: Float = 100f,
+    val calibrationUnit: AutoDagCalibrationUnit = AutoDagCalibrationUnit.LINK,
     val borderThreshold: Int = 125,
     val selectedColorArgb: Int = AUTO_DAG_PLOT_COLORS.first(),
     val filterPreset: AutoDagFilterPreset = AutoDagFilterPreset.NORMAL,
@@ -232,11 +282,14 @@ data class AutoDagUiState(
     val plots: List<AutoDagPlot> = emptyList(),
     val selectedPlotId: String? = null,
     val isAddVertexMode: Boolean = false,
+    val isDeleteVertexMode: Boolean = false,
     val nextPlotNumber: Int = 101,
     val tapePoints: List<PointFData> = emptyList(),
     val scaleLinePoints: List<PointFData> = emptyList(),
+    val pendingPageSwitchIndex: Int? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val showOverflowMenu: Boolean = false,
     val showDisplaySheet: Boolean = false,
     val showFilterSheet: Boolean = false,
     val showScaleSheet: Boolean = false,
@@ -298,14 +351,25 @@ object AutoDagFormatter {
         return "${toBengaliDigits(ft.toString())}' ${toBengaliDigits(inch.toString())}\""
     }
 
-    fun formatDecimal(value: Double): String = toBengaliDigits("%.2f".format(value))
+    fun formatLength(feet: Double, unit: AutoDagLengthUnit): String = when (unit) {
+        AutoDagLengthUnit.FEET_INCH -> formatFeetInch(feet)
+        AutoDagLengthUnit.LINK_KORI -> "${toBengaliDigits(String.format(Locale.US, "%.1f", feet / 0.66))} লি."
+        AutoDagLengthUnit.METER -> "${toBengaliDigits(String.format(Locale.US, "%.2f", feet * 0.3048))} মি."
+    }
 
-    fun formatKatha(value: Double): String = toBengaliDigits("%.2f".format(value))
+    fun formatArea(sqFeet: Double, unit: AutoDagAreaUnit): String {
+        val v = sqFeet / unit.sqFtDivisor
+        return "${toBengaliDigits(String.format(Locale.US, "%.${unit.decimals}f", v))} ${unit.labelBn}"
+    }
 
-    fun formatSqFt(value: Double): String = toBengaliDigits("%.1f".format(value))
+    fun formatDecimal(value: Double): String = toBengaliDigits(String.format(Locale.US, "%.2f", value))
+
+    fun formatKatha(value: Double): String = toBengaliDigits(String.format(Locale.US, "%.2f", value))
+
+    fun formatSqFt(value: Double): String = toBengaliDigits(String.format(Locale.US, "%.1f", value))
 
     fun formatNumber(value: Int): String = toBengaliDigits(value.toString())
 
     fun formatPx(value: Float, decimals: Int = 1): String =
-        toBengaliDigits("%.${decimals}f".format(value))
+        toBengaliDigits(String.format(Locale.US, "%.${decimals}f", value))
 }

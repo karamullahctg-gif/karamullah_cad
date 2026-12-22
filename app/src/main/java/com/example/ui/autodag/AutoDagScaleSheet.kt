@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Straighten
@@ -42,6 +43,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BodyInk
+import com.example.ui.theme.MapGreen
+import com.example.ui.theme.MapGreenBorder
+import com.example.ui.theme.MapGreenSoftBg
 import com.example.ui.theme.MutedText
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftCanvasTint
@@ -53,8 +57,13 @@ import com.example.ui.theme.SurveyNavy
 internal fun AutoDagScaleSheet(
     preset: AutoDagScalePreset,
     pxPerChain: Float,
+    isAutoFromPdf: Boolean,
+    calibrationDistance: Float,
+    calibrationUnit: AutoDagCalibrationUnit,
     onSelectPreset: (AutoDagScalePreset) -> Unit,
     onAdjustPxPerChain: (Float) -> Unit,
+    onCalibrationDistanceChange: (Float) -> Unit,
+    onCalibrationUnitChange: (AutoDagCalibrationUnit) -> Unit,
     onStartScaleLine: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -93,6 +102,29 @@ internal fun AutoDagScaleSheet(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = "বন্ধ করুন", tint = MutedText)
+                }
+            }
+
+            if (isAutoFromPdf) {
+                Surface(
+                    color = MapGreenSoftBg,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MapGreenBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MapGreen, modifier = Modifier.size(18.dp))
+                        Text(
+                            "PDF থেকে অটো ক্যালিব্রেটেড (সঠিক RF স্কেল পাওয়া গেছে)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MapGreen,
+                        )
+                    }
                 }
             }
 
@@ -181,6 +213,102 @@ internal fun AutoDagScaleSheet(
                         color = MutedText,
                         fontWeight = FontWeight.Medium,
                     )
+                }
+            }
+
+            // Custom Scale-Line Distance & Unit Selector
+            Surface(
+                color = SoftCanvasTint,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SubtleBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("স্কেল দাগ ক্যালিব্রেশন দূরত্ব", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = BodyInk)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                color = PureWhite,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, SubtleBorder),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onCalibrationDistanceChange((calibrationDistance - 10f).coerceAtLeast(1f)) },
+                            ) {
+                                Icon(Icons.Filled.Remove, contentDescription = "দূরত্ব কমান", tint = SurveyNavy, modifier = Modifier.padding(8.dp).size(18.dp))
+                            }
+                            Text(
+                                "${AutoDagFormatter.formatNumber(calibrationDistance.toInt())} ${calibrationUnit.labelBn}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = SurveyNavy,
+                            )
+                            Surface(
+                                color = PureWhite,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, SubtleBorder),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onCalibrationDistanceChange((calibrationDistance + 10f).coerceAtMost(5000f)) },
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "দূরত্ব বাড়ান", tint = SurveyNavy, modifier = Modifier.padding(8.dp).size(18.dp))
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(50f, 100f, 165f).forEach { quickDist ->
+                            val active = kotlin.math.abs(calibrationDistance - quickDist) < 0.5f
+                            Surface(
+                                color = if (active) amberSoft else PureWhite,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (active) amber else SubtleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onCalibrationDistanceChange(quickDist) },
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 7.dp)) {
+                                    Text(
+                                        AutoDagFormatter.formatNumber(quickDist.toInt()),
+                                        color = if (active) Color(0xFF92400E) else MutedText,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AutoDagCalibrationUnit.entries.forEach { unit ->
+                            val active = unit == calibrationUnit
+                            Surface(
+                                color = if (active) amberSoft else PureWhite,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (active) amber else SubtleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onCalibrationUnitChange(unit) },
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 7.dp)) {
+                                    Text(
+                                        unit.labelBn,
+                                        color = if (active) Color(0xFF92400E) else MutedText,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

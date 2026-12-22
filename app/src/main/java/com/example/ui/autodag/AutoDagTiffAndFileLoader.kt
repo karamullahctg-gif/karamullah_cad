@@ -32,6 +32,8 @@ object AutoDagFileLoader {
         val isPdf: Boolean,
         val pageCount: Int,
         val pageIndex: Int,
+        val pdfPageWidthPt: Float = 0f,
+        val pdfPageHeightPt: Float = 0f,
     )
 
     private const val DIR_NAME = "autodag_sheets"
@@ -102,8 +104,8 @@ object AutoDagFileLoader {
 
         return when {
             isPdf -> {
-                val (bmp, count, safePage) = decodePdfPage(file, pageIndex, maxDim)
-                LoadedSheet(bmp, displayName, file.absolutePath, "application/pdf", true, count, safePage)
+                val (bmp, count, safePage, dims) = decodePdfPage(file, pageIndex, maxDim)
+                LoadedSheet(bmp, displayName, file.absolutePath, "application/pdf", true, count, safePage, dims.first, dims.second)
             }
             isTiff -> {
                 val (bmp, count, safePage) = decodeTiffPage(file, pageIndex, maxDim)
@@ -116,7 +118,14 @@ object AutoDagFileLoader {
         }
     }
 
-    private fun decodePdfPage(file: File, pageIndex: Int, maxDim: Int): Triple<Bitmap, Int, Int> {
+    private data class DecodedPdf(
+        val bitmap: Bitmap,
+        val pageCount: Int,
+        val pageIndex: Int,
+        val pageDimsPt: Pair<Float, Float>,
+    )
+
+    private fun decodePdfPage(file: File, pageIndex: Int, maxDim: Int): DecodedPdf {
         val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         pfd.use {
             val renderer = PdfRenderer(it)
@@ -124,6 +133,8 @@ object AutoDagFileLoader {
                 val count = pdf.pageCount.coerceAtLeast(1)
                 val safeIdx = pageIndex.coerceIn(0, count - 1)
                 pdf.openPage(safeIdx).use { page ->
+                    val pageW = page.width.toFloat()
+                    val pageH = page.height.toFloat()
                     val ratio = min(
                         maxDim.toFloat() / max(page.width, 1),
                         maxDim.toFloat() / max(page.height, 1),
@@ -134,7 +145,7 @@ object AutoDagFileLoader {
                     val canvas = Canvas(bmp)
                     canvas.drawColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    return Triple(bmp, count, safeIdx)
+                    return DecodedPdf(bmp, count, safeIdx, pageW to pageH)
                 }
             }
         }

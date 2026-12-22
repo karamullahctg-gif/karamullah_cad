@@ -66,6 +66,12 @@ enum class GuideTool(
         accentColor = MapOrange,
         icon = Icons.Filled.GridView,
     ),
+    AUTO_DAG(
+        labelBn = "অটো দাগ",
+        subtitleBn = "PDF, ছবি বা TIFF মৌজা নকশায় এক ট্যাপে দাগ শনাক্ত, স্কেল ক্যালিব্রেশন ও PDF/CSV রিপোর্ট তৈরির নিয়ম।",
+        accentColor = MapPurple,
+        icon = Icons.Filled.AutoFixHigh,
+    ),
 }
 
 data class GuideTaskTopic(
@@ -84,6 +90,7 @@ fun guideTopicsFor(tool: GuideTool): List<GuideTaskTopic> = when (tool) {
     GuideTool.PANTOGRAPH -> pantographGuideTopics
     GuideTool.MAP_NOKSHA -> mapNokshaGuideTopics
     GuideTool.PLOT_PLANNING -> plotPlanningGuideTopics
+    GuideTool.AUTO_DAG -> autoDagGuideTopics
 }
 
 private val pantographGuideTopics = listOf(
@@ -392,6 +399,94 @@ private val plotPlanningGuideTopics = listOf(
             "‘প্লটের মাপ ও তালিকা’ ট্যাবে সার্চ ও ফিল্টার (সব/প্লট/রাস্তা) করে সব মাপ দেখুন—প্লট ও রাস্তার যোগফল আলাদা দেখানো হয়।",
             "চেকবক্সে টিক দিয়ে একসাথে একাধিক প্লট মুছতে বা আলাদা PDF করতে পারবেন; ‘CSV’ চাপলে এক্সেল ফাইল শেয়ার হবে।",
             "উপরের ফোল্ডার আইকনে একাধিক প্রজেক্ট নাম দিয়ে অফলাইনে সেভ ও ওপেন করুন, আর PDF আইকনে মৌজা/জে.এল/মন্তব্যসহ A4 প্রিন্ট রিপোর্ট তৈরি করুন।",
+        ),
+    ),
+)
+
+private val autoDagGuideTopics = listOf(
+    GuideTaskTopic(
+        id = "autodag_load_files",
+        title = "১. নকশা ফাইল লোড (PDF / ছবি / TIFF)",
+        whenToUse = "ফোন থেকে মৌজা নকশার ছবি, মাল্টি-পেজ PDF বা উচ্চ-রেজুলেশন TIFF খোলার সময়।",
+        icon = Icons.Filled.UploadFile,
+        accentColor = MapPurple,
+        softBg = MapPurpleSoftBg,
+        borderColor = MapPurpleBorder,
+        steps = listOf(
+            "‘PDF নিন’, ‘ছবি / TIFF’ বা ‘ফাইল ম্যানেজার থেকে নকশা বাছাই করুন’ বাটনে ট্যাপ করুন।",
+            "মাল্টি-পেজ PDF বা TIFF হলে উপরের পেজ চিপ (< / >) দিয়ে পৃষ্ঠা বদলানো যাবে।",
+            "আগের কাজ ফিরে পেতে নিচের ‘সংরক্ষিত দাগ ও পরিমাপ হিস্ট্রি’ কার্ড থেকে সার্চ করে খুলুন।",
+        ),
+    ),
+    GuideTaskTopic(
+        id = "autodag_scale_calib",
+        title = "২. PDF অটো স্কেল ও কাস্টম ক্যালিব্রেশন",
+        whenToUse = "নিখুঁত শতক, কাঠা, বিঘা, লিংক ও ফুটের হিসাব পাওয়ার জন্য।",
+        icon = Icons.Filled.Straighten,
+        accentColor = MapOrange,
+        softBg = MapOrangeSoftBg,
+        borderColor = MapOrangeBorder,
+        steps = listOf(
+            "PDF ফাইল লোড হলে অ্যাপ পৃষ্ঠার আসল সাইজ থেকে ১৬\"/৩২\"/৬৪\"/৮০\" স্কেল অনুযায়ী স্বয়ংক্রিয়ভাবে মান সেট করে (‘PDF অটো’ ব্যাজ দেখাবে)।",
+            "ছবি বা ভিন্ন স্কেলের নকশায় ‘স্কেল সেট’ শিট খুলে পরিচিত দূরত্ব (যেমন ৫০/১০০/১৬৫) ও একক (লিংক/ফুট/মিটার) নির্বাচন করুন।",
+            "‘স্কেল দাগ টুল দিয়ে ক্যালিব্রেট করুন’ চেপে নকশার স্কেল বার বা পরিচিত বাহুর ২ কোণায় ট্যাপ করলেই নিখুঁত স্কেল বসে যাবে।",
+        ),
+    ),
+    GuideTaskTopic(
+        id = "autodag_autofill_filter",
+        title = "৩. এক ট্যাপে অটো ফিল, গ্যাপ সিল ও ফিল্টার",
+        whenToUse = "ঝাপসা বা ভাঙা আইলের ভেতরে দ্রুত দাগ চিহ্নিত করতে।",
+        icon = Icons.Filled.AutoFixHigh,
+        accentColor = MapGreen,
+        softBg = MapGreenSoftBg,
+        borderColor = MapGreenBorder,
+        steps = listOf(
+            "‘অটো ফিল’ মোডে যেকোনো দাগের ভেতরে ট্যাপ করুন—অ্যাপ সীমানা শনাক্ত করে রঙ ও মাপ বসিয়ে দেবে।",
+            "দাগের আইল সামান্য ভাঙা থাকলে ডিসপ্লে সেটিংসে ‘ভাঙা আইল জোড়া (Gap Seal)’ চালু রাখুন।",
+            "হালকা স্ক্যান স্পষ্ট করতে ‘নকশা ফিল্টার’ থেকে ডকুমেন্ট স্ক্যান/হাই-কন্ট্রাস্ট বা ‘সেন্সিটিভিটি’ স্লাইডার সমন্বয় করুন।",
+        ),
+        tip = "ডার্ক / নাইট মোডেও ম্যাগনেটিক স্ন্যাপ ও অটো ফিল স্বয়ংক্রিয়ভাবে কাজ করে।",
+    ),
+    GuideTaskTopic(
+        id = "autodag_vertex_edit",
+        title = "৪. কোণার বিন্দু সম্পাদনা (+ যোগ / - বাদ) ও ম্যাগনিফায়ার",
+        whenToUse = "অটো শনাক্ত করা দাগের কোনো কোণা সূক্ষ্মভাবে ঠিক করতে।",
+        icon = Icons.Filled.Tune,
+        accentColor = MapBlue,
+        softBg = MapBlueSoftBg,
+        borderColor = MapBlueBorder,
+        steps = listOf(
+            "দাগের ওপর ট্যাপ করে সিলেক্ট করলে নিচে কুইক-বার আসবে—কোণার ডট আঙুলে টেনে সরালে ম্যাগনিফায়ার লুপ ও ম্যাগনেটিক স্ন্যাপ সাহায্য করবে।",
+            "নতুন কোণা দিতে ‘+ বিন্দু যোগ’ চেপে বাহুর কাছে ট্যাপ করুন।",
+            "অতিরিক্ত কোণা সরাতে ‘- বিন্দু বাদ’ চেপে লাল চিহ্নিত ডটে ট্যাপ করুন (সর্বনিম্ন ৩টি বিন্দু থাকবে)।",
+        ),
+    ),
+    GuideTaskTopic(
+        id = "autodag_planning",
+        title = "৫. ‘দাগ বন্টন’ ও ফিতা মাপ",
+        whenToUse = "চিহ্নিত দাগ সরাসরি ভাগবণ্টন স্টুডিওতে পাঠাতে বা দ্রুত দূরত্ব মাপতে।",
+        icon = Icons.Filled.GridView,
+        accentColor = SurveyNavy,
+        softBg = Color(0xFFEDF4FF),
+        borderColor = Color(0xFFCFE0FF),
+        steps = listOf(
+            "সিলেক্ট করা দাগের কুইক-বার থেকে ‘দাগ বন্টন’ বাটনে চাপ দিলে আসল মাপসহ প্লটটি সরাসরি ‘প্লট প্ল্যানিং’ স্টুডিওতে খুলে যাবে।",
+            "যেকোনো দুটি কোণা বা রাস্তার প্রস্থ জানতে উপরের ‘ফিতা মাপ’ মোড ব্যবহার করুন।",
+            "একক বদলাতে (ফুট' ইঞ্চি\", লিংক/কড়ি, মিটার এবং শতক/কাঠা/বিঘা/একর) ডিসপ্লে সেটিংসে যান।",
+        ),
+    ),
+    GuideTaskTopic(
+        id = "autodag_export_history",
+        title = "৬. PDF, CSV রিপোর্ট ও হিস্ট্রি সংরক্ষণ",
+        whenToUse = "মাল্টি-পেজ A4 সার্ভে রিপোর্ট বা এক্সেল তালিকা শেয়ার করতে ও কাজ সেভ রাখতে।",
+        icon = Icons.Filled.PictureAsPdf,
+        accentColor = MapRed,
+        softBg = MapRedSoftBg,
+        borderColor = MapRedBorder,
+        steps = listOf(
+            "উপরের থ্রি-ডট মেনু (⋮) বা নিচের ‘রিপোর্ট’ শিট থেকে ‘উচ্চ রেজুলেশন PDF তৈরি ও শেয়ার’ করুন—সব বাহু ও কর্ণসহ স্বয়ংক্রিয়ভাবে একাধিক পৃষ্ঠায় রিপোর্ট হবে।",
+            "এক্সেল বা গুগল শিটে হিসাব নিতে ‘CSV / এক্সেল রিপোর্ট শেয়ার’ ব্যবহার করুন।",
+            "কাজ শেষে ‘হিস্ট্রিতে সংরক্ষণ’ চাপলে মৌজা, মালিকের নাম ও বর্তমান PDF পৃষ্ঠাসহ সংরক্ষিত থাকবে।",
         ),
     ),
 )

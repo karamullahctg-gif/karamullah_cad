@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -112,7 +114,7 @@ internal fun AutoDagPlotsListSheet(
                         color = SurveyNavy,
                     )
                     Text(
-                        "মোট: ${AutoDagFormatter.formatDecimal(state.totalDecimal)} শতক",
+                        "মোট: ${AutoDagFormatter.formatArea(state.totalSqFeet, state.displaySettings.areaUnit)}",
                         fontSize = 12.sp,
                         color = MapGreen,
                         fontWeight = FontWeight.SemiBold,
@@ -139,8 +141,6 @@ internal fun AutoDagPlotsListSheet(
                 }
             } else {
                 state.plots.forEach { plot ->
-                    val dec = plot.areaDecimal(state.feetPerPx)
-                    val katha = plot.areaSqFeet(state.feetPerPx) / 720.0
                     val selected = plot.id == state.selectedPlotId
                     Surface(
                         color = if (selected) MapGreenSoftBg else SoftCanvasTint,
@@ -160,8 +160,9 @@ internal fun AutoDagPlotsListSheet(
                             Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(Color(plot.colorArgb)))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(plot.label, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BodyInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val sqFt = plot.areaSqFeet(state.feetPerPx)
                                 Text(
-                                    "${AutoDagFormatter.formatDecimal(dec)} শতক • ${AutoDagFormatter.formatKatha(katha)} কাঠা",
+                                    "${AutoDagFormatter.formatArea(sqFt, state.displaySettings.areaUnit)} • ${AutoDagFormatter.formatLength(plot.perimeterFeet(state.feetPerPx), state.displaySettings.lengthUnit)}",
                                     fontSize = 11.5.sp,
                                     color = MutedText,
                                 )
@@ -223,10 +224,13 @@ internal fun AutoDagPlotsListSheet(
 internal fun AutoDagReportSheet(
     state: AutoDagUiState,
     onExportPdf: () -> Unit,
+    onExportCsv: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val fpp = state.feetPerPx
+    val areaUnit = state.displaySettings.areaUnit
+    val lengthUnit = state.displaySettings.lengthUnit
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -295,14 +299,14 @@ internal fun AutoDagReportSheet(
                                 Text(plot.label, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BodyInk)
                             }
                             Text(
-                                "${AutoDagFormatter.formatDecimal(sqFt / 435.6)} শতক",
+                                AutoDagFormatter.formatArea(sqFt, areaUnit),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.5.sp,
                                 color = MapGreen,
                             )
                         }
                         Text(
-                            "কাঠা: ${AutoDagFormatter.formatKatha(sqFt / 720.0)}  •  বর্গফুট: ${AutoDagFormatter.formatSqFt(sqFt)}  •  পরিসীমা: ${AutoDagFormatter.formatFeetInch(plot.perimeterFeet(fpp))}",
+                            "শতক: ${AutoDagFormatter.formatDecimal(sqFt / 435.6)}  •  কাঠা: ${AutoDagFormatter.formatKatha(sqFt / 720.0)}  •  পরিসীমা: ${AutoDagFormatter.formatLength(plot.perimeterFeet(fpp), lengthUnit)}",
                             fontSize = 11.5.sp,
                             color = MutedText,
                         )
@@ -310,7 +314,7 @@ internal fun AutoDagReportSheet(
                             edges.forEachIndexed { idx, ft ->
                                 Surface(color = PureWhite, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, SubtleBorder)) {
                                     Text(
-                                        "বাহু ${AutoDagFormatter.formatNumber(idx + 1)}: ${AutoDagFormatter.formatFeetInch(ft)}",
+                                        "বাহু ${AutoDagFormatter.formatNumber(idx + 1)}: ${AutoDagFormatter.formatLength(ft, lengthUnit)}",
                                         fontSize = 11.sp,
                                         color = SurveyNavy,
                                         fontWeight = FontWeight.Medium,
@@ -332,6 +336,16 @@ internal fun AutoDagReportSheet(
                 Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = PureWhite, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("উচ্চ রেজুলেশন PDF তৈরি ও শেয়ার", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PureWhite)
+            }
+            OutlinedButton(
+                onClick = onExportCsv,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.2.dp, SurveyNavy),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Filled.TableChart, contentDescription = null, tint = SurveyNavy, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("CSV / এক্সেল রিপোর্ট শেয়ার", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = SurveyNavy)
             }
         }
     }

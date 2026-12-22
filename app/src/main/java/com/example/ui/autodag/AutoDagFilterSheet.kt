@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -73,8 +75,22 @@ internal fun AutoDagFilterSheet(
     val thumb = remember(sourceBitmap) {
         sourceBitmap?.let { AutoDagImageFilter.createPreviewThumbnail(it, 340) }
     }
-    val previewBmp = remember(thumb, preset, brightness, contrast) {
-        thumb?.let { AutoDagImageFilter.applyFilter(it, preset, brightness, contrast) }
+    val basePreviewBmp = remember(thumb, preset) {
+        if (thumb == null) null
+        else if (preset == AutoDagFilterPreset.BLACK_WHITE) {
+            AutoDagImageFilter.applyFilter(thumb, preset, preset.brightness, preset.contrast)
+        } else thumb
+    }
+    val previewColorFilter = remember(preset, brightness, contrast) {
+        if (preset == AutoDagFilterPreset.BLACK_WHITE) {
+            // Apply live brightness/contrast delta cleanly over the cached binary image
+            val dBright = brightness - preset.brightness
+            val dContrast = (contrast / preset.contrast.coerceAtLeast(0.4f)).coerceIn(0.4f, 2.5f)
+            if (kotlin.math.abs(dBright) < 0.5f && kotlin.math.abs(dContrast - 1f) < 0.02f) null
+            else ColorFilter.colorMatrix(ColorMatrix(AutoDagImageFilter.buildColorMatrix(AutoDagFilterPreset.NORMAL, dBright, dContrast).array))
+        } else {
+            ColorFilter.colorMatrix(ColorMatrix(AutoDagImageFilter.buildColorMatrix(preset, brightness, contrast).array))
+        }
     }
 
     ModalBottomSheet(
@@ -122,16 +138,17 @@ internal fun AutoDagFilterSheet(
                 }
             }
 
-            if (previewBmp != null && !previewBmp.isRecycled) {
+            if (basePreviewBmp != null && !basePreviewBmp.isRecycled) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, SubtleBorder),
                     modifier = Modifier.fillMaxWidth().height(120.dp),
                 ) {
                     Image(
-                        bitmap = previewBmp.asImageBitmap(),
+                        bitmap = basePreviewBmp.asImageBitmap(),
                         contentDescription = "ফিল্টার প্রিভিউ",
                         contentScale = ContentScale.Crop,
+                        colorFilter = previewColorFilter,
                         modifier = Modifier.fillMaxWidth().background(SoftCanvasTint),
                     )
                 }

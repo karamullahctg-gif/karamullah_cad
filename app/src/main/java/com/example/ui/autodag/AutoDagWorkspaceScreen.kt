@@ -123,8 +123,11 @@ fun AutoDagScreen(
                     onUndo = vm::undo,
                     onRedo = vm::redo,
                     onOpenPlots = { vm.setShowPlotsSheet(true) },
+                    onToggleMenu = vm::setShowOverflowMenu,
                     onSharePdf = vm::triggerExportPdf,
+                    onShareCsv = vm::triggerExportCsv,
                     onSave = { vm.setShowSaveDialog(true) },
+                    onOpenGuide = { vm.setShowGuideSheet(true) },
                     onReset = { vm.setShowResetConfirm(true) },
                 )
 
@@ -164,12 +167,12 @@ fun AutoDagScreen(
                             ) {
                                 Text(
                                     text = if (state.scaleLinePoints.isEmpty())
-                                        "নকশার স্কেল বার বা ১০০ লিংকের ১ম বিন্দুতে ক্লিক করুন"
+                                        "১ম বিন্দুতে ক্লিক করুন (পরিচিত দূরত্ব: ${AutoDagFormatter.formatNumber(state.calibrationDistance.toInt())} ${state.calibrationUnit.labelBn})"
                                     else
-                                        "এখন ১০০ লিংকের ২য় বিন্দুতে ক্লিক করুন",
+                                        "এখন ২য় বিন্দুতে ক্লিক করুন (${AutoDagFormatter.formatNumber(state.calibrationDistance.toInt())} ${state.calibrationUnit.labelBn})",
                                     color = Color(0xFF92400E),
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 )
                             }
@@ -188,7 +191,7 @@ fun AutoDagScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
-                                        text = "ফিতা: ${AutoDagFormatter.formatFeetInch(state.tapeTotalFeet)}",
+                                        text = "ফিতা: ${AutoDagFormatter.formatLength(state.tapeTotalFeet, state.displaySettings.lengthUnit)}",
                                         color = MapOrange,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
@@ -216,8 +219,8 @@ fun AutoDagScreen(
                             AutoDagPageChip(
                                 pageIndex = state.pdfPageIndex,
                                 pageCount = state.pdfPageCount,
-                                onPrev = { vm.loadPage(state.pdfPageIndex - 1) },
-                                onNext = { vm.loadPage(state.pdfPageIndex + 1) },
+                                onPrev = { vm.requestPageChange(state.pdfPageIndex - 1) },
+                                onNext = { vm.requestPageChange(state.pdfPageIndex + 1) },
                             )
                         }
                     }
@@ -283,10 +286,12 @@ fun AutoDagScreen(
                         AutoDagSelectedPlotBar(
                             plot = selected,
                             isAddVertexMode = state.isAddVertexMode,
+                            isDeleteVertexMode = state.isDeleteVertexMode,
                             onFocus = vm::triggerFocusSelectedPlot,
                             onSendToPlanning = { onOpenPlanning(selected.toMeasuredPlotForPlanning(state.feetPerPx)) },
                             onToggleDiagonals = vm::toggleSelectedDiagonals,
                             onToggleAddVertex = vm::toggleAddVertexMode,
+                            onToggleDeleteVertex = vm::toggleDeleteVertexMode,
                             onClose = vm::clearSelectedPlot,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -330,8 +335,13 @@ fun AutoDagScreen(
         AutoDagScaleSheet(
             preset = state.scalePreset,
             pxPerChain = state.pxPerChain,
+            isAutoFromPdf = state.isScaleAutoFromPdf,
+            calibrationDistance = state.calibrationDistance,
+            calibrationUnit = state.calibrationUnit,
             onSelectPreset = vm::setScalePreset,
             onAdjustPxPerChain = vm::adjustPxPerChain,
+            onCalibrationDistanceChange = vm::setCalibrationDistance,
+            onCalibrationUnitChange = vm::setCalibrationUnit,
             onStartScaleLine = {
                 vm.setShowScaleSheet(false)
                 vm.setToolMode(AutoDagToolMode.SCALE_LINE)
@@ -366,6 +376,7 @@ fun AutoDagScreen(
         AutoDagReportSheet(
             state = state,
             onExportPdf = vm::triggerExportPdf,
+            onExportCsv = vm::triggerExportCsv,
             onDismiss = { vm.setShowReportSheet(false) },
         )
     }
@@ -376,6 +387,21 @@ fun AutoDagScreen(
             initialOwner = state.ownerName,
             onSave = vm::saveSessionToHistory,
             onDismiss = { vm.setShowSaveDialog(false) },
+        )
+    }
+    if (state.pendingPageSwitchIndex != null) {
+        AlertDialog(
+            onDismissRequest = vm::dismissPendingPageSwitch,
+            title = { Text("অন্য পৃষ্ঠায় যাবেন?", fontWeight = FontWeight.Bold) },
+            text = { Text("পৃষ্ঠা পরিবর্তন করলে বর্তমান পৃষ্ঠার অসংরক্ষিত দাগগুলো ক্যানভাস থেকে সরে যাবে। আগে হিস্ট্রিতে সেভ করে নিতে পারেন।") },
+            confirmButton = {
+                TextButton(onClick = vm::confirmPendingPageSwitch) {
+                    Text("পৃষ্ঠা বদলান", color = MapBlue, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::dismissPendingPageSwitch) { Text("বাতিল") }
+            },
         )
     }
     if (state.showResetConfirm) {
@@ -403,7 +429,7 @@ fun AutoDagScreen(
     }
     if (state.showGuideSheet) {
         AppUserGuideSheet(
-            initialTool = GuideTool.PANTOGRAPH,
+            initialTool = GuideTool.AUTO_DAG,
             onDismiss = { vm.setShowGuideSheet(false) },
         )
     }

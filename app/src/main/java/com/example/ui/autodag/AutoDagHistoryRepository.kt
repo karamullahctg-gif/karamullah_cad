@@ -62,6 +62,9 @@ class AutoDagHistoryRepository(context: Context) {
         put("sourceFilePath", e.sourceFilePath)
         put("sourceDisplayName", e.sourceDisplayName)
         put("sourceMimeType", e.sourceMimeType)
+        put("pdfPageIndex", e.pdfPageIndex)
+        put("pdfPageWidthPt", e.pdfPageWidthPt.toDouble())
+        put("pdfPageHeightPt", e.pdfPageHeightPt.toDouble())
         put("timestampMillis", e.timestampMillis)
         put("scaleInchesPerMile", e.scaleInchesPerMile)
         put("pxPerChain", e.pxPerChain.toDouble())
@@ -130,6 +133,9 @@ class AutoDagHistoryRepository(context: Context) {
             sourceFilePath = obj.optString("sourceFilePath", ""),
             sourceDisplayName = obj.optString("sourceDisplayName", ""),
             sourceMimeType = obj.optString("sourceMimeType", ""),
+            pdfPageIndex = obj.optInt("pdfPageIndex", 0),
+            pdfPageWidthPt = obj.optDouble("pdfPageWidthPt", 0.0).toFloat(),
+            pdfPageHeightPt = obj.optDouble("pdfPageHeightPt", 0.0).toFloat(),
             timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis()),
             scaleInchesPerMile = obj.optInt("scaleInchesPerMile", 16),
             pxPerChain = obj.optDouble("pxPerChain", 80.0).toFloat(),

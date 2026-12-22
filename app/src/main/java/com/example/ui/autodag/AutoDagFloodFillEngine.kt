@@ -29,6 +29,7 @@ object AutoDagFloodFillEngine {
         tapY: Float,
         borderThreshold: Int,
         isInvertedMode: Boolean = false,
+        sealSmallGaps: Boolean = true,
         simplifyEpsilon: Float = 2.6f,
     ): FillResult {
         if (bitmap.isRecycled) return FillResult.Error("নকশা ছবি পাওয়া যায়নি")
@@ -61,14 +62,15 @@ object AutoDagFloodFillEngine {
         if (workBmp !== bitmap) workBmp.recycle()
 
         val thresh = borderThreshold.coerceIn(20, 235)
-        fun isBorder(idx: Int): Boolean {
+        val rawBorder = BooleanArray(ww * wh) { idx ->
             val c = pixels[idx]
-            val r = (c ushr 16) and 0xFF
-            val g = (c ushr 8) and 0xFF
-            val b = c and 0xFF
-            val lum = (77 * r + 150 * g + 29 * b) ushr 8
-            return if (isInvertedMode) lum > (255 - thresh) else lum < thresh
+            val lum = (77 * ((c ushr 16) and 0xFF) +
+                150 * ((c ushr 8) and 0xFF) +
+                29 * (c and 0xFF)) ushr 8
+            if (isInvertedMode) lum > (255 - thresh) else lum < thresh
         }
+        val borderMask = if (sealSmallGaps) dilateBorderMaskOnce(rawBorder, ww, wh) else rawBorder
+        fun isBorder(idx: Int): Boolean = borderMask[idx]
 
         // If user tapped directly on a thick ink line, check a tiny 3px radius for an open interior pixel
         var seedX = sx0
@@ -164,13 +166,14 @@ object AutoDagFloodFillEngine {
         return FillResult.Success(simplified)
     }
 
-    /** Snaps dragged vertex to nearest existing vertex or dark ink corner within snapRadiusPx. */
+    /** Snaps dragged vertex to nearest existing vertex or ink line corner respecting Night mode. */
     fun findMagneticSnapTarget(
         bitmap: Bitmap?,
         candidate: PointFData,
         otherVertices: List<PointFData>,
         vertexSnapRadiusPx: Float = 18f,
         borderThreshold: Int = 125,
+        isInvertedMode: Boolean = false,
     ): PointFData? {
         var best: PointFData? = null
         var bestDist = vertexSnapRadiusPx
@@ -189,6 +192,7 @@ object AutoDagFloodFillEngine {
         val cy = candidate.y.toInt().coerceIn(0, bitmap.height - 1)
         var bestInkDist = r.toFloat() + 1f
         var bestInk: PointFData? = null
+        val thresh = borderThreshold.coerceIn(20, 235)
         for (dy in -r..r step 2) {
             val ny = cy + dy
             if (ny !in 0 until bitmap.height) continue
@@ -199,7 +203,8 @@ object AutoDagFloodFillEngine {
                 val lum = (77 * ((c ushr 16) and 0xFF) +
                     150 * ((c ushr 8) and 0xFF) +
                     29 * (c and 0xFF)) ushr 8
-                if (lum < borderThreshold) {
+                val isLine = if (isInvertedMode) lum > (255 - thresh) else lum < thresh
+                if (isLine) {
                     val d = hypot(dx.toFloat(), dy.toFloat())
                     if (d < bestInkDist) {
                         bestInkDist = d
@@ -209,6 +214,21 @@ object AutoDagFloodFillEngine {
             }
         }
         return bestInk
+    }
+
+    /** 4-connected 1px dilation seals tiny 1-2px gaps in faded scanned Mouza ink boundaries. */
+    private fun dilateBorderMaskOnce(src: BooleanArray, w: Int, h: Int): BooleanArray {
+        val out = src.copyOf()
+        for (y in 1 until h - 1) {
+            val row = y * w
+            for (x in 1 until w - 1) {
+                val i = row + x
+                if (!src[i] && (src[i - 1] || src[i + 1] || src[i - w] || src[i + w])) {
+                    out[i] = true
+                }
+            }
+        }
+        return out
     }
 
     private fun traceOuterContour(

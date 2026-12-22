@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,7 +72,7 @@ import com.example.ui.theme.SoftCanvasTint
 import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.SurveyNavy
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun AutoDagDisplaySheet(
     settings: AutoDagDisplaySettings,
@@ -153,7 +155,74 @@ internal fun AutoDagDisplaySheet(
                 onChange = { v -> onUpdate { it.copy(fillAlphaPercent = v) } },
             )
 
-            // 5 Switches
+            // Measurement Units Card
+            Surface(
+                color = SoftCanvasTint,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, SubtleBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("দৈর্ঘ্যের একক (বাহু ও ফিতা)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = BodyInk)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AutoDagLengthUnit.entries.forEach { unit ->
+                            val active = settings.lengthUnit == unit
+                            Surface(
+                                color = if (active) MapBlueSoftBg else PureWhite,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (active) MapBlue else SubtleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onUpdate { it.copy(lengthUnit = unit) } },
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)) {
+                                    Text(
+                                        unit.labelBn,
+                                        color = if (active) MapBlue else MutedText,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text("ক্ষেত্রফলের একক (দাগ ও মোট)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = BodyInk)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AutoDagAreaUnit.entries.forEach { unit ->
+                            val active = settings.areaUnit == unit
+                            Surface(
+                                color = if (active) MapGreenSoftBg else PureWhite,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (active) MapGreen else SubtleBorder),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onUpdate { it.copy(areaUnit = unit) } },
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    Text(
+                                        unit.labelBn,
+                                        color = if (active) MapGreen else MutedText,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6 Switches
             Surface(
                 color = SoftCanvasTint,
                 shape = RoundedCornerShape(16.dp),
@@ -161,6 +230,9 @@ internal fun AutoDagDisplaySheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    SettingSwitchRow("ভাঙা আইল জোড়া (Gap Seal)", settings.sealSmallGaps) { v ->
+                        onUpdate { it.copy(sealSmallGaps = v) }
+                    }
                     SettingSwitchRow("বাহুর মাপ দেখান", settings.showEdgeLengths) { v ->
                         onUpdate { it.copy(showEdgeLengths = v) }
                     }
@@ -236,14 +308,16 @@ private fun AutoDagSettingsLivePreview(settings: AutoDagDisplaySettings) {
             if (settings.showEdgeLengths) {
                 labelPaint.textSize = 11.dp.toPx() * textScale
                 labelPaint.color = android.graphics.Color.parseColor("#DC2626")
-                drawContext.canvas.nativeCanvas.drawText("৪৫' ৬\"", size.width * 0.5f, p0.y - 8.dp.toPx(), labelPaint)
+                val sampleLen = AutoDagFormatter.formatLength(45.5, settings.lengthUnit)
+                drawContext.canvas.nativeCanvas.drawText(sampleLen, size.width * 0.5f, p0.y - 8.dp.toPx(), labelPaint)
             }
             if (settings.showPlotLabels) {
                 labelPaint.textSize = 11.5.dp.toPx() * textScale
                 labelPaint.color = android.graphics.Color.parseColor("#DC2626")
                 drawContext.canvas.nativeCanvas.drawText("দাগ ১", size.width * 0.49f, size.height * 0.49f, labelPaint)
                 labelPaint.color = android.graphics.Color.parseColor("#0A2447")
-                drawContext.canvas.nativeCanvas.drawText("১২.৫০ শতক", size.width * 0.49f, size.height * 0.63f, labelPaint)
+                val sampleArea = AutoDagFormatter.formatArea(12.5 * 435.6, settings.areaUnit)
+                drawContext.canvas.nativeCanvas.drawText(sampleArea, size.width * 0.49f, size.height * 0.63f, labelPaint)
             }
             if (settings.showCornerDots) {
                 listOf(p0, p1, p2, p3).forEach { pt ->
