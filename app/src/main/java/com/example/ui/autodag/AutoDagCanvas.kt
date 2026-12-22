@@ -481,6 +481,29 @@ internal fun AutoDagCanvas(
                 drawCircle(Color(0xFFDC2626), radius = 5.dp.toPx(), center = Offset(sx, sy))
             }
 
+            // Corner letters & active manual diagonal start vertex marker
+            state.selectedPlot?.let { sel ->
+                if (sel.showDiagonals || state.isManualDiagonalMode) {
+                    sel.points.forEachIndexed { idx, pt ->
+                        val sx = pt.x * scale + offsetX
+                        val sy = pt.y * scale + offsetY
+                        val isStart = state.isManualDiagonalMode && state.manualDiagonalStartVertex == idx
+                        if (isStart) {
+                            drawCircle(Color(0xFF00A66C), radius = 13.dp.toPx(), center = Offset(sx, sy), style = Stroke(3.dp.toPx()))
+                        }
+                        drawHaloText(
+                            text = AutoDagTriangulationHelper.cornerLetter(idx),
+                            x = sx,
+                            y = sy - 11.dp.toPx(),
+                            sizePx = 10.5.dp.toPx() * textFactor,
+                            color = if (isStart) android.graphics.Color.parseColor("#00A66C") else android.graphics.Color.parseColor("#0A2447"),
+                            labelPaint = labelPaint,
+                            haloPaint = haloPaint,
+                        )
+                    }
+                }
+            }
+
             // Scale calibration line & points
             if (state.scaleLinePoints.isNotEmpty()) {
                 val amber = Color(0xFFF59E0B)

@@ -5,7 +5,6 @@ import android.graphics.Color
 import com.example.data.HybridPdfExportResult
 import com.example.model.PointFData
 import com.example.model.toBengaliDigits
-import com.example.ui.mapnoksha.GeoAreaCalculator
 import com.example.ui.mapnoksha.MeasuredPlot
 import org.osmdroid.util.GeoPoint
 import java.util.Locale
@@ -131,10 +130,29 @@ data class AutoDagDisplaySettings(
 )
 
 data class AutoDagPrintSettings(
+    val template: AutoDagCadTemplate = AutoDagCadTemplate.ROYAL_BLUE,
+    val pageSize: AutoDagPageSize = AutoDagPageSize.A4_PORTRAIT,
+    val institutionName: String = "ডিজিটাল সার্ভে ও ল্যান্ড কনসালটেন্সি",
+    val reportTitle: String = "",
+    val jlNo: String = "",
+    val khatianNo: String = "",
+    val upazilaDistrict: String = "",
+    val surveyorName: String = "",
     val showNorthArrow: Boolean = true,
     val showScaleBar: Boolean = true,
+    val showScaleGrid: Boolean = false,
     val showLegendTable: Boolean = true,
+    val showMiniTable: Boolean = true,
     val showDiagonals: Boolean = true,
+    val showHaloOutline: Boolean = true,
+    val showEdgeLengths: Boolean = true,
+    val showPlotLabels: Boolean = true,
+    val showCornerDots: Boolean = true,
+    val showCadRulerBorder: Boolean = true,
+    val showSignatures: Boolean = true,
+    val textSizePercent: Float = 100f,
+    val lineWidthPercent: Float = 100f,
+    val fillAlphaPercent: Float = 24f,
     val cropToPlots: Boolean = false,
     val cropCenterXNorm: Float = 0.5f,
     val cropCenterYNorm: Float = 0.5f,
@@ -150,6 +168,9 @@ data class AutoDagPlot(
     val colorArgb: Int,
     val points: List<PointFData>,
     val showDiagonals: Boolean = false,
+    val triangulationStyle: TriangulationStyle = TriangulationStyle.SHORTEST,
+    val fanCornerIndex: Int = 0,
+    val manualDiagonals: List<Pair<Int, Int>> = emptyList(),
 ) {
     fun areaSqPx(): Double {
         if (points.size < 3) return 0.0
@@ -208,11 +229,7 @@ data class AutoDagPlot(
     }
 
     fun triangulationIndices(): List<Pair<Int, Int>> =
-        if (points.size >= 4) {
-            GeoAreaCalculator.triangulate2D(points.map { it.x.toDouble() to it.y.toDouble() })
-        } else {
-            emptyList()
-        }
+        AutoDagTriangulationHelper.computeDiagonals(this)
 
     /**
      * Converts pixel-space plot to a local-tangent MeasuredPlot in feet -> meters -> GeoPoint
@@ -315,7 +332,14 @@ data class AutoDagUiState(
     val showPlotsSheet: Boolean = false,
     val showReportSheet: Boolean = false,
     val showPrintStudio: Boolean = false,
+    val showPrintSettingsSheet: Boolean = false,
+    val showTriangulationSheet: Boolean = false,
+    val isManualDiagonalMode: Boolean = false,
+    val manualDiagonalStartVertex: Int = -1,
     val printSettings: AutoDagPrintSettings = AutoDagPrintSettings(),
+    val printPreviewPdfPath: String? = null,
+    val printPreviewPageCount: Int = 0,
+    val isGeneratingPrintPreview: Boolean = false,
     val showSaveDialog: Boolean = false,
     val showResetConfirm: Boolean = false,
     val showGuideSheet: Boolean = false,

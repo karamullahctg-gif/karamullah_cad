@@ -151,10 +151,11 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         canUndo = false,
                         canRedo = false,
                         isLoading = false,
+                        showScaleSheet = true,
                         fitCameraVersion = it.fitCameraVersion + 1,
                         statusMessage = if (autoPdfScale)
                             "‘${loaded.displayName}’ লোড হয়েছে (আসল PDF স্কেল অটো-সেট)"
-                        else "‘${loaded.displayName}’ লোড হয়েছে—দাগের ভেতরে ট্যাপ করুন",
+                        else "‘${loaded.displayName}’ লোড হয়েছে—প্রথমে স্কেল নিশ্চিত করুন",
                     )
                 }
             }.onFailure { err ->
@@ -414,6 +415,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                     handleSplitTap(sel, PointFData(imageX, imageY))
                     return
                 }
+                if (state.isManualDiagonalMode && sel != null) {
+                    handleManualDiagonalTap(sel, PointFData(imageX, imageY))
+                    return
+                }
                 if (state.isDeleteVertexMode && sel != null) {
                     val idx = AutoDagGeometryHelper.nearestVertexIndex(sel, PointFData(imageX, imageY))
                     if (idx >= 0) deleteVertexAt(sel.id, idx)
@@ -583,19 +588,16 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleSelectedDiagonals() {
-        val sel = _uiState.value.selectedPlot ?: return
-        pushUndoSnapshot()
-        _uiState.update {
-            it.copy(
-                plots = it.plots.map { p ->
-                    if (p.id == sel.id) p.copy(showDiagonals = !p.showDiagonals) else p
-                }
-            )
+        if (_uiState.value.selectedPlot != null) {
+            _uiState.update { it.copy(showTriangulationSheet = true) }
         }
     }
 
     fun clearSelectedPlot() = _uiState.update {
-        it.copy(selectedPlotId = null, isAddVertexMode = false, isDeleteVertexMode = false, isSplitMode = false, splitFirstPoint = null)
+        it.copy(
+            selectedPlotId = null, isAddVertexMode = false, isDeleteVertexMode = false,
+            isSplitMode = false, splitFirstPoint = null, isManualDiagonalMode = false, manualDiagonalStartVertex = -1,
+        )
     }
     fun selectPlot(plotId: String, focusCamera: Boolean = false) = _uiState.update {
         it.copy(

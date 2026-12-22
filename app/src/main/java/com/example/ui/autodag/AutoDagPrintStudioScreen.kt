@@ -1,10 +1,15 @@
 package com.example.ui.autodag
 
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,19 +29,20 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,9 +55,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +78,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -85,19 +96,22 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftCanvasTint
 import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.SurveyNavy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Interactive A4 CAD Print Studio inspired by professional survey tools:
- * - Two tabs: প্রিন্ট স্টুডিও (কাস্টমাইজ) & ফাইনাল PDF ও প্রিন্ট
- * - Drag/zoom crop preview matching exported PDF output
- * - Toggle North Arrow, Scale Bar, Legend Table, Diagonals, Crop-to-Plots
- * - Edit report title, Mouza, Owner & footnote inline
+ * Upgraded Pro CAD Print Studio:
+ * - 8 color/layout templates & 3 page sizes/orientations
+ * - Tap-to-edit header fields directly on the preview
+ * - 4-tab Print Studio Settings bottom sheet (টেমপ্লেট, হেডার, বডি + মাপ, ফুটার)
+ * - Tab 2 ("ফাইনাল PDF ও প্রিন্ট") renders real PDF pages via PdfRenderer + PrintManager direct print
  */
 @Composable
 internal fun AutoDagPrintStudioScreen(
@@ -109,8 +123,33 @@ internal fun AutoDagPrintStudioScreen(
     onDismiss: () -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val ps = state.printSettings
-    var showEditMeta by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var settingsInitialTab by remember { mutableIntStateOf(0) }
+    var showQuickHeaderEdit by remember { mutableStateOf(false) }
+    var previewPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var previewPdfFile by remember { mutableStateOf<File?>(null) }
+    var isRenderingPreview by remember { mutableStateOf(false) }
+
+    // Regenerate multi-page PDF preview when entering Tab 1 or changing key settings
+    LaunchedEffect(ps.activeTab, ps.template, ps.pageSize, state.plots.size, ps.showDiagonals, ps.showSignatures, ps.cropZoom, ps.cropToPlots) {
+        if (ps.activeTab == 1 && state.sourceBitmap != null) {
+            isRenderingPreview = true
+            runCatching {
+                val res = AutoDagCadPdfExporter.renderPreviewPdf(context, state)
+                val bitmaps = withContext(Dispatchers.IO) { renderPdfPagesToBitmaps(res.file) }
+                res.file to bitmaps
+            }.onSuccess { (file, bmps) ->
+                previewPdfFile = file
+                previewPages = bmps
+                isRenderingPreview = false
+            }.onFailure {
+                isRenderingPreview = false
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -118,7 +157,6 @@ internal fun AutoDagPrintStudioScreen(
             .background(SoftCanvasTint)
             .navigationBarsPadding(),
     ) {
-        // Header
         Surface(color = SurveyNavy, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -133,20 +171,23 @@ internal fun AutoDagPrintStudioScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("প্রিন্ট স্টুডিও", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 16.5.sp)
                     Text(
-                        "${state.sessionTitle} • ১:${AutoDagFormatter.formatNumber(state.effectiveRfDenominator)}",
-                        color = PureWhite.copy(alpha = 0.8f),
+                        "${ps.template.labelBn} • ${ps.pageSize.shortLabelBn}",
+                        color = PureWhite.copy(alpha = 0.85f),
                         fontSize = 11.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Surface(
-                    color = PureWhite.copy(alpha = 0.16f),
+                    color = PureWhite.copy(alpha = 0.18f),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { showEditMeta = true }
+                        .clickable {
+                            settingsInitialTab = 0
+                            showSettingsSheet = true
+                        }
                         .padding(end = 6.dp),
                 ) {
                     Row(
@@ -154,45 +195,51 @@ internal fun AutoDagPrintStudioScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, tint = PureWhite, modifier = Modifier.size(15.dp))
-                        Text("এডিট", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Icon(Icons.Filled.Tune, contentDescription = null, tint = PureWhite, modifier = Modifier.size(16.dp))
+                        Text("সেটিংস", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
         }
 
-        // 2 Tabs
         TabRow(selectedTabIndex = ps.activeTab, containerColor = PureWhite, contentColor = SurveyNavy) {
             Tab(
                 selected = ps.activeTab == 0,
                 onClick = { onUpdatePrintSettings { it.copy(activeTab = 0) } },
-                text = { Text("প্রিন্ট স্টুডিও (কাস্টমাইজ)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1) },
+                text = { Text("প্রিন্ট স্টুডিও (কাস্টমাইজ)", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1) },
             )
             Tab(
                 selected = ps.activeTab == 1,
                 onClick = { onUpdatePrintSettings { it.copy(activeTab = 1) } },
-                text = { Text("ফাইনাল PDF ও প্রিন্ট", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1) },
+                text = { Text("ফাইনাল PDF ও প্রিন্ট", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1) },
             )
         }
 
-        // Live A4 CAD Sheet Preview
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                color = PureWhite,
-                shape = RoundedCornerShape(6.dp),
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, SubtleBorder),
+        if (ps.activeTab == 0) {
+            // Live interactive CAD preview (tap header to quick-edit, drag/pinch to crop)
+            Box(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .aspectRatio(1654f / 2339f)
-                    .pointerInput(ps.activeTab) {
-                        if (ps.activeTab == 0) {
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    color = PureWhite,
+                    shape = RoundedCornerShape(6.dp),
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, SubtleBorder),
+                    modifier = Modifier
+                        .let { m -> if (ps.pageSize.aspectRatio > 1f) m.fillMaxWidth() else m.fillMaxWidth(0.95f) }
+                        .aspectRatio(ps.pageSize.aspectRatio)
+                        .pointerInput(ps.pageSize) {
+                            detectTapGestures { offset ->
+                                if (offset.y < size.height * 0.16f) {
+                                    showQuickHeaderEdit = true
+                                }
+                            }
+                        }
+                        .pointerInput(Unit) {
                             detectTransformGestures { _, pan, zoom, _ ->
                                 onUpdatePrintSettings { cur ->
                                     val newZ = (cur.cropZoom * zoom).coerceIn(1f, 5f)
@@ -204,46 +251,119 @@ internal fun AutoDagPrintStudioScreen(
                                     )
                                 }
                             }
-                        }
-                    },
+                        },
+                ) {
+                    CadSheetPreviewCanvas(state = state)
+                }
+            }
+        } else {
+            // Multi-page real PDF rendered preview
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                CadSheetPreviewCanvas(state = state)
+                if (isRenderingPreview) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(color = SurveyNavy)
+                        Text("PDF প্রিভিউ তৈরি হচ্ছে...", color = SurveyNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                } else if (previewPages.isEmpty()) {
+                    Text("প্রিভিউ প্রস্তুত করতে কিছুক্ষণ অপেক্ষা করুন", color = MutedText, fontSize = 13.sp)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        previewPages.forEachIndexed { idx, bmp ->
+                            Text(
+                                "পৃষ্ঠা ${AutoDagFormatter.formatNumber(idx + 1)} / ${AutoDagFormatter.formatNumber(previewPages.size)}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SurveyNavy,
+                            )
+                            Surface(
+                                color = PureWhite,
+                                shape = RoundedCornerShape(6.dp),
+                                shadowElevation = 4.dp,
+                                border = BorderStroke(1.dp, SubtleBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "PDF পৃষ্ঠা ${idx + 1}",
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Bottom Controls
+        // Bottom Toolbar
         Surface(color = PureWhite, shadowElevation = 8.dp, border = BorderStroke(1.dp, SubtleBorder), modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (ps.activeTab == 0) {
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        StudioToggleChip("ক্রপ ফোকাস", Icons.Filled.Crop, ps.cropToPlots) {
-                            onUpdatePrintSettings { it.copy(cropToPlots = !it.cropToPlots) }
+                        AutoDagPageSize.entries.forEach { sz ->
+                            val active = ps.pageSize == sz
+                            Surface(
+                                color = if (active) MapBlueSoftBg else SoftCanvasTint,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (active) MapBlue else SubtleBorder),
+                                modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(10.dp))
+                                    .clickable { onUpdatePrintSettings { it.copy(pageSize = sz) } },
+                            ) {
+                                Text(
+                                    sz.shortLabelBn,
+                                    color = if (active) MapBlue else BodyInk,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                )
+                            }
                         }
-                        StudioToggleChip("কর্ণ", Icons.Filled.Tune, ps.showDiagonals) {
-                            onUpdatePrintSettings { it.copy(showDiagonals = !it.showDiagonals) }
-                        }
-                        StudioToggleChip("উত্তর দিক", Icons.Filled.Explore, ps.showNorthArrow) {
-                            onUpdatePrintSettings { it.copy(showNorthArrow = !it.showNorthArrow) }
-                        }
-                        StudioToggleChip("স্কেল বার", Icons.Filled.Straighten, ps.showScaleBar) {
-                            onUpdatePrintSettings { it.copy(showScaleBar = !it.showScaleBar) }
-                        }
-                        StudioToggleChip("তালিকা", Icons.Filled.TableChart, ps.showLegendTable) {
-                            onUpdatePrintSettings { it.copy(showLegendTable = !it.showLegendTable) }
+                        AutoDagCadTemplate.entries.forEach { tpl ->
+                            val active = ps.template == tpl
+                            Surface(
+                                color = if (active) tpl.softBgColor else SoftCanvasTint,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) tpl.primaryColor else SubtleBorder),
+                                modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(10.dp))
+                                    .clickable { onUpdatePrintSettings { it.copy(template = tpl) } },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Box(Modifier.size(12.dp).clip(CircleShape).background(tpl.primaryColor))
+                                    Text(tpl.labelBn, color = tpl.primaryColor, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, fontSize = 10.5.sp, maxLines = 1)
+                                }
+                            }
                         }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("জুম:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurveyNavy)
+                        Text("জুম:", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SurveyNavy)
                         Slider(
                             value = ps.cropZoom,
                             onValueChange = { z -> onUpdatePrintSettings { it.copy(cropZoom = z) } },
@@ -251,19 +371,47 @@ internal fun AutoDagPrintStudioScreen(
                             colors = SliderDefaults.colors(thumbColor = MapBlue, activeTrackColor = MapBlue),
                             modifier = Modifier.weight(1f),
                         )
-                        Text("${AutoDagFormatter.formatPx(ps.cropZoom, 1)}x", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MapBlue)
+                        Surface(
+                            color = if (ps.cropToPlots) MapGreenSoftBg else SoftCanvasTint,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (ps.cropToPlots) MapGreen else SubtleBorder),
+                            modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp))
+                                .clickable { onUpdatePrintSettings { it.copy(cropToPlots = !it.cropToPlots) } },
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Icon(Icons.Filled.Crop, contentDescription = null, tint = if (ps.cropToPlots) MapGreen else MutedText, modifier = Modifier.size(14.dp))
+                                Text("ক্রপ", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = if (ps.cropToPlots) MapGreen else BodyInk)
+                            }
+                        }
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                val file = previewPdfFile ?: AutoDagCadPdfExporter.renderPreviewPdf(context, state).file
+                                previewPdfFile = file
+                                AutoDagCadPdfExporter.printPdfFile(context, file, ps.pageSize, state.sessionTitle)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = null, tint = PureWhite, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("প্রিন্ট", fontWeight = FontWeight.Bold, color = PureWhite, fontSize = 12.5.sp, maxLines = 1)
+                    }
                     Button(
                         onClick = onExportPdf,
                         colors = ButtonDefaults.buttonColors(containerColor = MapGreen),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(48.dp),
+                        modifier = Modifier.weight(1.35f).height(48.dp),
                     ) {
-                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = PureWhite, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("উচ্চ রেজুলেশন PDF ও শেয়ার", fontWeight = FontWeight.Bold, color = PureWhite, fontSize = 13.sp, maxLines = 1)
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = PureWhite, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("PDF ও শেয়ার", fontWeight = FontWeight.Bold, color = PureWhite, fontSize = 12.5.sp, maxLines = 1)
                     }
                     Surface(
                         color = MapBlueSoftBg,
@@ -275,13 +423,9 @@ internal fun AutoDagPrintStudioScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(onClick = onExportCsv),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(Icons.Filled.TableChart, contentDescription = "CSV শেয়ার", tint = MapBlue, modifier = Modifier.size(18.dp))
-                            Text("CSV", color = MapBlue, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        Row(modifier = Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Icon(Icons.Filled.TableChart, contentDescription = "CSV", tint = MapBlue, modifier = Modifier.size(17.dp))
+                            Text("CSV", color = MapBlue, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                         }
                     }
                 }
@@ -289,51 +433,67 @@ internal fun AutoDagPrintStudioScreen(
         }
     }
 
-    if (showEditMeta) {
-        var title by remember { mutableStateOf(state.sessionTitle) }
+    if (showSettingsSheet) {
+        AutoDagPrintSettingsSheet(
+            state = state,
+            initialTab = settingsInitialTab,
+            onUpdatePrintSettings = onUpdatePrintSettings,
+            onUpdateMetadata = onUpdateMetadata,
+            onDismiss = { showSettingsSheet = false },
+        )
+    }
+
+    if (showQuickHeaderEdit) {
+        var title by remember { mutableStateOf(ps.reportTitle.ifBlank { state.sessionTitle }) }
         var mouza by remember { mutableStateOf(state.mouzaName) }
+        var jl by remember { mutableStateOf(ps.jlNo) }
+        var khatian by remember { mutableStateOf(ps.khatianNo) }
         var owner by remember { mutableStateOf(state.ownerName) }
-        var note by remember { mutableStateOf(ps.reportNote) }
         AlertDialog(
-            onDismissRequest = { showEditMeta = false },
-            title = { Text("প্রতিবেদনের তথ্য সম্পাদনা", fontWeight = FontWeight.Bold) },
+            onDismissRequest = { showQuickHeaderEdit = false },
+            title = { Text("হেডার তথ্য দ্রুত সম্পাদনা", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(title, { title = it }, label = { Text("শিরোনাম") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(mouza, { mouza = it }, label = { Text("মৌজার নাম") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(owner, { owner = it }, label = { Text("মালিকের নাম") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(note, { note = it }, label = { Text("মন্তব্য / ফুটার নোট") }, singleLine = false, maxLines = 2, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(mouza, { mouza = it }, label = { Text("মৌজা") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(jl, { jl = it }, label = { Text("জে.এল") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(khatian, { khatian = it }, label = { Text("খতিয়ান") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(owner, { owner = it }, label = { Text("মালিক") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     onUpdateMetadata(title, mouza, owner)
-                    onUpdatePrintSettings { it.copy(reportNote = note.trim()) }
-                    showEditMeta = false
+                    onUpdatePrintSettings { it.copy(reportTitle = title.trim(), jlNo = jl.trim(), khatianNo = khatian.trim()) }
+                    showQuickHeaderEdit = false
                 }) { Text("সংরক্ষণ", color = MapGreen, fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { showEditMeta = false }) { Text("বাতিল") } },
+            dismissButton = { TextButton(onClick = { showQuickHeaderEdit = false }) { Text("বাতিল") } },
         )
     }
 }
 
-@Composable
-private fun StudioToggleChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, active: Boolean, onClick: () -> Unit) {
-    Surface(
-        color = if (active) MapGreenSoftBg else SoftCanvasTint,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (active) MapGreen else SubtleBorder),
-        modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(icon, contentDescription = null, tint = if (active) MapGreen else MutedText, modifier = Modifier.size(14.dp))
-            Text(label, color = if (active) MapGreen else BodyInk, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, fontSize = 11.sp, maxLines = 1)
+private fun renderPdfPagesToBitmaps(file: File): List<Bitmap> {
+    if (!file.exists()) return emptyList()
+    val out = mutableListOf<Bitmap>()
+    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+        PdfRenderer(pfd).use { renderer ->
+            for (i in 0 until renderer.pageCount) {
+                renderer.openPage(i).use { page ->
+                    val targetW = 1080
+                    val scale = targetW.toFloat() / page.width.toFloat().coerceAtLeast(1f)
+                    val targetH = (page.height * scale).roundToInt().coerceAtLeast(1)
+                    val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(android.graphics.Color.WHITE)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    out.add(bmp)
+                }
+            }
         }
     }
+    return out
 }
 
 @Composable
@@ -346,52 +506,58 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val ps = state.printSettings
-        val s = size.width / AutoDagCadPdfExporter.PAGE_W.toFloat()
+        val tpl = ps.template
+        val isLand = ps.pageSize.aspectRatio > 1f
+        val s = size.width / ps.pageSize.widthPx.toFloat()
         val m = 42f * s
-        val navy = Color(0xFF0A2447)
-        drawRect(navy, Offset(m, m), Size(size.width - m * 2, size.height - m * 2), style = Stroke(5f * s))
-        drawRect(Color(0xFF334155), Offset(m + 12f * s, m + 12f * s), Size(size.width - (m + 12f * s) * 2, size.height - (m + 12f * s) * 2), style = Stroke(2f * s))
+        val innerOff = if (tpl.isDoubleFrame) 14f * s else 0f
 
-        val tbL = m + 12f * s; val tbT = m + 12f * s; val tbW = size.width - tbL * 2; val tbH = 178f * s
-        drawRect(Color(0xFFF8FAFC), Offset(tbL, tbT), Size(tbW, tbH))
-        drawRect(navy, Offset(tbL, tbT), Size(14f * s, tbH))
-        drawLine(navy, Offset(tbL, tbT + tbH), Offset(tbL + tbW, tbT + tbH), 4f * s)
-
-        titlePaint.color = android.graphics.Color.parseColor("#0A2447")
-        titlePaint.textSize = (36f * s).coerceAtLeast(8f)
-        drawContext.canvas.nativeCanvas.drawText("ডিজিটাল সার্ভে • ${state.sessionTitle}", tbL + 30f * s, tbT + 56f * s, titlePaint)
-        titlePaint.color = android.graphics.Color.parseColor("#475569")
-        titlePaint.textSize = (22f * s).coerceAtLeast(6f)
-        drawContext.canvas.nativeCanvas.drawText(
-            "স্কেল: ১:${AutoDagFormatter.formatNumber(state.effectiveRfDenominator)} • তারিখ: $dateStr",
-            tbL + 30f * s, tbT + 106f * s, titlePaint,
-        )
-        drawContext.canvas.nativeCanvas.drawText(
-            "দাগ: ${AutoDagFormatter.formatNumber(state.plots.size)}টি • মোট: ${AutoDagFormatter.formatArea(state.totalSqFeet, state.displaySettings.areaUnit)}",
-            tbL + 30f * s, tbT + 146f * s, titlePaint,
-        )
-
-        if (ps.showNorthArrow) {
-            val nx = tbL + tbW - 86f * s; val ny = tbT + 88f * s; val r = 46f * s
-            drawCircle(navy, radius = r, center = Offset(nx, ny), style = Stroke(3f * s))
-            val tri = Path().apply { moveTo(nx, ny - r + 12f * s); lineTo(nx - 10f * s, ny + 4f * s); lineTo(nx + 10f * s, ny + 4f * s); close() }
-            drawPath(tri, Color(0xFFDC2626))
-            labelPaint.color = android.graphics.Color.parseColor("#0A2447")
-            labelPaint.textSize = (18f * s).coerceAtLeast(6f)
-            drawContext.canvas.nativeCanvas.drawText("উ", nx, ny + r - 8f * s, labelPaint)
+        drawRect(tpl.borderColor, Offset(m, m), Size(size.width - m * 2, size.height - m * 2), style = Stroke(5f * s))
+        if (tpl.isDoubleFrame) {
+            drawRect(tpl.accentColor, Offset(m + innerOff, m + innerOff), Size(size.width - (m + innerOff) * 2, size.height - (m + innerOff) * 2), style = Stroke(2f * s))
         }
 
-        val mapL = tbL + 22f * s; val mapT = tbT + tbH + 22f * s
-        val mapW = tbW - 44f * s
-        val legH = if (ps.showLegendTable && state.plots.isNotEmpty()) 250f * s else 0f
-        val mapH = (size.height - tbL - 82f * s - legH - mapT).coerceAtLeast(60f)
+        val tbL = m + innerOff; val tbT = m + innerOff; val tbW = size.width - tbL * 2
+        val tbH = (if (isLand) 152f else 198f) * s
+        drawRect(tpl.softBgColor, Offset(tbL, tbT), Size(tbW, tbH))
+        if (tpl.useAccentTopBand) drawRect(tpl.primaryColor, Offset(tbL, tbT), Size(tbW, 14f * s))
+        drawRect(tpl.accentColor, Offset(tbL, tbT), Size(14f * s, tbH))
+        drawLine(tpl.borderColor, Offset(tbL, tbT + tbH), Offset(tbL + tbW, tbT + tbH), 4f * s)
+
+        titlePaint.color = tpl.primaryInt
+        titlePaint.textSize = (34f * s).coerceAtLeast(8f)
+        val mainTitle = ps.reportTitle.ifBlank { state.sessionTitle }
+        drawContext.canvas.nativeCanvas.drawText(mainTitle, tbL + 30f * s, tbT + 72f * s, titlePaint)
+        titlePaint.color = android.graphics.Color.parseColor("#475569")
+        titlePaint.textSize = (20f * s).coerceAtLeast(6f)
+        val sub = buildList {
+            if (state.mouzaName.isNotBlank()) add("মৌজা: ${state.mouzaName}")
+            if (ps.jlNo.isNotBlank()) add("জে.এল: ${ps.jlNo}")
+            if (ps.khatianNo.isNotBlank()) add("খতিয়ান: ${ps.khatianNo}")
+            add("১:${AutoDagFormatter.formatNumber(state.effectiveRfDenominator)}")
+            add(dateStr)
+        }.joinToString(" • ")
+        drawContext.canvas.nativeCanvas.drawText(sub, tbL + 30f * s, tbT + 118f * s, titlePaint)
+
+        if (ps.showNorthArrow) {
+            val nx = tbL + tbW - 80f * s; val ny = tbT + tbH * 0.5f; val r = 42f * s
+            drawCircle(tpl.primaryColor, radius = r, center = Offset(nx, ny), style = Stroke(3f * s))
+            val tri = Path().apply { moveTo(nx, ny - r + 10f * s); lineTo(nx - 9f * s, ny + 4f * s); lineTo(nx + 9f * s, ny + 4f * s); close() }
+            drawPath(tri, Color(0xFFDC2626))
+            labelPaint.color = tpl.primaryInt; labelPaint.textSize = (16f * s).coerceAtLeast(5f)
+            drawContext.canvas.nativeCanvas.drawText("উ", nx, ny + r - 7f * s, labelPaint)
+        }
+
+        val mapL = tbL + 22f * s; val mapT = tbT + tbH + 18f * s; val mapW = tbW - 44f * s
+        val legH = if (ps.showLegendTable && ps.showMiniTable && state.plots.isNotEmpty() && !isLand) 220f * s else 0f
+        val footH = 62f * s
+        val mapH = (size.height - tbL - footH - legH - mapT - 16f * s).coerceAtLeast(60f)
 
         if (bmp != null && imageBitmap != null) {
             val crop = AutoDagCadPdfExporter.computeCropRect(state, bmp.width, bmp.height)
             val fit = min(mapW / crop.width, mapH / crop.height)
             val dw = crop.width * fit; val dh = crop.height * fit
             val ox = mapL + (mapW - dw) * 0.5f; val oy = mapT + (mapH - dh) * 0.5f
-
             drawRect(Color(0xFFCBD5E1), Offset(ox - 1f, oy - 1f), Size(dw + 2f, dh + 2f), style = Stroke(2f * s))
             clipRect(ox, oy, ox + dw, oy + dh) {
                 drawImage(
@@ -401,8 +567,15 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
                     dstOffset = IntOffset(ox.roundToInt(), oy.roundToInt()),
                     dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)),
                 )
+                if (ps.showScaleGrid) {
+                    val step = (100f * s).coerceAtLeast(16f)
+                    var gx = ox + step; while (gx < ox + dw) { drawLine(tpl.accentColor.copy(alpha = 0.25f), Offset(gx, oy), Offset(gx, oy + dh), 1f); gx += step }
+                    var gy = oy + step; while (gy < oy + dh) { drawLine(tpl.accentColor.copy(alpha = 0.25f), Offset(ox, gy), Offset(ox + dw, gy), 1f); gy += step }
+                }
                 val dash = PathEffect.dashPathEffect(floatArrayOf(12f * s, 8f * s), 0f)
                 val fpp = state.feetPerPx
+                val textFactor = ps.textSizePercent / 100f
+                val lineFactor = ps.lineWidthPercent / 100f
                 state.plots.forEach { plot ->
                     if (plot.points.size < 3) return@forEach
                     val p = Path().apply {
@@ -411,54 +584,52 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
                         close()
                     }
                     val col = Color(plot.colorArgb)
-                    drawPath(p, col.copy(alpha = 0.24f))
-                    drawPath(p, col, style = Stroke(3.5f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(p, col.copy(alpha = (ps.fillAlphaPercent / 100f).coerceIn(0f, 0.7f)))
+                    drawPath(p, col, style = Stroke(3.5f * s * lineFactor, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     if (ps.showDiagonals || plot.showDiagonals) {
                         plot.triangulationIndices().forEach { (i1, i2) ->
                             val a = plot.points[i1]; val b = plot.points[i2]
-                            drawLine(Color(0xFF0284C7), Offset(ox + (a.x - crop.left) * fit, oy + (a.y - crop.top) * fit), Offset(ox + (b.x - crop.left) * fit, oy + (b.y - crop.top) * fit), 2.2f * s, pathEffect = dash)
+                            drawLine(tpl.accentColor, Offset(ox + (a.x - crop.left) * fit, oy + (a.y - crop.top) * fit), Offset(ox + (b.x - crop.left) * fit, oy + (b.y - crop.top) * fit), 2.2f * s * lineFactor, pathEffect = dash)
                         }
                     }
-                    val c = plot.centroid()
-                    labelPaint.color = plot.colorArgb
-                    labelPaint.textSize = (22f * s).coerceAtLeast(6f)
-                    drawContext.canvas.nativeCanvas.drawText(plot.label, ox + (c.x - crop.left) * fit, oy + (c.y - crop.top) * fit, labelPaint)
-                    if (dw > 90f) {
-                        labelPaint.color = android.graphics.Color.parseColor("#0A2447")
-                        labelPaint.textSize = (18f * s).coerceAtLeast(5f)
-                        drawContext.canvas.nativeCanvas.drawText(AutoDagFormatter.formatArea(plot.areaSqFeet(fpp), state.displaySettings.areaUnit), ox + (c.x - crop.left) * fit, oy + (c.y - crop.top) * fit + 20f * s, labelPaint)
+                    if (ps.showPlotLabels) {
+                        val c = plot.centroid()
+                        labelPaint.color = plot.colorArgb; labelPaint.textSize = (21f * s * textFactor).coerceAtLeast(6f)
+                        drawContext.canvas.nativeCanvas.drawText(plot.label, ox + (c.x - crop.left) * fit, oy + (c.y - crop.top) * fit, labelPaint)
+                        if (dw > 90f) {
+                            labelPaint.color = tpl.primaryInt; labelPaint.textSize = (18f * s * textFactor).coerceAtLeast(5f)
+                            drawContext.canvas.nativeCanvas.drawText(AutoDagFormatter.formatArea(plot.areaSqFeet(fpp), state.displaySettings.areaUnit), ox + (c.x - crop.left) * fit, oy + (c.y - crop.top) * fit + 20f * s, labelPaint)
+                        }
                     }
                 }
             }
             if (ps.showScaleBar) {
-                val sbW = (140f * s).coerceAtLeast(28f)
+                val sbW = (130f * s).coerceAtLeast(28f)
                 drawRoundRect(Color.White.copy(alpha = 0.9f), Offset(ox + 12f * s, oy + dh - 28f * s), Size(sbW + 12f * s, 20f * s), CornerRadius(4f, 4f))
-                drawRect(navy, Offset(ox + 18f * s, oy + dh - 18f * s), Size(sbW * 0.5f, 6f * s))
-                drawRect(navy, Offset(ox + 18f * s + sbW * 0.5f, oy + dh - 18f * s), Size(sbW * 0.5f, 6f * s), style = Stroke(1.5f * s))
+                drawRect(tpl.primaryColor, Offset(ox + 18f * s, oy + dh - 18f * s), Size(sbW * 0.5f, 6f * s))
+                drawRect(tpl.primaryColor, Offset(ox + 18f * s + sbW * 0.5f, oy + dh - 18f * s), Size(sbW * 0.5f, 6f * s), style = Stroke(1.5f * s))
             }
         }
 
-        if (ps.showLegendTable && state.plots.isNotEmpty()) {
-            val lY = mapT + mapH + 16f * s
-            drawRect(navy, Offset(mapL, lY), Size(mapW, 40f * s))
-            val rowH = 38f * s
+        if (ps.showLegendTable && ps.showMiniTable && state.plots.isNotEmpty() && !isLand) {
+            val lY = mapT + mapH + 12f * s
+            drawRect(tpl.primaryColor, Offset(mapL, lY), Size(mapW, 36f * s))
+            val rowH = 34f * s
             state.plots.take(4).forEachIndexed { idx, plot ->
-                val ry = lY + 40f * s + idx * rowH
-                if (idx % 2 == 1) drawRect(Color(0xFFF8FAFC), Offset(mapL, ry), Size(mapW, rowH))
-                drawCircle(Color(plot.colorArgb), radius = 6f * s, center = Offset(mapL + 16f * s, ry + rowH * 0.5f))
-                titlePaint.color = android.graphics.Color.parseColor("#1E293B")
-                titlePaint.textSize = (19f * s).coerceAtLeast(5f)
-                drawContext.canvas.nativeCanvas.drawText("${plot.label}   —   ${AutoDagFormatter.formatArea(plot.areaSqFeet(state.feetPerPx), state.displaySettings.areaUnit)}", mapL + 34f * s, ry + rowH * 0.65f, titlePaint)
+                val ry = lY + 36f * s + idx * rowH
+                if (idx % 2 == 1) drawRect(tpl.softBgColor, Offset(mapL, ry), Size(mapW, rowH))
+                drawCircle(Color(plot.colorArgb), radius = 5f * s, center = Offset(mapL + 14f * s, ry + rowH * 0.5f))
+                titlePaint.color = android.graphics.Color.parseColor("#1E293B"); titlePaint.textSize = (18f * s).coerceAtLeast(5f)
+                drawContext.canvas.nativeCanvas.drawText("${plot.label} — ${AutoDagFormatter.formatArea(plot.areaSqFeet(state.feetPerPx), state.displaySettings.areaUnit)}", mapL + 30f * s, ry + rowH * 0.65f, titlePaint)
             }
         }
 
-        val footY = size.height - tbL - 62f * s
-        drawRect(Color(0xFFE6F7F1), Offset(tbL, footY), Size(tbW, 62f * s))
-        titlePaint.color = android.graphics.Color.parseColor("#008F63")
-        titlePaint.textSize = (23f * s).coerceAtLeast(6f)
+        val footY = size.height - tbL - footH
+        drawRect(tpl.footerBgColor, Offset(tbL, footY), Size(tbW, footH))
+        titlePaint.color = tpl.footerTextInt; titlePaint.textSize = (22f * s).coerceAtLeast(6f)
         drawContext.canvas.nativeCanvas.drawText(
-            "মোট: ${AutoDagFormatter.formatArea(state.totalSqFeet, state.displaySettings.areaUnit)}  •  শতক: ${AutoDagFormatter.formatDecimal(state.totalDecimal)}",
-            tbL + 26f * s, footY + 38f * s, titlePaint,
+            "মোট: ${AutoDagFormatter.formatArea(state.totalSqFeet, state.displaySettings.areaUnit)} • শতক: ${AutoDagFormatter.formatDecimal(state.totalDecimal)}",
+            tbL + 24f * s, footY + 38f * s, titlePaint,
         )
     }
 }

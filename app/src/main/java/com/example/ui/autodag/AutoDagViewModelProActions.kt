@@ -185,3 +185,110 @@ internal fun AutoDagViewModel.triggerExportCadPdf() {
         }
     }
 }
+
+internal fun AutoDagViewModel.setShowTriangulationSheet(show: Boolean) {
+    uiStateMutable.update { it.copy(showTriangulationSheet = show) }
+}
+
+internal fun AutoDagViewModel.setSelectedPlotShowDiagonals(show: Boolean) {
+    val sel = uiStateMutable.value.selectedPlot ?: return
+    pushUndoSnapshotInternal()
+    uiStateMutable.update {
+        it.copy(plots = it.plots.map { p -> if (p.id == sel.id) p.copy(showDiagonals = show) else p })
+    }
+}
+
+internal fun AutoDagViewModel.setSelectedPlotTriangulationStyle(style: TriangulationStyle) {
+    val sel = uiStateMutable.value.selectedPlot ?: return
+    pushUndoSnapshotInternal()
+    uiStateMutable.update {
+        it.copy(
+            plots = it.plots.map { p ->
+                if (p.id == sel.id) p.copy(triangulationStyle = style, showDiagonals = true) else p
+            }
+        )
+    }
+}
+
+internal fun AutoDagViewModel.setSelectedPlotFanCorner(index: Int) {
+    val sel = uiStateMutable.value.selectedPlot ?: return
+    pushUndoSnapshotInternal()
+    uiStateMutable.update {
+        it.copy(
+            plots = it.plots.map { p ->
+                if (p.id == sel.id) p.copy(fanCornerIndex = index.coerceIn(0, (p.points.size - 1).coerceAtLeast(0)), showDiagonals = true) else p
+            }
+        )
+    }
+}
+
+internal fun AutoDagViewModel.toggleManualDiagonalMode() {
+    uiStateMutable.update {
+        if (it.selectedPlot == null) return@update it
+        val next = !it.isManualDiagonalMode
+        it.copy(
+            isManualDiagonalMode = next,
+            manualDiagonalStartVertex = -1,
+            isAddVertexMode = false,
+            isDeleteVertexMode = false,
+            isSplitMode = false,
+            splitFirstPoint = null,
+            activeTool = if (next) AutoDagToolMode.AUTO_FILL else it.activeTool,
+            statusMessage = if (next) "কর্ণ আঁকতে দাগের ১ম কোণায় ট্যাপ করুন" else null,
+        )
+    }
+}
+
+internal fun AutoDagViewModel.clearSelectedPlotManualDiagonals() {
+    val sel = uiStateMutable.value.selectedPlot ?: return
+    pushUndoSnapshotInternal()
+    uiStateMutable.update {
+        it.copy(
+            plots = it.plots.map { p -> if (p.id == sel.id) p.copy(manualDiagonals = emptyList()) else p },
+            statusMessage = "ম্যানুয়াল কর্ণ মুছে ফেলা হয়েছে",
+        )
+    }
+}
+
+internal fun AutoDagViewModel.handleManualDiagonalTap(plot: AutoDagPlot, tap: PointFData) {
+    val idx = AutoDagGeometryHelper.nearestVertexIndex(plot, tap)
+    if (idx < 0) {
+        uiStateMutable.update { it.copy(statusMessage = "দাগের যেকোনো একটি কোণার কাছে ট্যাপ করুন") }
+        return
+    }
+    val start = uiStateMutable.value.manualDiagonalStartVertex
+    if (start < 0) {
+        uiStateMutable.update {
+            it.copy(
+                manualDiagonalStartVertex = idx,
+                statusMessage = "${AutoDagTriangulationHelper.cornerLetter(idx)} নির্বাচিত — এখন অন্য কোণায় ট্যাপ করুন",
+            )
+        }
+        return
+    }
+    val n = plot.points.size
+    if (start == idx || (start + 1) % n == idx || (idx + 1) % n == start) {
+        uiStateMutable.update {
+            it.copy(
+                manualDiagonalStartVertex = -1,
+                statusMessage = "পাশাপাশি নয় এমন ২টি কোণা নির্বাচন করুন",
+            )
+        }
+        return
+    }
+    pushUndoSnapshotInternal()
+    val pair = if (start < idx) start to idx else idx to start
+    uiStateMutable.update {
+        it.copy(
+            plots = it.plots.map { p ->
+                if (p.id == plot.id) p.copy(
+                    showDiagonals = true,
+                    manualDiagonals = (p.manualDiagonals + pair).distinct(),
+                ) else p
+            },
+            manualDiagonalStartVertex = -1,
+            statusMessage = "কর্ণ ${AutoDagTriangulationHelper.cornerLetter(pair.first)}–${AutoDagTriangulationHelper.cornerLetter(pair.second)} যোগ হয়েছে!",
+        )
+    }
+}
+

@@ -212,6 +212,30 @@ fun AutoDagScreen(
                             }
                         }
 
+                        AnimatedVisibility(
+                            visible = state.isManualDiagonalMode,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                        ) {
+                            Surface(
+                                color = Color(0xFFEFF6FF),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MapBlue.copy(alpha = 0.6f)),
+                                shadowElevation = 2.dp,
+                            ) {
+                                Text(
+                                    text = if (state.manualDiagonalStartVertex < 0)
+                                        "ম্যানুয়াল কর্ণ: ১ম কোণায় ট্যাপ করুন"
+                                    else
+                                        "এখন বিপরীত কোণায় ট্যাপ করুন",
+                                    color = MapBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+
                         if (state.activeTool == AutoDagToolMode.TAPE && state.tapePoints.isNotEmpty()) {
                             Surface(
                                 color = MapOrangeSoftBg,
@@ -484,6 +508,22 @@ fun AutoDagScreen(
             onConfirm = vm::confirmScaleCalibration,
             onDismiss = vm::dismissScaleCalibration,
         )
+    }
+    if (state.showTriangulationSheet) {
+        state.selectedPlot?.let { selPlot ->
+            AutoDagTriangulationSheet(
+                plot = selPlot,
+                feetPerPx = state.feetPerPx,
+                lengthUnit = state.displaySettings.lengthUnit,
+                isManualDiagonalMode = state.isManualDiagonalMode,
+                onToggleShowDiagonals = vm::setSelectedPlotShowDiagonals,
+                onSelectStyle = vm::setSelectedPlotTriangulationStyle,
+                onSelectFanCorner = vm::setSelectedPlotFanCorner,
+                onToggleManualMode = vm::toggleManualDiagonalMode,
+                onClearManualDiagonals = vm::clearSelectedPlotManualDiagonals,
+                onDismiss = { vm.setShowTriangulationSheet(false) },
+            )
+        }
     }
     if (state.showGuideSheet) {
         AppUserGuideSheet(
