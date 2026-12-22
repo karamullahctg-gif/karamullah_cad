@@ -44,6 +44,7 @@ pdfboxAndroid = "2.0.27.0"
 mlkitTextRecognition = "16.0.1"
 osmdroid = "6.1.20"
 playServicesMaps = "19.0.0"
+tiffBitmapFactory = "0.9.9.1"
 
 
 [libraries]
@@ -102,6 +103,7 @@ pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 osmdroid = { group = "org.osmdroid", name = "osmdroid-android", version.ref = "osmdroid" }
 play-services-maps = { group = "com.google.android.gms", name = "play-services-maps", version.ref = "playServicesMaps" }
+tiff-bitmap-factory = { group = "io.github.beyka", name = "Android-TiffBitmapFactory", version.ref = "tiffBitmapFactory" }
 
 
 [plugins]

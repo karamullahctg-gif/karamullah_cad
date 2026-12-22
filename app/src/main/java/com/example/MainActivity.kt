@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import com.example.ui.PantographScreen
+import com.example.ui.autodag.AutoDagScreen
 import com.example.ui.hub.HomeDashboardScreen
 import com.example.ui.mapnoksha.MapNokshaScreen
 import com.example.ui.mapnoksha.MeasuredPlot
@@ -27,6 +28,7 @@ private enum class AppDestination {
     PANTOGRAPH,
     MAP_NOKSHA,
     PLOT_PLANNING,
+    AUTO_DAG,
 }
 
 class MainActivity : ComponentActivity() {
@@ -56,6 +58,7 @@ class MainActivity : ComponentActivity() {
                                 planningReturnTo = AppDestination.HUB
                                 currentDestination = AppDestination.PLOT_PLANNING
                             },
+                            onOpenAutoDag = { currentDestination = AppDestination.AUTO_DAG },
                         )
                         AppDestination.PANTOGRAPH -> PantographScreen(
                             onBackToHub = { currentDestination = AppDestination.HUB },
@@ -72,6 +75,14 @@ class MainActivity : ComponentActivity() {
                             importedPlot = pendingPlanningPlot,
                             onConsumeImportedPlot = { pendingPlanningPlot = null },
                             onBack = { currentDestination = planningReturnTo },
+                        )
+                        AppDestination.AUTO_DAG -> AutoDagScreen(
+                            onBackToHub = { currentDestination = AppDestination.HUB },
+                            onOpenPlanning = { plot ->
+                                pendingPlanningPlot = plot
+                                planningReturnTo = AppDestination.AUTO_DAG
+                                currentDestination = AppDestination.PLOT_PLANNING
+                            },
                         )
                     }
                 }

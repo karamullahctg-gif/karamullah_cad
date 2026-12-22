@@ -8,6 +8,9 @@
     <string name="hub_tool_map_title">স্যাটেলাইট ম্যাপে নকশা</string>
     <string name="hub_tool_map_desc">স্যাটেলাইট + লেবেল ও ওপেন স্ট্রিট ম্যাপে ২ বা ৪ পয়েন্ট মিলিয়ে মৌজা নকশা নিখুঁতভাবে ওভারলে করুন।</string>
     <string name="hub_tool_map_cta">ম্যাপে নকশা খুলুন</string>
+    <string name="hub_tool_autodag_title">নকশায় অটো দাগ</string>
+    <string name="hub_tool_autodag_desc">ছবি, PDF বা TIFF মৌজা নকশার দাগের ভেতরে এক ট্যাপেই স্বয়ংক্রিয় সীমানা, বাহুর মাপ, শতক হিসাব ও দাগ বন্টন করুন।</string>
+    <string name="hub_tool_autodag_cta">অটো দাগ চালু করুন</string>
     <string name="map_noksha_title">ম্যাপে নকশা ওভারলে</string>
     <string name="map_noksha_subtitle">২ বা ৪ পয়েন্ট মিলিয়ে স্যাটেলাইট ম্যাপে বসান</string>
     <string name="map_noksha_pick_pdf">PDF নকশা</string>

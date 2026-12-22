@@ -130,6 +130,7 @@ dependencies {
   implementation(libs.play.services.maps)
   implementation(libs.osmdroid)
   implementation(libs.retrofit)
+  implementation(libs.tiff.bitmap.factory)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
