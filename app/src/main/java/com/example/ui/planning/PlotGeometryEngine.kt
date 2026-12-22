@@ -432,10 +432,196 @@ object PlotGeometryEngine {
     }
 
     /**
+     * Live preview of road deduction and net divisible plot area using the exact same
+     * geometric solver as [subdividePlotDetailed].
+     */
+    data class SubdivisionPreviewEstimate(
+        val totalAreaSqFt: Double,
+        val roadAreaSqFt: Double,
+        val netPlotAreaSqFt: Double,
+        val effectiveRoadWidthFt: Double,
+        val warningBn: String? = null,
+    )
+
+    private data class CutAxis(
+        val nx: Double,
+        val ny: Double,
+        val minProj: Double,
+        val maxProj: Double,
+        val span: Double,
+    )
+
+    private data class RoadPlacement(
+        val rStart: Double,
+        val rEnd: Double,
+        val effectiveWidthFt: Double,
+        val bestSplitK: Int,
+        val roadApplied: Boolean,
+        val warningBn: String? = null,
+    )
+
+    /**
+     * Builds the projection axis perpendicular to [refEdgeIndex] of the ORIGINAL [rawPoints]
+     * (so reversed/CW polygons never invert the user's selected edge index!).
+     * Guarantees the normal points inward from the chosen reference edge.
+     */
+    private fun resolveCutAxis(rawPoints: List<PlanningPoint>, refEdgeIndex: Int?): CutAxis {
+        val n = rawPoints.size
+        val edgeIdx = refEdgeIndex?.takeIf { it in rawPoints.indices }
+            ?: rawPoints.indices.maxByOrNull { i ->
+                distance(rawPoints[i], rawPoints[(i + 1) % n])
+            } ?: 0
+        val p1 = rawPoints[edgeIdx]
+        val p2 = rawPoints[(edgeIdx + 1) % n]
+        val edx = p2.x - p1.x
+        val edy = p2.y - p1.y
+        val elen = hypot(edx, edy).coerceAtLeast(1e-6)
+        var nx = -edy / elen
+        var ny = edx / elen
+        // Flip normal if original polygon has negative signedArea so it always points inward
+        if (signedArea(rawPoints) < 0.0) {
+            nx = -nx
+            ny = -ny
+        }
+        val projections = rawPoints.map { it.x * nx + it.y * ny }
+        val minProj = projections.minOrNull() ?: 0.0
+        val maxProj = projections.maxOrNull() ?: 0.0
+        val span = (maxProj - minProj).coerceAtLeast(1e-4)
+        return CutAxis(nx, ny, minProj, maxProj, span)
+    }
+
+    private fun formatRoadWidthBn(widthFt: Double): String {
+        val isWhole = abs(widthFt - kotlin.math.round(widthFt)) < 0.05
+        return toBengaliDigits(if (isWhole) "%.0f".format(widthFt) else "%.1f".format(widthFt))
+    }
+
+    /**
+     * Dynamically solves road placement without hardcoded 50% or fixed margin clamping:
+     * - Prevents IllegalArgumentException on thin plots
+     * - For MIDDLE roads, picks split index k whose cumulative weight is closest to 0.5,
+     *   then binary-searches rStart so leftArea / (leftArea + rightArea) == targetLeftFrac EXACTLY
+     *   (fixes unequal 3-part splits, tapered triangles, and prevents overlapping plots).
+     */
+    private fun computeRoadPlacement(
+        cleanPlotPts: List<PlanningPoint>,
+        axis: CutAxis,
+        normalizedWeights: List<Double>,
+        roadOption: RoadOption,
+        roadWidthFt: Double,
+    ): RoadPlacement {
+        if (roadOption == RoadOption.NONE) {
+            return RoadPlacement(axis.maxProj, axis.maxProj, 0.0, 0, roadApplied = false)
+        }
+        val maxAllowed = axis.span * 0.35
+        if (axis.span < 2.0 || maxAllowed < 0.5) {
+            return RoadPlacement(
+                rStart = axis.maxProj,
+                rEnd = axis.maxProj,
+                effectiveWidthFt = 0.0,
+                bestSplitK = 0,
+                roadApplied = false,
+                warningBn = "প্লটটি রাস্তার জন্য খুব সরু হওয়ায় রাস্তা ছাড়া ভাগ করা হয়েছে।",
+            )
+        }
+        val clamped = roadWidthFt.coerceIn(0.5, maxAllowed)
+        val widthWarn = if (clamped < roadWidthFt - 0.1) {
+            "প্লটের মাপ অনুযায়ী রাস্তার প্রস্থ ${formatRoadWidthBn(clamped)}' করা হয়েছে।"
+        } else null
+
+        return when (roadOption) {
+            RoadOption.NONE -> RoadPlacement(axis.maxProj, axis.maxProj, 0.0, 0, roadApplied = false)
+            RoadOption.SIDE -> RoadPlacement(
+                rStart = axis.maxProj - clamped,
+                rEnd = axis.maxProj,
+                effectiveWidthFt = clamped,
+                bestSplitK = 0,
+                roadApplied = true,
+                warningBn = widthWarn,
+            )
+            RoadOption.MIDDLE -> {
+                var bestK = 1
+                var bestDiff = Double.MAX_VALUE
+                var cum = 0.0
+                for (i in 0 until normalizedWeights.size - 1) {
+                    cum += normalizedWeights[i]
+                    val diff = abs(cum - 0.5)
+                    if (diff < bestDiff - 1e-9) {
+                        bestDiff = diff
+                        bestK = i + 1
+                    }
+                }
+                val targetLeftFrac = normalizedWeights.take(bestK).sum().coerceIn(1e-4, 1.0 - 1e-4)
+                val loLimit = axis.minProj + 1e-3
+                val hiLimit = (axis.maxProj - clamped - 1e-3).coerceAtLeast(loLimit)
+                var a = loLimit
+                var b = hiLimit
+                repeat(50) {
+                    val mid = (a + b) * 0.5
+                    val leftA = areaSqFeet(clipRange(cleanPlotPts, axis.nx, axis.ny, axis.minProj, mid))
+                    val rightA = areaSqFeet(clipRange(cleanPlotPts, axis.nx, axis.ny, mid + clamped, axis.maxProj))
+                    val denom = leftA + rightA
+                    val frac = if (denom > 1e-9) leftA / denom else 0.5
+                    if (frac < targetLeftFrac) a = mid else b = mid
+                }
+                val rStart = (a + b) * 0.5
+                val rEnd = rStart + clamped
+                RoadPlacement(
+                    rStart = rStart,
+                    rEnd = rEnd,
+                    effectiveWidthFt = clamped,
+                    bestSplitK = bestK,
+                    roadApplied = true,
+                    warningBn = widthWarn,
+                )
+            }
+        }
+    }
+
+    /**
+     * Computes live road and net divisible area preview for SmartSubdivideSheet
+     * using the exact same geometric solver as [subdividePlotDetailed].
+     */
+    fun estimateSubdivisionAreas(
+        plot: PlanningPlot,
+        refEdgeIndex: Int?,
+        weights: List<Double>,
+        roadOption: RoadOption,
+        roadWidthFt: Double,
+    ): SubdivisionPreviewEstimate {
+        val total = areaSqFeet(plot.points)
+        if (plot.points.size < 3 || total < 1.0 || roadOption == RoadOption.NONE) {
+            return SubdivisionPreviewEstimate(total, 0.0, total, 0.0)
+        }
+        val cleanPlotPts = ensureConsistentWinding(plot.points)
+        val safeWeights = if (weights.size >= 2 && weights.sum() > 1e-6) {
+            val s = weights.sum()
+            weights.map { it.coerceAtLeast(0.0) / s }
+        } else {
+            listOf(0.5, 0.5)
+        }
+        val axis = resolveCutAxis(plot.points, refEdgeIndex)
+        val placement = computeRoadPlacement(cleanPlotPts, axis, safeWeights, roadOption, roadWidthFt)
+        if (!placement.roadApplied) {
+            return SubdivisionPreviewEstimate(total, 0.0, total, 0.0, placement.warningBn)
+        }
+        val roadPts = clipRange(cleanPlotPts, axis.nx, axis.ny, placement.rStart, placement.rEnd)
+        val roadArea = if (roadPts.size >= 3) areaSqFeet(roadPts) else 0.0
+        val netArea = (total - roadArea).coerceAtLeast(0.0)
+        return SubdivisionPreviewEstimate(
+            totalAreaSqFt = total,
+            roadAreaSqFt = roadArea,
+            netPlotAreaSqFt = netArea,
+            effectiveRoadWidthFt = placement.effectiveWidthFt,
+            warningBn = placement.warningBn,
+        )
+    }
+
+    /**
      * Survey-grade Smart Auto Subdivision with:
-     * - Custom [roadWidthFt]
-     * - Area-balanced weight distribution around middle roads (prevents unequal halves on tapered plots!)
-     * - 40-iteration binary search for sub-0.01 sq ft precision
+     * - Winding-safe reference edge mapping
+     * - Self-intersection guard (prevents nonsensical bowtie splits)
+     * - Dynamic road width safety (no crash on thin plots)
+     * - Exact weight-aware area-balanced MIDDLE road placement (50-iter binary search)
      * - Explicit area conservation report & concave-polygon caution warning
      */
     fun subdividePlotDetailed(
@@ -451,113 +637,75 @@ object PlotGeometryEngine {
         if (plot.points.size < 3 || weights.size < 2 || origArea < 1.0) {
             return SubdivisionResult(listOf(plot), origArea, origArea, 0.0, 0.0)
         }
-        val convexWarning = if (!isConvex(plot.points)) {
-            "সতর্কতা: প্লটটি বাঁকা/অবতল হওয়ায় কিছু প্রান্তে ‘২-বিন্দু ভাগ’ দিয়ে হাতে যাচাই করুন।"
-        } else null
+        if (hasSelfIntersection(plot.points)) {
+            return SubdivisionResult(
+                pieces = listOf(plot),
+                originalAreaSqFt = origArea,
+                resultAreaSqFt = origArea,
+                roadAreaSqFt = 0.0,
+                errorSqFt = 0.0,
+                warningBn = "প্লটের সীমানা পরস্পর ক্রস করেছে — আগে কোণা ঠিক করে নিন।",
+            )
+        }
+        val warnings = mutableListOf<String>()
+        if (!isConvex(plot.points)) {
+            warnings.add("প্লটটি বাঁকা/অবতল হওয়ায় কিছু প্রান্তে ‘২-বিন্দু ভাগ’ দিয়ে হাতে যাচাই করুন।")
+        }
 
         val cleanPlotPts = ensureConsistentWinding(plot.points)
         val totalWeight = weights.sum().coerceAtLeast(1e-6)
-        val normalizedWeights = weights.map { it / totalWeight }
+        val normalizedWeights = weights.map { it.coerceAtLeast(0.0) / totalWeight }
 
-        val edgeIdx = refEdgeIndex?.takeIf { it in cleanPlotPts.indices }
-            ?: cleanPlotPts.indices.maxByOrNull { i ->
-                distance(cleanPlotPts[i], cleanPlotPts[(i + 1) % cleanPlotPts.size])
-            } ?: 0
-        val p1 = cleanPlotPts[edgeIdx]
-        val p2 = cleanPlotPts[(edgeIdx + 1) % cleanPlotPts.size]
-        val edx = p2.x - p1.x
-        val edy = p2.y - p1.y
-        val elen = hypot(edx, edy).coerceAtLeast(1e-6)
-        val nx = -edy / elen
-        val ny = edx / elen
-
-        val projections = cleanPlotPts.map { it.x * nx + it.y * ny }
-        val minProj = projections.minOrNull() ?: 0.0
-        val maxProj = projections.maxOrNull() ?: 0.0
-        val span = (maxProj - minProj).coerceAtLeast(1e-4)
-        val clampedRoad = roadWidthFt.coerceIn(2.0, span * 0.35)
+        // Compute axis from original plot.points so refEdgeIndex always matches UI edge labels!
+        val axis = resolveCutAxis(plot.points, refEdgeIndex)
+        val placement = computeRoadPlacement(cleanPlotPts, axis, normalizedWeights, roadOption, roadWidthFt)
+        placement.warningBn?.let { warnings.add(it) }
 
         val roadPolys = mutableListOf<PlanningPlot>()
-        val targetPlotSlices = mutableListOf<Pair<Double, Double>>()
-
-        when (roadOption) {
-            RoadOption.NONE -> targetPlotSlices.add(minProj to maxProj)
-            RoadOption.SIDE -> {
-                val roadStart = maxProj - clampedRoad
-                val roadPts = clipRange(cleanPlotPts, nx, ny, roadStart, maxProj)
-                if (roadPts.size >= 3 && areaSqFeet(roadPts) >= 1.0) {
-                    roadPolys.add(
-                        PlanningPlot(
-                            label = "রাস্তা (${toBengaliDigits("%.0f".format(clampedRoad))}')",
-                            subLabel = "প্রস্তাবিত রাস্তা",
-                            colorArgb = ROAD_FILL_COLOR,
-                            strokeArgb = ROAD_STROKE_COLOR,
-                            points = ensureConsistentWinding(roadPts),
-                            isRoad = true,
-                        )
+        if (placement.roadApplied) {
+            val roadPts = clipRange(cleanPlotPts, axis.nx, axis.ny, placement.rStart, placement.rEnd)
+            if (roadPts.size >= 3 && areaSqFeet(roadPts) >= 0.5) {
+                val widthLabel = formatRoadWidthBn(placement.effectiveWidthFt)
+                val roadSub = if (roadOption == RoadOption.MIDDLE) "মাঝের রাস্তা" else "প্রস্তাবিত রাস্তা"
+                roadPolys.add(
+                    PlanningPlot(
+                        label = "রাস্তা ($widthLabel')",
+                        subLabel = roadSub,
+                        colorArgb = ROAD_FILL_COLOR,
+                        strokeArgb = ROAD_STROKE_COLOR,
+                        points = ensureConsistentWinding(roadPts),
+                        isRoad = true,
                     )
-                }
-                targetPlotSlices.add(minProj to roadStart)
-            }
-            RoadOption.MIDDLE -> {
-                // Place middle road at the AREA-weighted median split so tapered/irregular plots balance properly!
-                val totalHalf = origArea * 0.5
-                var a = minProj
-                var b = maxProj
-                repeat(40) {
-                    val mid = (a + b) * 0.5
-                    if (areaSqFeet(clipRange(cleanPlotPts, nx, ny, minProj, mid)) < totalHalf) a = mid else b = mid
-                }
-                val midLine = (a + b) * 0.5
-                val rStart = (midLine - clampedRoad * 0.5).coerceAtLeast(minProj + span * 0.08)
-                val rEnd = (midLine + clampedRoad * 0.5).coerceAtMost(maxProj - span * 0.08)
-                val roadPts = clipRange(cleanPlotPts, nx, ny, rStart, rEnd)
-                if (roadPts.size >= 3 && areaSqFeet(roadPts) >= 1.0) {
-                    roadPolys.add(
-                        PlanningPlot(
-                            label = "রাস্তা (${toBengaliDigits("%.0f".format(clampedRoad))}')",
-                            subLabel = "মাঝের রাস্তা",
-                            colorArgb = ROAD_FILL_COLOR,
-                            strokeArgb = ROAD_STROKE_COLOR,
-                            points = ensureConsistentWinding(roadPts),
-                            isRoad = true,
-                        )
-                    )
-                }
-                targetPlotSlices.add(minProj to rStart)
-                targetPlotSlices.add(rEnd to maxProj)
+                )
             }
         }
 
         val results = mutableListOf<PlanningPlot>()
-        if (roadOption == RoadOption.MIDDLE && targetPlotSlices.size == 2) {
-            val (lLo, lHi) = targetPlotSlices[0]
-            val (rLo, rHi) = targetPlotSlices[1]
-            val leftArea = areaSqFeet(clipRange(cleanPlotPts, nx, ny, lLo, lHi))
-            val rightArea = areaSqFeet(clipRange(cleanPlotPts, nx, ny, rLo, rHi))
-            val totalAvail = (leftArea + rightArea).coerceAtLeast(1e-6)
-            val leftTargetFrac = leftArea / totalAvail
-
-            // Choose split index whose cumulative weight best matches actual left-side area!
-            var bestK = 1
-            var bestDiff = Double.MAX_VALUE
-            var cum = 0.0
-            for (i in 0 until normalizedWeights.size - 1) {
-                cum += normalizedWeights[i]
-                val diff = abs(cum - leftTargetFrac)
-                if (diff < bestDiff) {
-                    bestDiff = diff
-                    bestK = i + 1
-                }
-            }
-            val leftWeights = normalizedWeights.take(bestK)
-            val rightWeights = normalizedWeights.drop(bestK)
-            results.addAll(sliceInterval(cleanPlotPts, nx, ny, lLo, lHi, leftWeights, 0, plot.label, customNames, keepSerial))
+        if (roadOption == RoadOption.MIDDLE && placement.roadApplied) {
+            val k = placement.bestSplitK
+            val leftWeights = normalizedWeights.take(k)
+            val rightWeights = normalizedWeights.drop(k)
+            results.addAll(
+                sliceInterval(
+                    cleanPlotPts, axis.nx, axis.ny, axis.minProj, placement.rStart,
+                    leftWeights, 0, plot.label, customNames, keepSerial,
+                )
+            )
             results.addAll(roadPolys)
-            results.addAll(sliceInterval(cleanPlotPts, nx, ny, rLo, rHi, rightWeights, bestK, plot.label, customNames, keepSerial))
+            results.addAll(
+                sliceInterval(
+                    cleanPlotPts, axis.nx, axis.ny, placement.rEnd, axis.maxProj,
+                    rightWeights, k, plot.label, customNames, keepSerial,
+                )
+            )
         } else {
-            val (lo, hi) = targetPlotSlices[0]
-            results.addAll(sliceInterval(cleanPlotPts, nx, ny, lo, hi, normalizedWeights, 0, plot.label, customNames, keepSerial))
+            val plotEnd = if (placement.roadApplied) placement.rStart else axis.maxProj
+            results.addAll(
+                sliceInterval(
+                    cleanPlotPts, axis.nx, axis.ny, axis.minProj, plotEnd,
+                    normalizedWeights, 0, plot.label, customNames, keepSerial,
+                )
+            )
             results.addAll(roadPolys)
         }
 
@@ -570,7 +718,7 @@ object PlotGeometryEngine {
             resultAreaSqFt = sumArea,
             roadAreaSqFt = roadArea,
             errorSqFt = abs(origArea - sumArea),
-            warningBn = convexWarning,
+            warningBn = warnings.takeIf { it.isNotEmpty() }?.joinToString(" • "),
         )
     }
 

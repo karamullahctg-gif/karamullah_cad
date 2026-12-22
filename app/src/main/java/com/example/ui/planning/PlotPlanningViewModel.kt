@@ -589,6 +589,14 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
             roadWidthFt = roadWidthFt,
             keepSerial = keepSerial,
         )
+        if (res.pieces.size == 1 && res.pieces.first().id == target.id) {
+            _uiState.update {
+                it.copy(
+                    statusMessage = res.warningBn ?: "প্লটটি ভাগ করা যায়নি — অন্য বাহু বা মাপ চেষ্টা করুন।",
+                )
+            }
+            return
+        }
         pushSnapshot(current)
         val updated = current.plots.toMutableList().apply {
             removeAt(idx)

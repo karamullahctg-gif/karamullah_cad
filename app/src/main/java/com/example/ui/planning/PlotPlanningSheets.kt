@@ -83,6 +83,19 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftCanvasTint
 import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.SurveyNavy
+import java.util.Locale
+
+private fun parseSurveyDecimal(raw: String): Double? {
+    val normalized = buildString(raw.length) {
+        raw.trim().forEach { ch ->
+            when (ch) {
+                in '০'..'৯' -> append('0' + (ch - '০'))
+                else -> append(ch)
+            }
+        }
+    }
+    return normalized.toDoubleOrNull()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,13 +116,45 @@ fun SmartSubdivideSheet(
     var divisionMode by remember { mutableStateOf(DivisionMode.EQUAL) }
     var roadOption by remember { mutableStateOf(RoadOption.NONE) }
     var roadWidthFt by remember { mutableStateOf(initialRoadWidthFt) }
-    var customRoadText by remember { mutableStateOf("%.0f".format(initialRoadWidthFt)) }
+    var customRoadText by remember { mutableStateOf(String.format(Locale.US, "%.0f", initialRoadWidthFt)) }
     var keepSerial by remember { mutableStateOf(true) }
 
     val partNames = remember { mutableStateListOf("প্লট ১", "প্লট ২", "প্লট ৩", "প্লট ৪", "প্লট ৫", "প্লট ৬", "প্লট ৭", "প্লট ৮") }
-    val partValues = remember { mutableStateListOf("50", "50", "33.3", "25", "20", "16.7", "14.3", "12.5") }
+    val partValues = remember { mutableStateListOf("50.0", "50.0", "33.3", "25.0", "20.0", "16.7", "14.3", "12.5") }
 
-    val sheetTotalInUnit = totalSqFt / areaUnit.sqFeetDivisor
+    val parsedPartWeights = (0 until partCount).map { idx ->
+        when (divisionMode) {
+            DivisionMode.EQUAL -> 1.0
+            DivisionMode.BY_AREA, DivisionMode.BY_PERCENT -> parseSurveyDecimal(partValues[idx])
+        }
+    }
+    val hasInvalidPartInput = divisionMode != DivisionMode.EQUAL && parsedPartWeights.any { it == null || it <= 0.0 }
+    val safePreviewWeights = if (divisionMode == DivisionMode.EQUAL || hasInvalidPartInput) {
+        List(partCount) { 1.0 }
+    } else {
+        parsedPartWeights.map { it ?: 1.0 }
+    }
+    val previewEstimate = remember(plot, selectedRefEdge, safePreviewWeights, roadOption, roadWidthFt) {
+        PlotGeometryEngine.estimateSubdivisionAreas(
+            plot = plot,
+            refEdgeIndex = selectedRefEdge,
+            weights = safePreviewWeights,
+            roadOption = roadOption,
+            roadWidthFt = roadWidthFt,
+        )
+    }
+    val netTotalInUnit = previewEstimate.netPlotAreaSqFt / areaUnit.sqFeetDivisor
+    val roadAreaInUnit = previewEstimate.roadAreaSqFt / areaUnit.sqFeetDivisor
+
+    fun refillEqualValues(mode: DivisionMode, count: Int, netUnitArea: Double) {
+        if (mode == DivisionMode.BY_PERCENT) {
+            val eq = String.format(Locale.US, "%.1f", 100.0 / count)
+            for (i in 0 until count) partValues[i] = eq
+        } else if (mode == DivisionMode.BY_AREA) {
+            val eq = String.format(Locale.US, "%.2f", netUnitArea / count)
+            for (i in 0 until count) partValues[i] = eq
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -140,16 +185,23 @@ fun SmartSubdivideSheet(
                 IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "বন্ধ করুন") }
             }
 
-            // Total Area Card
+            // Total Area Card (with live road deduction preview when road is enabled)
             Surface(color = MapGreenSoftBg, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MapGreen.copy(alpha = 0.25f)), modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text("মোট জমি • ${plot.label}", style = MaterialTheme.typography.labelMedium, color = MapGreen)
                         Text(areaUnit.format(totalSqFt), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 21.sp), color = SurveyNavy)
+                        if (roadOption != RoadOption.NONE && previewEstimate.roadAreaSqFt > 0.1) {
+                            Text(
+                                text = "রাস্তা: ${toBengaliDigits("%.2f".format(roadAreaInUnit))} ${areaUnit.labelBn} • নিট প্লট: ${toBengaliDigits("%.2f".format(netTotalInUnit))} ${areaUnit.labelBn}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFF006D5B),
+                            )
+                        }
                     }
                     Box {
                         Surface(
@@ -162,7 +214,17 @@ fun SmartSubdivideSheet(
                         }
                         DropdownMenu(expanded = showUnitMenu, onDismissRequest = { showUnitMenu = false }) {
                             PlanningAreaUnit.entries.forEach { u ->
-                                DropdownMenuItem(text = { Text(u.labelBn) }, onClick = { areaUnit = u; showUnitMenu = false })
+                                DropdownMenuItem(
+                                    text = { Text(u.labelBn) },
+                                    onClick = {
+                                        areaUnit = u
+                                        showUnitMenu = false
+                                        if (divisionMode == DivisionMode.BY_AREA) {
+                                            val nextNet = previewEstimate.netPlotAreaSqFt / u.sqFeetDivisor
+                                            refillEqualValues(divisionMode, partCount, nextNet)
+                                        }
+                                    },
+                                )
                             }
                         }
                     }
@@ -187,9 +249,19 @@ fun SmartSubdivideSheet(
                 Text("২. কত ভাগে বণ্টন হবে?", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SurveyNavy)
                 Surface(color = SoftCanvasTint, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, SubtleBorder)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { if (partCount > 2) partCount-- }) { Icon(Icons.Filled.Remove, contentDescription = "কমান") }
+                        IconButton(onClick = {
+                            if (partCount > 2) {
+                                partCount--
+                                refillEqualValues(divisionMode, partCount, netTotalInUnit)
+                            }
+                        }) { Icon(Icons.Filled.Remove, contentDescription = "কমান") }
                         Text(toBengaliDigits(partCount), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = SurveyNavy, modifier = Modifier.padding(horizontal = 6.dp))
-                        IconButton(onClick = { if (partCount < 8) partCount++ }) { Icon(Icons.Filled.Add, contentDescription = "বাড়ান") }
+                        IconButton(onClick = {
+                            if (partCount < 8) {
+                                partCount++
+                                refillEqualValues(divisionMode, partCount, netTotalInUnit)
+                            }
+                        }) { Icon(Icons.Filled.Add, contentDescription = "বাড়ান") }
                     }
                 }
             }
@@ -202,13 +274,7 @@ fun SmartSubdivideSheet(
                         label = m.labelBn,
                         onClick = {
                             divisionMode = m
-                            if (m == DivisionMode.BY_PERCENT) {
-                                val eq = "%.1f".format(100.0 / partCount)
-                                for (i in 0 until partCount) partValues[i] = eq
-                            } else if (m == DivisionMode.BY_AREA) {
-                                val eq = "%.2f".format(sheetTotalInUnit / partCount)
-                                for (i in 0 until partCount) partValues[i] = eq
-                            }
+                            refillEqualValues(m, partCount, netTotalInUnit)
                         },
                         modifier = Modifier.weight(1f),
                     )
@@ -219,7 +285,8 @@ fun SmartSubdivideSheet(
             Surface(color = SoftCanvasTint.copy(alpha = 0.55f), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, SubtleBorder), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (i in 0 until partCount) {
-                        val equalDisplay = "%.3f".format(sheetTotalInUnit / partCount)
+                        val equalDisplay = "%.3f".format(netTotalInUnit / partCount)
+                        val rowInvalid = divisionMode != DivisionMode.EQUAL && ((parsedPartWeights[i] ?: 0.0) <= 0.0)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -241,6 +308,7 @@ fun SmartSubdivideSheet(
                                 },
                                 onValueChange = { if (divisionMode != DivisionMode.EQUAL) partValues[i] = it },
                                 readOnly = divisionMode == DivisionMode.EQUAL,
+                                isError = rowInvalid,
                                 singleLine = true,
                                 suffix = if (divisionMode == DivisionMode.BY_PERCENT) ({ Text("%", fontSize = 11.sp) }) else null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -250,27 +318,42 @@ fun SmartSubdivideSheet(
                         }
                     }
 
-                    // Live Sum Verification Bar for BY_PERCENT and BY_AREA
+                    // Live Sum Verification Bar for BY_PERCENT and BY_AREA (against NET area after road!)
                     if (divisionMode != DivisionMode.EQUAL) {
-                        val enteredSum = (0 until partCount).sumOf { partValues[it].toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 }
-                        val target = if (divisionMode == DivisionMode.BY_PERCENT) 100.0 else sheetTotalInUnit
+                        val enteredSum = parsedPartWeights.sumOf { (it ?: 0.0).coerceAtLeast(0.0) }
+                        val target = if (divisionMode == DivisionMode.BY_PERCENT) 100.0 else netTotalInUnit
                         val diff = enteredSum - target
-                        val ok = kotlin.math.abs(diff) <= (if (divisionMode == DivisionMode.BY_PERCENT) 0.5 else target * 0.02)
-                        val msg = if (divisionMode == DivisionMode.BY_PERCENT) {
-                            if (ok) "মোট: ${toBengaliDigits("%.1f".format(enteredSum))}% — নিখুঁতভাবে মিলেছে ✓"
-                            else "মোট: ${toBengaliDigits("%.1f".format(enteredSum))}% (আনুপাতিক হারে ভাগ হবে)"
-                        } else {
-                            "ইনপুট মোট: ${toBengaliDigits("%.2f".format(enteredSum))} ${areaUnit.labelBn} / জমি: ${toBengaliDigits("%.2f".format(target))} ${areaUnit.labelBn}"
+                        val ok = !hasInvalidPartInput && kotlin.math.abs(diff) <= (if (divisionMode == DivisionMode.BY_PERCENT) 0.5 else (target * 0.02).coerceAtLeast(0.01))
+                        val msg = when {
+                            hasInvalidPartInput -> "প্রতিটি ভাগের ঘরে ০-এর বড় সঠিক সংখ্যা লিখুন"
+                            divisionMode == DivisionMode.BY_PERCENT -> {
+                                if (ok) "মোট: ${toBengaliDigits("%.1f".format(enteredSum))}% — নিখুঁতভাবে মিলেছে ✓"
+                                else "মোট: ${toBengaliDigits("%.1f".format(enteredSum))}% (আনুপাতিক হারে ভাগ হবে)"
+                            }
+                            roadOption != RoadOption.NONE && previewEstimate.roadAreaSqFt > 0.1 ->
+                                "ইনপুট: ${toBengaliDigits("%.2f".format(enteredSum))} / নিট জমি: ${toBengaliDigits("%.2f".format(target))} ${areaUnit.labelBn}" +
+                                    if (ok) " ✓" else " (আনুপাতিক হারে ভাগ হবে)"
+                            else ->
+                                "ইনপুট: ${toBengaliDigits("%.2f".format(enteredSum))} / জমি: ${toBengaliDigits("%.2f".format(target))} ${areaUnit.labelBn}" +
+                                    if (ok) " ✓" else " (আনুপাতিক হারে ভাগ হবে)"
                         }
                         Surface(
-                            color = if (ok) MapGreenSoftBg else Color(0xFFFFF8E1),
+                            color = when {
+                                hasInvalidPartInput -> Color(0xFFFFEBEE)
+                                ok -> MapGreenSoftBg
+                                else -> Color(0xFFFFF8E1)
+                            },
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 text = msg,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (ok) MapGreen else Color(0xFF9A5B00),
+                                color = when {
+                                    hasInvalidPartInput -> Color(0xFFC62828)
+                                    ok -> MapGreen
+                                    else -> Color(0xFF9A5B00)
+                                },
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
@@ -307,7 +390,7 @@ fun SmartSubdivideSheet(
                                 selectedBg = Color(0xFF006D5B),
                                 onClick = {
                                     roadWidthFt = w
-                                    customRoadText = "%.0f".format(w)
+                                    customRoadText = String.format(Locale.US, "%.0f", w)
                                 },
                             )
                         }
@@ -315,7 +398,7 @@ fun SmartSubdivideSheet(
                             value = customRoadText,
                             onValueChange = { txt ->
                                 customRoadText = txt
-                                txt.toDoubleOrNull()?.takeIf { it in 2.0..40.0 }?.let { roadWidthFt = it }
+                                parseSurveyDecimal(txt)?.takeIf { it in 1.0..60.0 }?.let { roadWidthFt = it }
                             },
                             label = { Text("কাস্টম", fontSize = 10.sp) },
                             singleLine = true,
@@ -323,9 +406,16 @@ fun SmartSubdivideSheet(
                             modifier = Modifier.width(86.dp),
                         )
                     }
+                    previewEstimate.warningBn?.let { warn ->
+                        Text(
+                            text = "⚠ $warn",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFF9A5B00),
+                        )
+                    }
                     if (roadOption == RoadOption.MIDDLE) {
                         Text(
-                            text = "মাঝের রাস্তাটি প্লটের আসল ক্ষেত্রফলের মাঝামাঝি বসে বাম-ডান অংশ ব্যালেন্স করবে।",
+                            text = "মাঝের রাস্তাটি প্লটগুলোর অনুপাত ও আসল ক্ষেত্রফল হিসাব করে নিখুঁতভাবে বসবে।",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedText,
                         )
@@ -342,15 +432,10 @@ fun SmartSubdivideSheet(
             // Apply CTA
             Button(
                 onClick = {
-                    val weights = List(partCount) { i ->
-                        when (divisionMode) {
-                            DivisionMode.EQUAL -> 1.0
-                            DivisionMode.BY_AREA, DivisionMode.BY_PERCENT ->
-                                partValues[i].toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
-                        }
-                    }
+                    val weights = safePreviewWeights
                     onApply(selectedRefEdge, weights, partNames.take(partCount), roadOption, roadWidthFt, keepSerial)
                 },
+                enabled = !hasInvalidPartInput,
                 colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(52.dp).testTag("smart_subdivide_apply_button"),
