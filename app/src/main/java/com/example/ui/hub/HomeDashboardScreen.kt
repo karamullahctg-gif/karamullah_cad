@@ -153,7 +153,7 @@ fun HomeDashboardScreen(
                     }
                 }
 
-                // Tool Cards: side-by-side on medium/tablet, stacked on phone
+                // Tool Cards: 2×2 3D isometric grid matching শেপ ও ক্ষেত্রফল
                 AnimatedVisibility(
                     visible = visible,
                     enter = fadeIn() + slideInVertically(
@@ -161,61 +161,12 @@ fun HomeDashboardScreen(
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                     ),
                 ) {
-                    if (isWide) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                PantographToolCard(
-                                    onClick = onOpenPantograph,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                MapNokshaToolCard(
-                                    onClick = onOpenMapNoksha,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                PlotPlanningToolCard(
-                                    onClick = onOpenPlotPlanning,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                AutoDagToolCard(
-                                    onClick = onOpenAutoDag,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            PantographToolCard(
-                                onClick = onOpenPantograph,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            MapNokshaToolCard(
-                                onClick = onOpenMapNoksha,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            AutoDagToolCard(
-                                onClick = onOpenAutoDag,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            PlotPlanningToolCard(
-                                onClick = onOpenPlotPlanning,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
+                    StandaloneToolGrid(
+                        onOpenPantograph = onOpenPantograph,
+                        onOpenMapNoksha = onOpenMapNoksha,
+                        onOpenAutoDag = onOpenAutoDag,
+                        onOpenPlotPlanning = onOpenPlotPlanning,
+                    )
                 }
 
                 // Compact architecture / workflow info note + full task-by-task guide button
