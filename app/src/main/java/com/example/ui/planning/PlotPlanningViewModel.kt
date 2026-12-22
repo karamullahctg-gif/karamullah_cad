@@ -11,8 +11,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.UUID
 
 private data class PlanningSnapshot(
@@ -63,28 +61,21 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
         persistCurrentStateSilent()
     }
 
+    private fun snapshotOf(state: PlotPlanningUiState) = PlanningSnapshot(
+        plots = state.plots.map { it.copy(points = it.points.toList()) },
+        notes = state.notes.toList(),
+        selectedPlotIndex = state.selectedPlotIndex,
+    )
+
     private fun pushSnapshot(state: PlotPlanningUiState) {
-        undoStack.addLast(
-            PlanningSnapshot(
-                plots = state.plots.map { it.copy(points = it.points.toList()) },
-                notes = state.notes.toList(),
-                selectedPlotIndex = state.selectedPlotIndex,
-            )
-        )
+        undoStack.addLast(snapshotOf(state))
         if (undoStack.size > 40) undoStack.removeFirst()
         redoStack.clear()
     }
 
     fun undo() {
         if (undoStack.isEmpty()) return
-        val current = _uiState.value
-        redoStack.addLast(
-            PlanningSnapshot(
-                plots = current.plots.map { it.copy(points = it.points.toList()) },
-                notes = current.notes.toList(),
-                selectedPlotIndex = current.selectedPlotIndex,
-            )
-        )
+        redoStack.addLast(snapshotOf(_uiState.value))
         val prev = undoStack.removeLast()
         _uiState.update {
             it.copy(
@@ -101,14 +92,7 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
 
     fun redo() {
         if (redoStack.isEmpty()) return
-        val current = _uiState.value
-        undoStack.addLast(
-            PlanningSnapshot(
-                plots = current.plots.map { it.copy(points = it.points.toList()) },
-                notes = current.notes.toList(),
-                selectedPlotIndex = current.selectedPlotIndex,
-            )
-        )
+        undoStack.addLast(snapshotOf(_uiState.value))
         val next = redoStack.removeLast()
         _uiState.update {
             it.copy(
@@ -152,21 +136,12 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
 
     fun toggleGrid() = _uiState.update { it.copy(showGrid = !it.showGrid) }
     fun toggleDiagonals() = _uiState.update { it.copy(showDiagonals = !it.showDiagonals) }
-    fun toggleAngles() {
-        _uiState.update { it.copy(showAngles = !it.showAngles) }
-        persistCurrentStateSilent()
-    }
-    fun toggleBearings() {
-        _uiState.update { it.copy(showBearings = !it.showBearings) }
-        persistCurrentStateSilent()
-    }
+    fun toggleAngles() { _uiState.update { it.copy(showAngles = !it.showAngles) }; persistCurrentStateSilent() }
+    fun toggleBearings() { _uiState.update { it.copy(showBearings = !it.showBearings) }; persistCurrentStateSilent() }
     fun toggleSnap() {
         _uiState.update {
             val next = !it.snapEnabled
-            it.copy(
-                snapEnabled = next,
-                statusMessage = if (next) "কর্নার ও গ্রিড স্ন্যাপ চালু হয়েছে" else "স্ন্যাপ বন্ধ করা হয়েছে",
-            )
+            it.copy(snapEnabled = next, statusMessage = if (next) "কর্নার ও গ্রিড স্ন্যাপ চালু হয়েছে" else "স্ন্যাপ বন্ধ করা হয়েছে")
         }
         persistCurrentStateSilent()
     }
@@ -329,11 +304,10 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
                 _uiState.update { it.copy(statusMessage = "রাস্তা আঁকতে কমপক্ষে ২টি বিন্দু দিন") }
                 return
             }
-            val roadCount = current.plots.count { it.isRoad } + 1
-            val roadPlot = PlotGeometryEngine.buildRoadStripFromPolyline(
-                current.drawingPoints,
-                widthFt = current.defaultRoadWidthFt,
-                label = "রাস্তা ${toBengaliDigits(roadCount)}",
+            val roadPlot = PlotEditingHelper.buildDrawnRoad(
+                plots = current.plots,
+                drawingPoints = current.drawingPoints,
+                defaultRoadWidthFt = current.defaultRoadWidthFt,
             ) ?: return
             pushSnapshot(current)
             _uiState.update {
@@ -355,15 +329,7 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
             return
         }
         pushSnapshot(current)
-        val n = current.nonRoadPlotCount + 1
-        val palette = PLANNING_FILL_PALETTE[(n - 1) % PLANNING_FILL_PALETTE.size]
-        val newPlot = PlanningPlot(
-            label = "প্লট ${toBengaliDigits(n)}",
-            subLabel = "কাস্টম ড্রয়িং",
-            colorArgb = palette.first,
-            strokeArgb = palette.second,
-            points = PlotGeometryEngine.ensureConsistentWinding(current.drawingPoints),
-        )
+        val newPlot = PlotEditingHelper.buildCustomDrawnPlot(current.nonRoadPlotCount, current.drawingPoints)
         _uiState.update {
             it.copy(
                 plots = it.plots + newPlot,
@@ -381,34 +347,23 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
     private fun applyLineSplit(a: PlanningPoint, b: PlanningPoint) {
         val current = _uiState.value
         val idx = current.selectedPlotIndex.coerceIn(0, (current.plots.size - 1).coerceAtLeast(0))
-        val target = current.plots.getOrNull(idx) ?: return
-        val result = PlotGeometryEngine.splitPlotByLine(target, a, b)
-        if (result.size < 2) {
+        val outcome = PlotEditingHelper.splitSelectedPlotByLine(current.plots, idx, a, b)
+        if (outcome == null) {
             _uiState.update {
-                it.copy(
-                    splitPoints = emptyList(),
-                    statusMessage = "কাটিং লাইনটি প্লটের ভেতর দিয়ে যায়নি — আবার চেষ্টা করুন",
-                )
+                it.copy(splitPoints = emptyList(), statusMessage = "কাটিং লাইনটি প্লটের ভেতর দিয়ে যায়নি — আবার চেষ্টা করুন")
             }
             return
         }
         pushSnapshot(current)
-        val newList = current.plots.toMutableList().apply {
-            removeAt(idx)
-            addAll(idx, result)
-        }
-        val origA = PlotGeometryEngine.areaSqFeet(target.points)
-        val sumA = result.sumOf { PlotGeometryEngine.areaSqFeet(it.points) }
-        val diff = kotlin.math.abs(origA - sumA)
         _uiState.update {
             it.copy(
-                plots = newList,
+                plots = outcome.updatedPlots,
                 selectedPlotIndex = idx,
                 splitPoints = emptyList(),
                 activeTool = PlanningTool.MOVE,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = false,
-                statusMessage = "প্লট ২ ভাগে ভাগ হয়েছে (মিল যাচাই ±${toBengaliDigits("%.2f".format(diff))} ব.ফু.)",
+                statusMessage = "প্লট ২ ভাগে ভাগ হয়েছে (মিল যাচাই ±${toBengaliDigits("%.2f".format(outcome.errorSqFt))} ব.ফু.)",
             )
         }
         persistCurrentStateSilent()
@@ -417,22 +372,8 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
     private fun insertVertexOnNearestEdge(pt: PlanningPoint) {
         val current = _uiState.value
         val idx = current.selectedPlotIndex.coerceIn(0, (current.plots.size - 1).coerceAtLeast(0))
-        val plot = current.plots.getOrNull(idx) ?: return
-        if (plot.points.size < 3) return
-        var bestEdge = 0
-        var bestDist = Double.MAX_VALUE
-        for (i in plot.points.indices) {
-            val a = plot.points[i]
-            val b = plot.points[(i + 1) % plot.points.size]
-            val d = PlotGeometryEngine.pointToSegmentDistance(pt, a, b)
-            if (d < bestDist) {
-                bestDist = d
-                bestEdge = i
-            }
-        }
+        val updated = PlotEditingHelper.insertVertexOnNearestEdge(current.plots, idx, pt) ?: return
         pushSnapshot(current)
-        val pts = plot.points.toMutableList().apply { add(bestEdge + 1, pt) }
-        val updated = current.plots.toMutableList().apply { set(idx, plot.copy(points = pts)) }
         _uiState.update {
             it.copy(
                 plots = updated,
@@ -450,21 +391,18 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
         val idx = current.selectedPlotIndex.coerceIn(0, (current.plots.size - 1).coerceAtLeast(0))
         val plot = current.plots.getOrNull(idx) ?: return
         if (vertexIndex !in plot.points.indices) return
-        if (plot.points.size <= 3) {
-            _uiState.update {
-                it.copy(statusMessage = "প্লটে কমপক্ষে ৩টি বিন্দু থাকতে হবে — আর মুছা যাবে না")
-            }
+        val outcome = PlotEditingHelper.removeVertexAt(current.plots, idx, vertexIndex)
+        if (outcome == null) {
+            _uiState.update { it.copy(statusMessage = "প্লটে কমপক্ষে ৩টি বিন্দু থাকতে হবে — আর মুছা যাবে না") }
             return
         }
         pushSnapshot(current)
-        val pts = plot.points.toMutableList().apply { removeAt(vertexIndex) }
-        val updated = current.plots.toMutableList().apply { set(idx, plot.copy(points = pts)) }
         _uiState.update {
             it.copy(
-                plots = updated,
+                plots = outcome.first,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = false,
-                statusMessage = "১টি বিন্দু/বাহু মুছে ফেলা হয়েছে (মোট ${toBengaliDigits(pts.size)}টি কোণা বাকি)",
+                statusMessage = "১টি বিন্দু/বাহু মুছে ফেলা হয়েছে (মোট ${toBengaliDigits(outcome.second)}টি কোণা বাকি)",
             )
         }
         persistCurrentStateSilent()
@@ -474,7 +412,7 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
         val current = _uiState.value
         val idx = current.selectedPlotIndex.coerceIn(0, (current.plots.size - 1).coerceAtLeast(0))
         val plot = current.plots.getOrNull(idx) ?: return
-        val nearestIdx = plot.points.indices.minByOrNull { PlotGeometryEngine.distance(plot.points[it], pt) } ?: return
+        val nearestIdx = PlotEditingHelper.findNearestVertexIndex(plot, pt) ?: return
         deleteVertexOnSelectedPlot(nearestIdx)
     }
 
@@ -770,10 +708,8 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             val s = _uiState.value
             val finalName = customName?.trim()?.takeIf { it.isNotBlank() } ?: s.projectName
-            val payload = encodeStateJson(s.copy(projectName = finalName))
-            prefs.edit().putString(KEY_ACTIVE_STATE, payload).apply()
+            val payload = PlotPlanningStorage.saveActiveState(prefs, s.copy(projectName = finalName))
 
-            // Upsert into multi-project library
             val existing = s.savedProjects.toMutableList()
             val totalDec = s.totalAreaSqFeet / 435.6
             val newEntry = SavedPlanningProject(
@@ -787,7 +723,7 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
             existing.removeAll { it.id == newEntry.id }
             existing.add(0, newEntry)
             val trimmed = existing.take(20)
-            persistProjectLibrary(trimmed)
+            PlotPlanningStorage.persistProjectLibrary(prefs, trimmed)
             _uiState.update {
                 it.copy(
                     projectName = finalName,
@@ -799,10 +735,10 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun openSavedProject(project: SavedPlanningProject) {
-        decodeStateJson(project.payloadJson)?.let { restored ->
+        PlotPlanningStorage.decodeStateJson(project.payloadJson)?.let { restored ->
             undoStack.clear()
             redoStack.clear()
-            prefs.edit().putString(KEY_ACTIVE_STATE, project.payloadJson).apply()
+            PlotPlanningStorage.saveRawActiveState(prefs, project.payloadJson)
             _uiState.update {
                 restored.copy(
                     savedProjects = it.savedProjects,
@@ -818,185 +754,15 @@ class PlotPlanningViewModel(application: Application) : AndroidViewModel(applica
 
     fun deleteSavedProject(projectId: String) {
         val updated = _uiState.value.savedProjects.filterNot { it.id == projectId }
-        persistProjectLibrary(updated)
+        PlotPlanningStorage.persistProjectLibrary(prefs, updated)
         _uiState.update { it.copy(savedProjects = updated, statusMessage = "সংরক্ষিত প্রজেক্ট মুছে ফেলা হয়েছে") }
     }
 
-    private fun persistCurrentStateSilent() {
-        val payload = encodeStateJson(_uiState.value)
-        prefs.edit().putString(KEY_ACTIVE_STATE, payload).apply()
-    }
-
-    private fun encodeStateJson(s: PlotPlanningUiState): String = JSONObject().apply {
-        put("projectName", s.projectName)
-        put("unit", s.unit.name)
-        put("northAngleDeg", s.northAngleDeg.toDouble())
-        put("snapEnabled", s.snapEnabled)
-        put("showAngles", s.showAngles)
-        put("showBearings", s.showBearings)
-        put("roadWidthFt", s.defaultRoadWidthFt)
-        put("mouza", s.printOptions.mouzaName)
-        put("jl", s.printOptions.jlNo)
-        put("surveyNote", s.printOptions.surveyorNote)
-        put("plots", encodePlotsArray(s.plots))
-        put("originalPlots", encodePlotsArray(s.originalPlots))
-        put("notes", JSONArray().apply {
-            s.notes.forEach { n ->
-                put(JSONObject().put("id", n.id).put("text", n.text).put("x", n.x).put("y", n.y))
-            }
-        })
-    }.toString()
-
-    private fun encodePlotsArray(plots: List<PlanningPlot>): JSONArray = JSONArray().apply {
-        plots.forEach { p ->
-            put(
-                JSONObject().apply {
-                    put("id", p.id)
-                    put("label", p.label)
-                    put("sub", p.subLabel)
-                    put("fill", p.colorArgb)
-                    put("stroke", p.strokeArgb)
-                    put("road", p.isRoad)
-                    put("pts", JSONArray().apply {
-                        p.points.forEach { pt -> put(JSONObject().put("x", pt.x).put("y", pt.y)) }
-                    })
-                }
-            )
-        }
-    }
-
-    private fun decodePlotsArray(arr: JSONArray?): List<PlanningPlot> {
-        if (arr == null) return emptyList()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val ptsArr = o.optJSONArray("pts") ?: continue
-                val pts = buildList {
-                    for (j in 0 until ptsArr.length()) {
-                        val po = ptsArr.optJSONObject(j) ?: continue
-                        add(PlanningPoint(po.optDouble("x"), po.optDouble("y")))
-                    }
-                }
-                if (pts.size >= 3) {
-                    add(
-                        PlanningPlot(
-                            id = o.optString("id", UUID.randomUUID().toString()),
-                            label = o.optString("label", "প্লট ${i + 1}"),
-                            subLabel = o.optString("sub", ""),
-                            colorArgb = o.optInt("fill", PLANNING_FILL_PALETTE[0].first),
-                            strokeArgb = o.optInt("stroke", PLANNING_FILL_PALETTE[0].second),
-                            points = pts,
-                            isRoad = o.optBoolean("road", false),
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    private fun decodeStateJson(raw: String): PlotPlanningUiState? = runCatching {
-        val o = JSONObject(raw)
-        val plots = decodePlotsArray(o.optJSONArray("plots"))
-        val orig = decodePlotsArray(o.optJSONArray("originalPlots")).ifEmpty { plots }
-        val notesArr = o.optJSONArray("notes")
-        val notes = buildList {
-            if (notesArr != null) {
-                for (i in 0 until notesArr.length()) {
-                    val no = notesArr.optJSONObject(i) ?: continue
-                    add(
-                        PlanningNote(
-                            id = no.optString("id", UUID.randomUUID().toString()),
-                            text = no.optString("text", ""),
-                            x = no.optDouble("x"),
-                            y = no.optDouble("y"),
-                        )
-                    )
-                }
-            }
-        }
-        val unit = runCatching { PlanningUnit.valueOf(o.optString("unit", PlanningUnit.FEET.name)) }.getOrDefault(PlanningUnit.FEET)
-        PlotPlanningUiState(
-            projectName = o.optString("projectName", "নতুন প্ল্যানিং প্রজেক্ট"),
-            unit = unit,
-            northAngleDeg = o.optDouble("northAngleDeg", 0.0).toFloat(),
-            snapEnabled = o.optBoolean("snapEnabled", true),
-            showAngles = o.optBoolean("showAngles", false),
-            showBearings = o.optBoolean("showBearings", false),
-            defaultRoadWidthFt = o.optDouble("roadWidthFt", 8.0),
-            plots = plots,
-            originalPlots = orig,
-            notes = notes,
-            printOptions = PlanningPrintOptions(
-                mouzaName = o.optString("mouza", ""),
-                jlNo = o.optString("jl", ""),
-                surveyorNote = o.optString("surveyNote", ""),
-            ),
-        )
-    }.getOrNull()
-
-    private fun loadSavedOrDefault() {
-        val activeRaw = prefs.getString(KEY_ACTIVE_STATE, null)
-        if (activeRaw != null) {
-            decodeStateJson(activeRaw)?.let { restored ->
-                _uiState.update { restored.copy(savedProjects = it.savedProjects) }
-                return
-            }
-        }
-        // Backward compatibility: migrate legacy plots-only JSON
-        val legacyRaw = prefs.getString(KEY_PLOTS_LEGACY, null) ?: return
-        runCatching {
-            val loaded = decodePlotsArray(JSONArray(legacyRaw))
-            if (loaded.isNotEmpty()) {
-                _uiState.update { it.copy(plots = loaded, originalPlots = loaded) }
-            }
-        }
-    }
-
-    private fun persistProjectLibrary(list: List<SavedPlanningProject>) {
-        val arr = JSONArray().apply {
-            list.forEach { p ->
-                put(
-                    JSONObject().apply {
-                        put("id", p.id)
-                        put("name", p.name)
-                        put("ts", p.timestampMillis)
-                        put("count", p.plotCount)
-                        put("dec", p.totalDecimal)
-                        put("payload", p.payloadJson)
-                    }
-                )
-            }
-        }
-        prefs.edit().putString(KEY_PROJECT_LIBRARY, arr.toString()).apply()
-    }
-
-    private fun loadProjectLibrary() {
-        val raw = prefs.getString(KEY_PROJECT_LIBRARY, null) ?: return
-        runCatching {
-            val arr = JSONArray(raw)
-            val list = buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    add(
-                        SavedPlanningProject(
-                            id = o.optString("id"),
-                            name = o.optString("name", "প্রজেক্ট ${i + 1}"),
-                            timestampMillis = o.optLong("ts"),
-                            plotCount = o.optInt("count"),
-                            totalDecimal = o.optDouble("dec"),
-                            payloadJson = o.optString("payload"),
-                        )
-                    )
-                }
-            }
-            _uiState.update { it.copy(savedProjects = list) }
-        }
-    }
+    private fun persistCurrentStateSilent() { PlotPlanningStorage.saveActiveState(prefs, _uiState.value) }
+    private fun loadSavedOrDefault() { PlotPlanningStorage.loadActiveState(prefs)?.let { r -> _uiState.update { r.copy(savedProjects = it.savedProjects) } } }
+    private fun loadProjectLibrary() { val list = PlotPlanningStorage.loadProjectLibrary(prefs); if (list.isNotEmpty()) _uiState.update { it.copy(savedProjects = list) } }
 
     companion object {
         private const val PREFS_NAME = "plot_planning_prefs"
-        private const val KEY_PLOTS_LEGACY = "saved_plots_json"
-        private const val KEY_ACTIVE_STATE = "active_state_v2_json"
-        private const val KEY_PROJECT_LIBRARY = "project_library_v2_json"
     }
 }
