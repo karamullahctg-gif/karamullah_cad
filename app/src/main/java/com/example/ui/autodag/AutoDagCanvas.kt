@@ -92,10 +92,21 @@ internal fun AutoDagCanvas(
     onDragVertexStart: () -> Unit,
     onDragVertex: (plotId: String, index: Int, imageX: Float, imageY: Float) -> Unit,
     onDragVertexEnd: () -> Unit,
+    onRequestHdTile: (
+        baseLeft: Float,
+        baseTop: Float,
+        baseRight: Float,
+        baseBottom: Float,
+        desiredScreenW: Float,
+        desiredScreenH: Float,
+        zoomRatioToFit: Float,
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val bmp = state.filteredBitmap ?: state.sourceBitmap
     val imageBitmap = remember(bmp) { bmp?.takeIf { !it.isRecycled }?.asImageBitmap() }
+    val hdTile = state.hdTile
+    val hdTileBitmap = remember(hdTile) { hdTile?.bitmap?.takeIf { !it.isRecycled }?.asImageBitmap() }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -120,6 +131,7 @@ internal fun AutoDagCanvas(
     val latestDragStart by rememberUpdatedState(onDragVertexStart)
     val latestDrag by rememberUpdatedState(onDragVertex)
     val latestDragEnd by rememberUpdatedState(onDragVertexEnd)
+    val latestOnRequestHdTile by rememberUpdatedState(onRequestHdTile)
 
     LaunchedEffect(state.plots.size) {
         if (state.plots.size > prevPlotCount) {
@@ -194,6 +206,22 @@ internal fun AutoDagCanvas(
             if (state.focusPlotVersion > 0) {
                 state.selectedPlot?.let(::focusPlot)
             }
+        }
+
+        // Request sharp 300–600 DPI sub-region tile directly from untouched original PDF / raster file
+        LaunchedEffect(
+            scale, offsetX, offsetY, viewW, viewH, bmp, fitScaleState,
+            state.cachedSourcePath, state.pdfPageIndex,
+            state.filterPreset, state.brightness, state.contrast,
+        ) {
+            val b = bmp ?: return@LaunchedEffect
+            val s = scale.coerceAtLeast(0.01f)
+            val bL = ((0f - offsetX) / s).coerceIn(0f, b.width.toFloat())
+            val bT = ((0f - offsetY) / s).coerceIn(0f, b.height.toFloat())
+            val bR = ((viewW - offsetX) / s).coerceIn(bL + 1f, b.width.toFloat())
+            val bB = ((viewH - offsetY) / s).coerceIn(bT + 1f, b.height.toFloat())
+            val zoomRatio = s / fitScaleState.coerceAtLeast(0.01f)
+            latestOnRequestHdTile(bL, bT, bR, bB, (bR - bL) * s, (bB - bT) * s, zoomRatio)
         }
 
         LaunchedEffect(viewW, viewH, bmp) {
@@ -455,6 +483,22 @@ internal fun AutoDagCanvas(
                 )
             }
 
+            // Overlay crisp high-DPI sub-region tile seamlessly over the zoomed visible region
+            if (hdTile != null && hdTileBitmap != null && !hdTile.bitmap.isRecycled) {
+                val hLeft = hdTile.baseLeft * scale + offsetX
+                val hTop = hdTile.baseTop * scale + offsetY
+                val hW = ((hdTile.baseRight - hdTile.baseLeft) * scale).roundToInt().coerceAtLeast(1)
+                val hH = ((hdTile.baseBottom - hdTile.baseTop) * scale).roundToInt().coerceAtLeast(1)
+                drawImage(
+                    image = hdTileBitmap,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(hdTileBitmap.width, hdTileBitmap.height),
+                    dstOffset = IntOffset(hLeft.roundToInt(), hTop.roundToInt()),
+                    dstSize = IntSize(hW, hH),
+                    filterQuality = FilterQuality.Low,
+                )
+            }
+
             val ds = state.displaySettings
             val lineFactor = ds.lineWidthPercent / 100f
             val textFactor = ds.textSizePercent / 100f
@@ -694,19 +738,21 @@ internal fun AutoDagCanvas(
                     activeDragPlotId = activeDragPlotId,
                     activeDragVertexIdx = activeDragVertexIdx,
                     labelPaint = labelPaint,
+                    hdTile = hdTile,
+                    hdTileBitmap = hdTileBitmap,
                 )
             }
         }
 
-        // Compact Zoom % pill badge (tap to reset smoothly to Fit Sheet)
+        // Compact Zoom % + live HD DPI pill badge (tap to reset smoothly to Fit Sheet)
         val zoomPercent = ((scale / fitScaleState.coerceAtLeast(0.01f)) * 100f).roundToInt()
-        if (bmp != null && abs(zoomPercent - 100) >= 8) {
+        if (bmp != null && (abs(zoomPercent - 100) >= 8 || hdTile != null)) {
             val hasBottomBar = state.activeTool == AutoDagToolMode.MANUAL_DRAW || state.selectedPlot != null
             Surface(
                 color = PureWhite.copy(alpha = 0.94f),
                 shape = RoundedCornerShape(50),
                 shadowElevation = 3.dp,
-                border = BorderStroke(1.dp, SubtleBorder),
+                border = BorderStroke(1.dp, if (hdTile != null) Color(0xFF00A66C).copy(alpha = 0.45f) else SubtleBorder),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 12.dp, bottom = if (hasBottomBar) 104.dp else 12.dp)
@@ -725,6 +771,26 @@ internal fun AutoDagCanvas(
                         fontWeight = FontWeight.Bold,
                         color = SurveyNavy,
                     )
+                    if (hdTile != null) {
+                        val dpiText = if (hdTile.effectiveDpi > 0) {
+                            " • HD ${AutoDagFormatter.formatNumber(hdTile.effectiveDpi)} DPI"
+                        } else {
+                            " • HD"
+                        }
+                        Text(
+                            text = dpiText,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF008F63),
+                        )
+                    } else if (state.isRenderingHdTile) {
+                        Text(
+                            text = " • HD...",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF0284C7),
+                        )
+                    }
                 }
             }
         }

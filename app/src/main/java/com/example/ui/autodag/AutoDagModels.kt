@@ -293,6 +293,8 @@ data class AutoDagUiState(
     val sourceMimeType: String = "",
     val sourceBitmap: Bitmap? = null,
     val filteredBitmap: Bitmap? = null,
+    val hdTile: AutoDagHdTile? = null,
+    val isRenderingHdTile: Boolean = false,
     val isPdfFile: Boolean = false,
     val pdfPageCount: Int = 1,
     val pdfPageIndex: Int = 0,

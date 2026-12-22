@@ -151,6 +151,7 @@ fun AutoDagScreen(
                         onDragVertexStart = vm::startVertexDrag,
                         onDragVertex = vm::dragVertex,
                         onDragVertexEnd = vm::endVertexDrag,
+                        onRequestHdTile = vm::requestHdTile,
                     )
 
                     // Top Floating 4-Mode Switcher + contextual guidance banners

@@ -33,6 +33,19 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<AutoDagUiState> = uiStateMutable.asStateFlow()
 
     private val _uiState get() = uiStateMutable
+    private val hdTileController = AutoDagHdTileController(application, viewModelScope, uiStateMutable)
+
+    fun requestHdTile(
+        baseLeft: Float,
+        baseTop: Float,
+        baseRight: Float,
+        baseBottom: Float,
+        desiredScreenW: Float,
+        desiredScreenH: Float,
+        zoomRatioToFit: Float,
+    ) = hdTileController.scheduleUpdate(
+        baseLeft, baseTop, baseRight, baseBottom, desiredScreenW, desiredScreenH, zoomRatioToFit
+    )
 
     private fun snapshotOf(s: AutoDagUiState) = AutoDagSnapshot(
         plots = s.plots.map { it.copy(points = it.points.toList()) },
@@ -129,6 +142,8 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         sourceMimeType = loaded.mimeType,
                         sourceBitmap = loaded.bitmap,
                         filteredBitmap = loaded.bitmap,
+                        hdTile = null,
+                        isRenderingHdTile = false,
                         isPdfFile = loaded.isPdf,
                         pdfPageCount = loaded.pageCount,
                         pdfPageIndex = loaded.pageIndex,
@@ -208,6 +223,8 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         sourceBitmap = loaded.bitmap,
                         filteredBitmap = loaded.bitmap,
+                        hdTile = null,
+                        isRenderingHdTile = false,
                         pdfPageIndex = loaded.pageIndex,
                         pdfPageCount = loaded.pageCount,
                         pdfPageWidthPt = loaded.pdfPageWidthPt,
@@ -264,6 +281,8 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         sourceMimeType = loaded.mimeType,
                         sourceBitmap = loaded.bitmap,
                         filteredBitmap = filtered,
+                        hdTile = null,
+                        isRenderingHdTile = false,
                         isPdfFile = loaded.isPdf,
                         pdfPageCount = loaded.pageCount,
                         pdfPageIndex = loaded.pageIndex,
@@ -754,7 +773,8 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             val processed = withContext(Dispatchers.Default) {
                 AutoDagImageFilter.applyFilter(src, s.filterPreset, s.brightness, s.contrast)
             }
-            _uiState.update { it.copy(filteredBitmap = processed, isApplyingFilter = false) }
+            _uiState.update { it.copy(filteredBitmap = processed, hdTile = null, isApplyingFilter = false) }
+            hdTileController.refreshLastIfZoomed()
         }
     }
 

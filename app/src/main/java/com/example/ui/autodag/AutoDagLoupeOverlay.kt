@@ -41,6 +41,8 @@ internal fun DrawScope.drawAutoDagLoupe(
     activeDragPlotId: String?,
     activeDragVertexIdx: Int,
     labelPaint: Paint,
+    hdTile: AutoDagHdTile? = null,
+    hdTileBitmap: ImageBitmap? = null,
 ) {
     val radius = 50.dp.toPx()
     val topSafeY = 74.dp.toPx()
@@ -105,6 +107,34 @@ internal fun DrawScope.drawAutoDagLoupe(
             dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
             filterQuality = if (magScale >= 4.5f) FilterQuality.None else FilterQuality.Low,
         )
+
+        // Draw razor-sharp HD sub-region tile inside loupe whenever available
+        if (hdTile != null && hdTileBitmap != null && !hdTile.bitmap.isRecycled) {
+            val ovL = maxOf(srcLeft, hdTile.baseLeft)
+            val ovT = maxOf(srcTop, hdTile.baseTop)
+            val ovR = min(srcRight, hdTile.baseRight)
+            val ovB = min(srcBottom, hdTile.baseBottom)
+            if (ovR - ovL > 0.5f && ovB - ovT > 0.5f) {
+                val tx = hdTileBitmap.width.toFloat() / (hdTile.baseRight - hdTile.baseLeft).coerceAtLeast(1f)
+                val ty = hdTileBitmap.height.toFloat() / (hdTile.baseBottom - hdTile.baseTop).coerceAtLeast(1f)
+                val hSrcL = ((ovL - hdTile.baseLeft) * tx).roundToInt().coerceIn(0, hdTileBitmap.width - 1)
+                val hSrcT = ((ovT - hdTile.baseTop) * ty).roundToInt().coerceIn(0, hdTileBitmap.height - 1)
+                val hSrcW = ((ovR - ovL) * tx).roundToInt().coerceIn(1, hdTileBitmap.width - hSrcL)
+                val hSrcH = ((ovB - ovT) * ty).roundToInt().coerceIn(1, hdTileBitmap.height - hSrcT)
+                val hDstL = loupeCenter.x + (ovL - focusImg.x) * magScale
+                val hDstT = loupeCenter.y + (ovT - focusImg.y) * magScale
+                val hDstW = (ovR - ovL) * magScale
+                val hDstH = (ovB - ovT) * magScale
+                drawImage(
+                    image = hdTileBitmap,
+                    srcOffset = IntOffset(hSrcL, hSrcT),
+                    srcSize = IntSize(hSrcW, hSrcH),
+                    dstOffset = IntOffset(hDstL.roundToInt(), hDstT.roundToInt()),
+                    dstSize = IntSize(hDstW.roundToInt().coerceAtLeast(1), hDstH.roundToInt().coerceAtLeast(1)),
+                    filterQuality = FilterQuality.Low,
+                )
+            }
+        }
 
         fun toLoupe(pt: PointFData): Offset = Offset(
             loupeCenter.x + (pt.x - focusImg.x) * magScale,
