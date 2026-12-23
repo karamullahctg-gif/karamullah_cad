@@ -8,7 +8,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -31,16 +29,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.SatelliteAlt
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,25 +51,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.components.AppUserGuideSheet
-import com.example.ui.components.GuideTool
 import com.example.ui.surveytools.HomeSurveyToolSections
 import com.example.ui.surveytools.SurveyToolId
-import com.example.ui.theme.BodyInk
 import com.example.ui.theme.InfoBannerBg
 import com.example.ui.theme.InfoBannerBorder
 import com.example.ui.theme.InfoBannerText
 import com.example.ui.theme.MapRed
-import com.example.ui.theme.MutedText
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftCanvasTint
-import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.SurveyNavy
 import com.example.ui.theme.SurveyNavyDark
 import com.example.ui.theme.SurveyNavyLight
@@ -90,7 +79,6 @@ fun HomeDashboardScreen(
     onOpenSurveyTool: (SurveyToolId) -> Unit = {},
 ) {
     var visible by remember { mutableStateOf(false) }
-    var showGuideSheet by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(40)
         visible = true
@@ -171,93 +159,6 @@ fun HomeDashboardScreen(
                     )
                 }
 
-                // Compact architecture / workflow info note + full task-by-task guide button
-                Surface(
-                    color = PureWhite,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, SubtleBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Surface(
-                                color = InfoBannerBg,
-                                shape = CircleShape,
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Info,
-                                        contentDescription = null,
-                                        tint = SurveyNavy,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(
-                                    text = "কোন টুল কখন ব্যবহার করবেন?",
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.5.sp,
-                                    ),
-                                    color = BodyInk,
-                                )
-                                Text(
-                                    text = "দুটি মৌজা নকশা (CS/RS ও BS) মেলাতে ‘প্যান্টাগ্রাফ’, স্যাটেলাইট ম্যাপের ওপর নকশা বসিয়ে দাগ মাপতে ‘গুগল ম্যাপে নকশা’, স্ক্যান নকশায় এক ট্যাপে দাগ শনাক্ত করতে ‘নকশায় অটো দাগ’, জমির অটো ভাগবণ্টনের জন্য ‘প্লট প্ল্যানিং’, এবং হাতে আঁকা ছাড়াই পুরো মৌজা নকশা ভেক্টর CAD/DXF বানাতে ‘নকশা ডিজিটালাইজড’ ব্যবহার করুন।",
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.5.sp,
-                                        lineHeight = 18.sp,
-                                    ),
-                                    color = MutedText,
-                                )
-                            }
-                        }
-
-                        Surface(
-                            color = InfoBannerBg,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, InfoBannerBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { showGuideSheet = true }
-                                .testTag("hub_open_guide_button"),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                    contentDescription = null,
-                                    tint = SurveyNavy,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "বিস্তারিত ব্যবহার নির্দেশিকা (কাজ অনুযায়ী)",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                    ),
-                                    color = SurveyNavy,
-                                )
-                            }
-                        }
-                    }
-                }
-
                 // New Bottom Sections: Pinned Tools + শেপ ও ক্ষেত্রফল (5) + জমি বন্টন (4)
                 HomeSurveyToolSections(
                     isWide = isWide,
@@ -267,13 +168,6 @@ fun HomeDashboardScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }
-    }
-
-    if (showGuideSheet) {
-        AppUserGuideSheet(
-            initialTool = GuideTool.PANTOGRAPH,
-            onDismiss = { showGuideSheet = false },
-        )
     }
 }
 

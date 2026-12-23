@@ -15,13 +15,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.UUID
 import kotlin.math.hypot
 
 class AutoDagViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val historyRepo = AutoDagHistoryRepository(application)
+    internal val historyRepoInternal = AutoDagHistoryRepository(application)
     private val undoStack = ArrayDeque<AutoDagSnapshot>()
     private val redoStack = ArrayDeque<AutoDagSnapshot>()
     private var filterJob: Job? = null
@@ -29,12 +27,27 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     private var dragSnapshotPushed = false
 
     internal val uiStateMutable = MutableStateFlow(
-        AutoDagUiState(historyEntries = historyRepo.loadAll())
+        AutoDagUiState(historyEntries = historyRepoInternal.loadAll())
     )
     val uiState: StateFlow<AutoDagUiState> = uiStateMutable.asStateFlow()
 
     private val _uiState get() = uiStateMutable
-    private val hdTileController = AutoDagHdTileController(application, viewModelScope, uiStateMutable)
+    internal val hdTileControllerInternal = AutoDagHdTileController(application, viewModelScope, uiStateMutable)
+
+    internal fun clearUndoRedoStacksInternal() {
+        undoStack.clear()
+        redoStack.clear()
+    }
+
+    internal fun cancelTileScanInternal() {
+        tileScanJob?.cancel()
+    }
+
+    internal fun setTileScanJobInternal(job: Job) {
+        tileScanJob = job
+    }
+
+    internal fun scheduleFilterApplyInternal(immediate: Boolean) = scheduleFilterApply(immediate)
 
     fun requestHdTile(
         baseLeft: Float,
@@ -44,7 +57,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
         desiredScreenW: Float,
         desiredScreenH: Float,
         zoomRatioToFit: Float,
-    ) = hdTileController.scheduleUpdate(
+    ) = hdTileControllerInternal.scheduleUpdate(
         baseLeft, baseTop, baseRight, baseBottom, desiredScreenW, desiredScreenH, zoomRatioToFit
     )
 
@@ -112,96 +125,12 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshHistory() {
         viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) { historyRepo.loadAll() }
+            val loaded = withContext(Dispatchers.IO) { historyRepoInternal.loadAll() }
             _uiState.update { it.copy(historyEntries = loaded) }
         }
     }
 
-    fun loadFromUri(uri: Uri) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    AutoDagFileLoader.loadFromUri(getApplication(), uri, 0)
-                }
-            }.onSuccess { loaded ->
-                tileScanJob?.cancel()
-                hdTileController.clear()
-                undoStack.clear()
-                redoStack.clear()
-                val baseTitle = loaded.displayName.substringBeforeLast('.').ifBlank { "নকশা" }
-                val autoPdfScale = loaded.pdfPageWidthPt > 1f
-                val computedPxPerChain = AutoDagScalePreset.computePxPerChain(
-                    _uiState.value.scalePreset,
-                    loaded.pdfPageWidthPt,
-                    loaded.bitmap.width,
-                )
-                _uiState.update {
-                    it.copy(
-                        screenMode = AutoDagScreenMode.WORKSPACE,
-                        sessionId = UUID.randomUUID().toString(),
-                        sessionTitle = baseTitle,
-                        mouzaName = baseTitle,
-                        ownerName = "",
-                        fileName = loaded.displayName,
-                        cachedSourcePath = loaded.cachedFilePath,
-                        sourceMimeType = loaded.mimeType,
-                        sourceBitmap = loaded.bitmap,
-                        filteredBitmap = loaded.bitmap,
-                        hdTile = null,
-                        isRenderingHdTile = false,
-                        isPdfFile = loaded.isPdf,
-                        pdfPageCount = loaded.pageCount,
-                        pdfPageIndex = loaded.pageIndex,
-                        pdfPageWidthPt = loaded.pdfPageWidthPt,
-                        pdfPageHeightPt = loaded.pdfPageHeightPt,
-                        isScaleAutoFromPdf = autoPdfScale,
-                        pxPerChain = computedPxPerChain,
-                        activeTool = AutoDagToolMode.AUTO_FILL,
-                        filterPreset = AutoDagFilterPreset.NORMAL,
-                        brightness = 0f,
-                        contrast = 1.0f,
-                        plots = emptyList(),
-                        selectedPlotId = null,
-                        isAddVertexMode = false,
-                        isDeleteVertexMode = false,
-                        isSplitMode = false,
-                        splitFirstPoint = null,
-                        isManualDiagonalMode = false,
-                        manualDiagonalStartVertex = -1,
-                        manualDrawPoints = emptyList(),
-                        showPrintStudio = false,
-                        printPreviewPdfPath = null,
-                        printPreviewPageCount = 0,
-                        nextPlotNumber = 101,
-                        tapePoints = emptyList(),
-                        scaleLinePoints = emptyList(),
-                        pendingScaleLinePx = null,
-                        pendingPageSwitchIndex = null,
-                        canUndo = false,
-                        canRedo = false,
-                        isLoading = false,
-                        isTileScanning = false,
-                        scanProgress = 0f,
-                        scanTileRectNorm = null,
-                        showCompareSlider = false,
-                        showScaleSheet = true,
-                        fitCameraVersion = it.fitCameraVersion + 1,
-                        statusMessage = if (autoPdfScale)
-                            "‘${loaded.displayName}’ লোড হয়েছে (আসল PDF স্কেল অটো-সেট)"
-                        else "‘${loaded.displayName}’ লোড হয়েছে—প্রথমে স্কেল নিশ্চিত করুন",
-                    )
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = err.message ?: "নকশা লোড করা যায়নি",
-                    )
-                }
-            }
-        }
-    }
+    fun loadFromUri(uri: Uri) = loadFromUriImpl(uri)
 
     fun requestPageChange(newPageIndex: Int) {
         val state = _uiState.value
@@ -221,201 +150,14 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
 
     fun dismissPendingPageSwitch() = _uiState.update { it.copy(pendingPageSwitchIndex = null) }
 
-    fun loadPage(newPageIndex: Int, clearPlots: Boolean = false) {
-        val state = _uiState.value
-        val path = state.cachedSourcePath
-        if (path.isBlank() || newPageIndex == state.pdfPageIndex) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    AutoDagFileLoader.loadFromCachedFile(
-                        getApplication(), File(path), state.fileName, state.sourceMimeType, newPageIndex
-                    )
-                }
-            }.onSuccess { loaded ->
-                tileScanJob?.cancel()
-                hdTileController.clear()
-                val computed = if (loaded.pdfPageWidthPt > 1f) {
-                    AutoDagScalePreset.computePxPerChain(state.scalePreset, loaded.pdfPageWidthPt, loaded.bitmap.width)
-                } else state.pxPerChain
-                if (clearPlots) { undoStack.clear(); redoStack.clear() }
-                _uiState.update {
-                    it.copy(
-                        sourceBitmap = loaded.bitmap,
-                        filteredBitmap = loaded.bitmap,
-                        hdTile = null,
-                        isRenderingHdTile = false,
-                        pdfPageIndex = loaded.pageIndex,
-                        pdfPageCount = loaded.pageCount,
-                        pdfPageWidthPt = loaded.pdfPageWidthPt,
-                        pdfPageHeightPt = loaded.pdfPageHeightPt,
-                        isScaleAutoFromPdf = loaded.pdfPageWidthPt > 1f,
-                        pxPerChain = computed,
-                        plots = if (clearPlots) emptyList() else it.plots,
-                        selectedPlotId = if (clearPlots) null else it.selectedPlotId,
-                        tapePoints = if (clearPlots) emptyList() else it.tapePoints,
-                        manualDrawPoints = if (clearPlots) emptyList() else it.manualDrawPoints,
-                        isAddVertexMode = false,
-                        isDeleteVertexMode = false,
-                        isSplitMode = false,
-                        splitFirstPoint = null,
-                        isManualDiagonalMode = false,
-                        manualDiagonalStartVertex = -1,
-                        scaleLinePoints = emptyList(),
-                        pendingScaleLinePx = null,
-                        isTileScanning = false,
-                        scanProgress = 0f,
-                        scanTileRectNorm = null,
-                        showCompareSlider = false,
-                        showPrintStudio = false,
-                        printPreviewPdfPath = null,
-                        printPreviewPageCount = 0,
-                        canUndo = if (clearPlots) false else it.canUndo,
-                        canRedo = if (clearPlots) false else it.canRedo,
-                        isLoading = false,
-                        fitCameraVersion = it.fitCameraVersion + 1,
-                    )
-                }
-                scheduleFilterApply(immediate = true)
-            }.onFailure { err ->
-                _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
-            }
-        }
-    }
+    fun loadPage(newPageIndex: Int, clearPlots: Boolean = false) = loadPageImpl(newPageIndex, clearPlots)
 
-    fun openHistoryEntry(entry: AutoDagHistoryEntry) {
-        val file = File(entry.sourceFilePath)
-        if (!file.exists()) {
-            _uiState.update { it.copy(errorMessage = "সংরক্ষিত নকশা ফাইলটি পাওয়া যায়নি") }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val loaded = AutoDagFileLoader.loadFromCachedFile(
-                        getApplication(), file, entry.sourceDisplayName, entry.sourceMimeType, entry.pdfPageIndex
-                    )
-                    val preset = AutoDagFilterPreset.fromId(entry.filterPresetId)
-                    val filtered = AutoDagImageFilter.applyFilter(loaded.bitmap, preset, entry.brightness, entry.contrast)
-                    Triple(loaded, preset, filtered)
-                }
-            }.onSuccess { (loaded, preset, filtered) ->
-                tileScanJob?.cancel()
-                hdTileController.clear()
-                undoStack.clear()
-                redoStack.clear()
-                val nextNum = (entry.plots.maxOfOrNull { it.number } ?: 100) + 1
-                _uiState.update {
-                    it.copy(
-                        screenMode = AutoDagScreenMode.WORKSPACE,
-                        sessionId = entry.id,
-                        sessionTitle = entry.title,
-                        mouzaName = entry.mouzaName,
-                        ownerName = entry.ownerName,
-                        fileName = loaded.displayName,
-                        cachedSourcePath = loaded.cachedFilePath,
-                        sourceMimeType = loaded.mimeType,
-                        sourceBitmap = loaded.bitmap,
-                        filteredBitmap = filtered,
-                        hdTile = null,
-                        isRenderingHdTile = false,
-                        isPdfFile = loaded.isPdf,
-                        pdfPageCount = loaded.pageCount,
-                        pdfPageIndex = loaded.pageIndex,
-                        pdfPageWidthPt = loaded.pdfPageWidthPt.takeIf { w -> w > 1f } ?: entry.pdfPageWidthPt,
-                        pdfPageHeightPt = loaded.pdfPageHeightPt.takeIf { h -> h > 1f } ?: entry.pdfPageHeightPt,
-                        isScaleAutoFromPdf = loaded.pdfPageWidthPt > 1f || entry.pdfPageWidthPt > 1f,
-                        scalePreset = AutoDagScalePreset.fromInches(entry.scaleInchesPerMile),
-                        pxPerChain = entry.pxPerChain.coerceAtLeast(8f),
-                        borderThreshold = entry.borderThreshold.coerceIn(20, 235),
-                        filterPreset = preset,
-                        brightness = entry.brightness,
-                        contrast = entry.contrast,
-                        plots = entry.plots,
-                        selectedPlotId = entry.plots.firstOrNull()?.id,
-                        nextPlotNumber = nextNum,
-                        isAddVertexMode = false,
-                        isDeleteVertexMode = false,
-                        isSplitMode = false,
-                        splitFirstPoint = null,
-                        isManualDiagonalMode = false,
-                        manualDiagonalStartVertex = -1,
-                        manualDrawPoints = emptyList(),
-                        showPrintStudio = false,
-                        printPreviewPdfPath = null,
-                        printPreviewPageCount = 0,
-                        isTileScanning = false,
-                        scanProgress = 0f,
-                        scanTileRectNorm = null,
-                        showCompareSlider = false,
-                        tapePoints = emptyList(),
-                        scaleLinePoints = emptyList(),
-                        pendingScaleLinePx = null,
-                        canUndo = false,
-                        canRedo = false,
-                        isLoading = false,
-                        fitCameraVersion = it.fitCameraVersion + 1,
-                        statusMessage = "‘${entry.title}’ হিস্ট্রি থেকে খোলা হয়েছে",
-                    )
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(isLoading = false, errorMessage = err.message ?: "হিস্ট্রি খোলা যায়নি")
-                }
-            }
-        }
-    }
+    fun openHistoryEntry(entry: AutoDagHistoryEntry) = openHistoryEntryImpl(entry)
 
-    fun deleteHistoryEntry(entryId: String) {
-        val activePath = _uiState.value.cachedSourcePath
-        viewModelScope.launch {
-            val updated = withContext(Dispatchers.IO) {
-                historyRepo.delete(entryId, activeSourcePath = activePath)
-            }
-            _uiState.update { it.copy(historyEntries = updated) }
-        }
-    }
+    fun deleteHistoryEntry(entryId: String) = deleteHistoryEntryImpl(entryId)
 
-    fun saveSessionToHistory(title: String, mouzaName: String, ownerName: String) {
-        val state = _uiState.value
-        val entry = AutoDagHistoryEntry(
-            id = state.sessionId,
-            title = title.ifBlank { state.sessionTitle.ifBlank { "নকশা সেশন" } },
-            mouzaName = mouzaName.trim(),
-            ownerName = ownerName.trim(),
-            sourceFilePath = state.cachedSourcePath,
-            sourceDisplayName = state.fileName,
-            sourceMimeType = state.sourceMimeType,
-            pdfPageIndex = state.pdfPageIndex,
-            pdfPageWidthPt = state.pdfPageWidthPt,
-            pdfPageHeightPt = state.pdfPageHeightPt,
-            timestampMillis = System.currentTimeMillis(),
-            scaleInchesPerMile = state.scalePreset.inchesPerMile,
-            pxPerChain = state.pxPerChain,
-            borderThreshold = state.borderThreshold,
-            filterPresetId = state.filterPreset.id,
-            brightness = state.brightness,
-            contrast = state.contrast,
-            plotCount = state.plots.size,
-            totalDecimal = state.totalDecimal,
-            plots = state.plots,
-        )
-        viewModelScope.launch {
-            val updated = withContext(Dispatchers.IO) { historyRepo.upsert(entry) }
-            _uiState.update {
-                it.copy(
-                    sessionTitle = entry.title,
-                    mouzaName = entry.mouzaName,
-                    ownerName = entry.ownerName,
-                    historyEntries = updated,
-                    showSaveDialog = false,
-                    statusMessage = "হিস্ট্রিতে ‘${entry.title}’ সংরক্ষিত হয়েছে",
-                )
-            }
-        }
-    }
+    fun saveSessionToHistory(title: String, mouzaName: String, ownerName: String) =
+        saveSessionToHistoryImpl(title, mouzaName, ownerName)
 
     fun setToolMode(mode: AutoDagToolMode) {
         _uiState.update {
@@ -856,47 +598,13 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                 AutoDagImageFilter.applyFilter(src, s.filterPreset, s.brightness, s.contrast)
             }
             _uiState.update { it.copy(filteredBitmap = processed, hdTile = null, isApplyingFilter = false) }
-            hdTileController.refreshLastIfZoomed()
+            hdTileControllerInternal.refreshLastIfZoomed()
         }
     }
 
-    fun triggerExportPdf() {
-        val state = _uiState.value
-        if (state.isExportingPdf || state.sourceBitmap == null) return
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isExportingPdf = true,
-                    showReportSheet = false,
-                    statusMessage = "উচ্চ রেজুলেশন PDF তৈরি হচ্ছে...",
-                )
-            }
-            runCatching {
-                AutoDagExportHelper.exportPdf(getApplication(), state)
-            }.onSuccess { result ->
-                _uiState.update { it.copy(isExportingPdf = false, lastPdfExport = result) }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(isExportingPdf = false, errorMessage = "PDF তৈরি করা যায়নি: ${err.message ?: ""}")
-                }
-            }
-        }
-    }
+    fun triggerExportPdf() = triggerExportPdfImpl()
 
-    fun triggerExportCsv() {
-        val state = _uiState.value
-        if (state.plots.isEmpty()) {
-            _uiState.update { it.copy(statusMessage = "CSV শেয়ার করতে অন্তত ১টি দাগ চিহ্নিত করুন") }
-            return
-        }
-        viewModelScope.launch {
-            runCatching {
-                AutoDagExportHelper.shareCsv(getApplication(), state)
-            }.onFailure { err ->
-                _uiState.update { it.copy(errorMessage = "CSV তৈরি করা যায়নি: ${err.message ?: ""}") }
-            }
-        }
-    }
+    fun triggerExportCsv() = triggerExportCsvImpl()
 
     fun dismissPdfExportDialog() = _uiState.update { it.copy(lastPdfExport = null) }
     fun clearMessages() = _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
@@ -909,69 +617,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     fun setShowReportSheet(show: Boolean) = _uiState.update { it.copy(showReportSheet = show) }
     fun setShowSaveDialog(show: Boolean) = _uiState.update { it.copy(showSaveDialog = show) }
     fun setShowResetConfirm(show: Boolean) = _uiState.update { it.copy(showResetConfirm = show) }
-    fun startOverlappingTileScan() {
-        val state = _uiState.value
-        val bmp = state.filteredBitmap ?: state.sourceBitmap ?: return
-        if (state.isTileScanning) {
-            tileScanJob?.cancel()
-            _uiState.update { it.copy(isTileScanning = false, scanProgress = 0f, scanTileRectNorm = null) }
-            return
-        }
-        val thresh = state.borderThreshold
-        val isNight = state.filterPreset == AutoDagFilterPreset.NIGHT
-        val sealGaps = state.displaySettings.sealSmallGaps
-
-        tileScanJob?.cancel()
-        tileScanJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isTileScanning = true,
-                    scanProgress = 0f,
-                    scanCompletedTiles = 0,
-                    scanTotalTiles = 0,
-                    scanTileRectNorm = null,
-                )
-            }
-            val result = runCatching {
-                AutoDagTileScanEngine.scanSheetInOverlappingTiles(
-                    bitmap = bmp,
-                    threshold = thresh,
-                    isInverted = isNight,
-                    onProgress = { p ->
-                        _uiState.update { cur ->
-                            cur.copy(
-                                scanProgress = p.progress,
-                                scanCompletedTiles = p.completedTiles,
-                                scanTotalTiles = p.totalTiles,
-                                scanTileRectNorm = p.tileRectNorm,
-                            )
-                        }
-                    },
-                )
-            }.getOrNull()
-
-            if (result != null) {
-                AutoDagFloodFillEngine.installTiledScanResult(result, sealGaps)
-                _uiState.update {
-                    it.copy(
-                        isTileScanning = false,
-                        scanProgress = 1f,
-                        scanTileRectNorm = null,
-                        statusMessage = "স্মার্ট টাইল স্ক্যান সম্পন্ন (${toBengaliDigits(result.tileCount)}টি ওভারল্যাপিং ভাগ) — এখন দাগের ভেতরে ট্যাপ করুন",
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isTileScanning = false,
-                        scanProgress = 0f,
-                        scanTileRectNorm = null,
-                        errorMessage = "টাইল স্ক্যান সম্পন্ন করা যায়নি",
-                    )
-                }
-            }
-        }
-    }
+    fun startOverlappingTileScan() = startOverlappingTileScanImpl()
 
     fun toggleCompareSlider() {
         _uiState.update {
@@ -985,4 +631,5 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setShowGuideSheet(show: Boolean) = _uiState.update { it.copy(showGuideSheet = show) }
+    fun setShowHistorySheet(show: Boolean) = _uiState.update { it.copy(showHistorySheet = show) }
 }

@@ -67,7 +67,6 @@ import com.example.ui.theme.InfoBannerBg
 import com.example.ui.theme.InfoBannerBorder
 import com.example.ui.theme.MutedText
 import com.example.ui.theme.PureWhite
-import com.example.ui.theme.SegmentedTrackBg
 import com.example.ui.theme.SoftCanvasTint
 import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.SurveyNavy
@@ -79,11 +78,10 @@ fun AppUserGuideSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedTool by remember(initialTool) { mutableStateOf(initialTool) }
-    val topics = remember(selectedTool) { guideTopicsFor(selectedTool) }
+    val topics = remember(initialTool) { guideTopicsFor(initialTool) }
 
     // First task card starts expanded so users immediately see crisp step-by-step format
-    var expandedIds by remember(selectedTool) {
+    var expandedIds by remember(initialTool) {
         mutableStateOf(topics.firstOrNull()?.let { setOf(it.id) } ?: emptySet())
     }
     val allExpanded = topics.isNotEmpty() && expandedIds.size == topics.size
@@ -113,26 +111,26 @@ fun AppUserGuideSheet(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(InfoBannerBg),
+                        .background(initialTool.accentColor.copy(alpha = 0.12f)),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                        imageVector = initialTool.icon,
                         contentDescription = null,
-                        tint = SurveyNavy,
+                        tint = initialTool.accentColor,
                         modifier = Modifier.size(22.dp),
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "সহজ ব্যবহার নির্দেশিকা",
+                        text = "${initialTool.labelBn} ব্যবহারবিধি",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                         ),
-                        color = SurveyNavy,
+                        color = initialTool.accentColor,
                     )
                     Text(
-                        text = "প্রত্যেকটি কাজের আলাদা ও ধাপে ধাপে নিয়ম",
+                        text = "${toBengaliDigits(topics.size)}টি আলাদা ও ধাপে ধাপে নিয়ম",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
                         color = MutedText,
                     )
@@ -149,67 +147,7 @@ fun AppUserGuideSheet(
                 }
             }
 
-            // Tool switcher pills
-            Surface(
-                color = SegmentedTrackBg,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    GuideTool.entries.forEach { tool ->
-                        val selected = selectedTool == tool
-                        val bg by animateColorAsState(
-                            targetValue = if (selected) tool.accentColor else Color.Transparent,
-                            animationSpec = tween(160),
-                            label = "guide_tab_bg_${tool.name}",
-                        )
-                        val fg by animateColorAsState(
-                            targetValue = if (selected) PureWhite else BodyInk,
-                            animationSpec = tween(160),
-                            label = "guide_tab_fg_${tool.name}",
-                        )
-                        Surface(
-                            color = bg,
-                            shape = RoundedCornerShape(12.dp),
-                            shadowElevation = if (selected) 2.dp else 0.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { selectedTool = tool }
-                                .testTag("guide_tab_${tool.name.lowercase()}"),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Icon(
-                                    imageVector = tool.icon,
-                                    contentDescription = null,
-                                    tint = fg,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = tool.labelBn,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                        fontSize = 11.5.sp,
-                                    ),
-                                    color = fg,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Active tool summary + Expand/Collapse all action
+            // Tool summary + Expand/Collapse all action
             Surface(
                 color = SoftCanvasTint,
                 shape = RoundedCornerShape(14.dp),
@@ -221,27 +159,15 @@ fun AppUserGuideSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(
+                    Text(
+                        text = initialTool.subtitleBn,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        ),
+                        color = BodyInk,
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "${selectedTool.labelBn} (${toBengaliDigits(topics.size)}টি আলাদা কাজ)",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                            ),
-                            color = selectedTool.accentColor,
-                        )
-                        Text(
-                            text = selectedTool.subtitleBn,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 11.8.sp,
-                                lineHeight = 16.sp,
-                            ),
-                            color = MutedText,
-                        )
-                    }
+                    )
                     Surface(
                         color = PureWhite,
                         shape = RoundedCornerShape(50),
@@ -310,7 +236,7 @@ fun AppUserGuideSheet(
 
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = selectedTool.accentColor),
+                colors = ButtonDefaults.buttonColors(containerColor = initialTool.accentColor),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()

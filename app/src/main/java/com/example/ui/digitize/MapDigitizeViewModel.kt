@@ -89,7 +89,9 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 hdTileController.clear()
                 undoStack.clear()
                 redoStack.clear()
-                _uiState.update { MapDigitizeSessionHelper.applyHistoryEntry(it, entry, loaded) }
+                _uiState.update {
+                    MapDigitizeSessionHelper.applyHistoryEntry(it, entry, loaded).copy(showHistorySheet = false)
+                }
             } catch (t: Throwable) {
                 _uiState.update {
                     it.copy(isLoadingFile = false, errorMessage = t.message ?: "সংরক্ষিত নকশা ফাইলটি পাওয়া যায়নি")
@@ -240,6 +242,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 pendingTextPoint = null,
                 canUndo = false,
                 canRedo = false,
+                showHistorySheet = false,
                 fitCameraVersion = it.fitCameraVersion + 1,
             )
         }
@@ -728,6 +731,9 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     // ---- Export ----
     fun setShowExportSheet(show: Boolean) = _uiState.update { it.copy(showExportSheet = show) }
     fun setShowPrintStudio(show: Boolean) = _uiState.update { it.copy(showPrintStudio = show) }
+    fun setShowHistorySheet(show: Boolean) = _uiState.update { it.copy(showHistorySheet = show) }
+    fun setHistorySearchQuery(q: String) = _uiState.update { it.copy(historySearchQuery = q) }
+    fun setShowGuideSheet(show: Boolean) = _uiState.update { it.copy(showGuideSheet = show) }
     fun updatePrintSettings(s: DigitizePrintSettings) {
         MapDigitizeHistoryRepository.savePrintSettings(getApplication(), s)
         _uiState.update {

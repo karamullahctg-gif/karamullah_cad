@@ -20,23 +20,31 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.osmdroid.util.GeoPoint
-import java.util.UUID
 import kotlin.math.abs
 
 class MapNokshaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val historyRepo = MapNokshaHistoryRepository(application)
 
-    private val _uiState = MutableStateFlow(
+    internal val uiStateInternal = MutableStateFlow(
         MapNokshaUiState(historyEntries = historyRepo.loadAll())
     )
-    val uiState: StateFlow<MapNokshaUiState> = _uiState.asStateFlow()
+    private val _uiState get() = uiStateInternal
+    val uiState: StateFlow<MapNokshaUiState> = uiStateInternal.asStateFlow()
 
-    private var cachedReferencePaperLum: Float = 235f
-    private val tileController = MapNokshaTileController(application, viewModelScope, _uiState)
-    private val measureController = MapNokshaMeasureController(_uiState, ::saveCurrentToHistory)
-    private val overlayAdjuster = MapNokshaOverlayAdjuster(_uiState, ::saveCurrentToHistory, ::showStatusMessage)
+    internal var cachedReferencePaperLumInternal: Float = 235f
+    private var cachedReferencePaperLum: Float
+        get() = cachedReferencePaperLumInternal
+        set(value) { cachedReferencePaperLumInternal = value }
+    internal val tileControllerInternal = MapNokshaTileController(application, viewModelScope, uiStateInternal)
+    private val tileController get() = tileControllerInternal
+    internal val measureControllerInternal = MapNokshaMeasureController(uiStateInternal, ::saveCurrentToHistory)
+    private val measureController get() = measureControllerInternal
+    internal val overlayAdjusterInternal = MapNokshaOverlayAdjuster(uiStateInternal, ::saveCurrentToHistory, ::showStatusMessage)
+    private val overlayAdjuster get() = overlayAdjusterInternal
     private var searchJob: Job? = null
+
+    internal fun saveCurrentToHistoryInternal() = saveCurrentToHistory()
 
     // ── Workspace & Tool Mode ──────────────────────────────────────────────
     fun setWorkspaceMode(mode: MapWorkspaceMode) {
@@ -152,137 +160,16 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
     fun setShowExtraSheetsSheet(show: Boolean) = _uiState.update { it.copy(showExtraSheetsSheet = show) }
 
     // ── Multi-Layer Manager Actions ────────────────────────────────────────
-    fun requestAddExtraSheet() {
-        val current = _uiState.value
-        if (!current.isGeoReferenced) {
-            _uiState.update { it.copy(statusMessage = "আগে বর্তমান নকশাটি ম্যাপে বসান, তারপর আরও নকশা যোগ করুন") }
-            return
-        }
-        if (current.extraSheets.size >= MapNokshaUiState.MAX_EXTRA_LAYERS) {
-            _uiState.update {
-                it.copy(statusMessage = "সর্বোচ্চ ${toBengaliDigits(MapNokshaUiState.MAX_EXTRA_LAYERS + 1)}টি লেয়ার একসাথে রাখা যায় যাতে ফোন হ্যাং না করে")
-            }
-            return
-        }
-        _uiState.update {
-            it.copy(
-                showSourceDialog = true,
-                pendingSheetScale = DEFAULT_MOUZA_SCALE_INCHES,
-                isAddingExtraSheet = true,
-                showOverflowMenu = false,
-                showAdjustPanel = false,
-            )
-        }
-    }
-
-    fun toggleExtraSheetVisibility(sheetId: String) {
-        _uiState.update { current ->
-            current.copy(
-                extraSheets = current.extraSheets.map { if (it.id == sheetId) it.copy(isVisible = !it.isVisible) else it }
-            )
-        }
-        saveCurrentToHistory()
-    }
-
-    fun updateExtraSheetOpacity(sheetId: String, opacity: Float) {
-        val clamped = opacity.coerceIn(0f, 1f)
-        _uiState.update { current ->
-            current.copy(
-                extraSheets = current.extraSheets.map { if (it.id == sheetId) it.copy(opacity = clamped) else it }
-            )
-        }
-    }
-
-    fun toggleExtraSheetLock(sheetId: String) {
-        _uiState.update { current ->
-            current.copy(
-                extraSheets = current.extraSheets.map { if (it.id == sheetId) it.copy(isLocked = !it.isLocked) else it }
-            )
-        }
-        saveCurrentToHistory()
-    }
-
-    fun setExtraSheetTag(sheetId: String, tag: String) {
-        _uiState.update { current ->
-            current.copy(
-                extraSheets = current.extraSheets.map { if (it.id == sheetId) it.copy(labelTag = tag.trim().take(20)) else it }
-            )
-        }
-        saveCurrentToHistory()
-    }
-
-    fun moveExtraSheet(sheetId: String, moveUp: Boolean) {
-        _uiState.update { current ->
-            current.copy(extraSheets = MapNokshaHistoryHelper.reorderExtraSheets(current.extraSheets, sheetId, moveUp))
-        }
-        saveCurrentToHistory()
-    }
-
-    fun activateExtraSheet(sheetId: String) {
-        val current = _uiState.value
-        val target = current.extraSheets.find { it.id == sheetId } ?: return
-        val remaining = current.extraSheets.filterNot { it.id == sheetId }
-        val archived = MapNokshaHistoryHelper.archiveActiveSheet(current, cachedReferencePaperLum, "নকশা")
-        val updatedExtras = if (archived != null) remaining + archived else remaining
-        tileController.cancelAll()
-        overlayAdjuster.clearUndo()
-        cachedReferencePaperLum = target.refPaperLum
-        _uiState.update {
-            it.copy(
-                sessionId = target.id,
-                sheetFileName = target.fileName,
-                sheetUriString = target.uriString,
-                isSampleSheet = target.isSample,
-                sheetInkStyle = target.inkStyle,
-                sourceBitmap = target.sourceBitmap,
-                displayBitmap = target.displayBitmap,
-                cachedPdfPath = target.cachedPdfPath,
-                pdfPageWidthPt = target.pdfPageWidthPt,
-                pdfPageHeightPt = target.pdfPageHeightPt,
-                referencePaperLum = target.refPaperLum,
-                sheetHdTile = null,
-                mapHdTile = null,
-                mode = target.mode,
-                sheetPoints = target.sheetPoints,
-                mapPoints = target.mapPoints,
-                overlayAdjustment = target.adjustment,
-                canUndoAdjust = false,
-                activeLayerTag = target.labelTag,
-                isActiveLayerLocked = target.isLocked,
-                activeSheetScale = target.scaleInchesPerMile,
-                isOverlayVisible = target.isVisible,
-                mapBlendRatio = (1f - target.opacity).coerceIn(0f, 1f),
-                extraSheets = updatedExtras,
-                showExtraSheetsSheet = false,
-                step = MapNokshaStep.MAP,
-                statusMessage = "‘${target.labelTag.ifBlank { target.fileName }}’ এখন সক্রিয় লেয়ার",
-            )
-        }
-        saveCurrentToHistory()
-    }
-
-    fun setActiveLayerTag(tag: String) {
-        _uiState.update { it.copy(activeLayerTag = tag.trim().take(20)) }
-        saveCurrentToHistory()
-    }
-
-    fun toggleActiveLayerLock() {
-        val next = !_uiState.value.isActiveLayerLocked
-        _uiState.update {
-            it.copy(
-                isActiveLayerLocked = next,
-                statusMessage = if (next) "লেয়ার লক করা হয়েছে (ভুলে সরবে না)" else "লেয়ার আনলক হয়েছে",
-            )
-        }
-        saveCurrentToHistory()
-    }
-
-    fun removeExtraSheet(sheetId: String) {
-        val target = _uiState.value.extraSheets.find { it.id == sheetId }
-        MapImageProcessor.deleteCachedPdf(target?.cachedPdfPath)
-        _uiState.update { current -> current.copy(extraSheets = current.extraSheets.filterNot { it.id == sheetId }) }
-        saveCurrentToHistory()
-    }
+    fun requestAddExtraSheet() = requestAddExtraSheetImpl()
+    fun toggleExtraSheetVisibility(sheetId: String) = toggleExtraSheetVisibilityImpl(sheetId)
+    fun updateExtraSheetOpacity(sheetId: String, opacity: Float) = updateExtraSheetOpacityImpl(sheetId, opacity)
+    fun toggleExtraSheetLock(sheetId: String) = toggleExtraSheetLockImpl(sheetId)
+    fun setExtraSheetTag(sheetId: String, tag: String) = setExtraSheetTagImpl(sheetId, tag)
+    fun moveExtraSheet(sheetId: String, moveUp: Boolean) = moveExtraSheetImpl(sheetId, moveUp)
+    fun activateExtraSheet(sheetId: String) = activateExtraSheetImpl(sheetId)
+    fun setActiveLayerTag(tag: String) = setActiveLayerTagImpl(tag)
+    fun toggleActiveLayerLock() = toggleActiveLayerLockImpl()
+    fun removeExtraSheet(sheetId: String) = removeExtraSheetImpl(sheetId)
 
     // ── Location & Offline Coordinate Search ───────────────────────────────
     fun setLocationPermissionGranted(granted: Boolean) { _uiState.update { it.copy(hasLocationPermission = granted) } }
@@ -420,74 +307,9 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
     fun fitToOverlayBounds() { _uiState.update { it.copy(fitToOverlayVersion = it.fitToOverlayVersion + 1) } }
 
     // ── Sheet Loading & History ────────────────────────────────────────────
-    fun loadSheetFromUri(uri: Uri) {
-        val context = getApplication<Application>()
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, showSourceDialog = false, errorMessage = null, statusMessage = null) }
-            try {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                }
-                val fileName = withContext(Dispatchers.IO) { MapImageProcessor.getDisplayName(context, uri) }
-                val cacheKey = UUID.randomUUID().toString().take(12)
-                val loaded = withContext(Dispatchers.IO) {
-                    MapImageProcessor.loadFromUri(context, uri, slotNumber = 99, cacheKey = cacheKey)
-                }
-                applyLoadedSheet(
-                    fileName = fileName,
-                    rawBitmap = loaded.bitmap,
-                    refLum = loaded.referencePaperLum,
-                    uriString = uri.toString(),
-                    isSample = false,
-                    cachedPdfPath = loaded.cachedPdfPath,
-                    pdfPageWidthPt = loaded.pdfPageWidthPt,
-                    pdfPageHeightPt = loaded.pdfPageHeightPt,
-                )
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(isLoading = false, errorMessage = "নকশা লোড করা যায়নি: ${e.message ?: "অজানা ত্রুটি"}")
-                }
-            }
-        }
-    }
+    fun loadSheetFromUri(uri: Uri) = loadSheetFromUriImpl(uri)
 
-    fun restoreFromHistory(entry: MapNokshaHistoryEntry) {
-        val context = getApplication<Application>()
-        if (entry.isSample || entry.sheetUri == null) {
-            _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    showHistorySheet = false,
-                    errorMessage = "পুরনো নমুনা নকশাটি আর অ্যাপে সংযুক্ত নেই—দয়া করে নিজের PDF বা ছবি নিন।",
-                )
-            }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, showHistorySheet = false, errorMessage = null) }
-            try {
-                val restored = MapNokshaRestoreHelper.loadHistoryEntry(
-                    context = context,
-                    entry = entry,
-                    cleanOuterBorder = _uiState.value.cleanOuterBorder,
-                )
-                cachedReferencePaperLum = restored.refLum
-                measureController.clearStacks()
-                overlayAdjuster.clearUndo()
-                _uiState.update(restored.statePatch)
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = "হিস্ট্রি খোলা যায়নি (ফাইলটি সরানো হতে পারে): ${e.message ?: ""}",
-                    )
-                }
-            }
-        }
-    }
+    fun restoreFromHistory(entry: MapNokshaHistoryEntry) = restoreFromHistoryImpl(entry)
 
     fun deleteHistoryEntry(id: String) {
         val updated = historyRepo.delete(id)
@@ -499,78 +321,6 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
         if (!s.hasSheet || s.mapPoints.isEmpty()) return
         val updated = historyRepo.saveOrUpdate(MapNokshaHistoryHelper.toHistoryEntry(s))
         _uiState.update { it.copy(historyEntries = updated) }
-    }
-
-    private suspend fun applyLoadedSheet(
-        fileName: String,
-        rawBitmap: Bitmap,
-        refLum: Float,
-        uriString: String?,
-        isSample: Boolean,
-        cachedPdfPath: String? = null,
-        pdfPageWidthPt: Float = 0f,
-        pdfPageHeightPt: Float = 0f,
-    ) {
-        val current = _uiState.value
-        val archived = if (current.isAddingExtraSheet) {
-            MapNokshaHistoryHelper.archiveActiveSheet(
-                current = current,
-                refPaperLum = cachedReferencePaperLum,
-                fallbackName = "নকশা ${toBengaliDigits(current.extraSheets.size + 1)}",
-            )
-        } else null
-        val updatedExtras = if (archived != null) current.extraSheets + archived else current.extraSheets
-        val nextInkStyle = if (archived != null) {
-            MapNokshaHistoryHelper.nextContrastingInkStyle(current.sheetInkStyle)
-        } else current.sheetInkStyle
-
-        val scaledSource = withContext(Dispatchers.Default) {
-            MapNokshaTileHelper.downscaleIfNeeded(rawBitmap, maxDim = 2200)
-        }
-        cachedReferencePaperLum = refLum
-        val display = withContext(Dispatchers.Default) {
-            MapNokshaTileHelper.buildDisplayBitmap(scaledSource, nextInkStyle, refLum, current.cleanOuterBorder)
-        }
-        if (archived == null) measureController.clearStacks()
-        overlayAdjuster.clearUndo()
-        _uiState.update {
-            it.copy(
-                sessionId = UUID.randomUUID().toString(),
-                sheetFileName = fileName,
-                sheetUriString = uriString,
-                isSampleSheet = isSample,
-                sheetInkStyle = nextInkStyle,
-                sourceBitmap = scaledSource,
-                displayBitmap = display,
-                cachedPdfPath = cachedPdfPath,
-                pdfPageWidthPt = pdfPageWidthPt,
-                pdfPageHeightPt = pdfPageHeightPt,
-                referencePaperLum = refLum,
-                sheetHdTile = null,
-                mapHdTile = null,
-                sheetPoints = emptyList(),
-                mapPoints = emptyList(),
-                overlayAdjustment = OverlayAdjustment(),
-                activeLayerTag = "",
-                isActiveLayerLocked = false,
-                activeSheetScale = current.pendingSheetScale,
-                canUndoAdjust = false,
-                showAdjustPanel = false,
-                extraSheets = updatedExtras,
-                isAddingExtraSheet = false,
-                sheetHasInitialCamera = false,
-                sheetCamera = CameraState(),
-                workspaceMode = MapWorkspaceMode.OVERLAY,
-                step = MapNokshaStep.SHEET,
-                isOverlayVisible = true,
-                isLoading = false,
-                statusMessage = if (archived != null) {
-                    "নতুন নকশা ‘$fileName’ (${formatMouzaScaleShort(current.pendingSheetScale)}) যোগ হয়েছে — আগের নকশাটি সংরক্ষিত"
-                } else {
-                    "‘$fileName’ লোড হয়েছে • স্কেল: ${formatMouzaScaleShort(current.pendingSheetScale)}"
-                },
-            )
-        }
     }
 
     // ── Geo-Referencing Pin Actions ────────────────────────────────────────

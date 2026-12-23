@@ -257,7 +257,7 @@ data class DigitizePlot(
 }
 
 data class DigitizeDisplaySettings(
-    val theme: DigitizeThemePalette = DigitizeThemePalette.DARK_GOLD,
+    val theme: DigitizeThemePalette = DigitizeThemePalette.CLASSIC_PAPER,
     val showRawScan: Boolean = false,
     val rawScanOpacity: Float = 0.42f,
     val showPlotNumbers: Boolean = true,
@@ -284,8 +284,11 @@ data class DigitizeExportFeedback(
 
 data class MapDigitizeUiState(
     val sessionId: String = UUID.randomUUID().toString(),
-    val screenMode: DigitizeScreenMode = DigitizeScreenMode.LANDING,
+    val screenMode: DigitizeScreenMode = DigitizeScreenMode.WORKSPACE,
     val historyEntries: List<DigitizeHistoryEntry> = emptyList(),
+    val historySearchQuery: String = "",
+    val showHistorySheet: Boolean = false,
+    val showGuideSheet: Boolean = false,
     val fileName: String = "",
     val cachedSourcePath: String = "",
     val sourceMimeType: String = "",

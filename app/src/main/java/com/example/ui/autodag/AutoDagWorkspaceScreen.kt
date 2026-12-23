@@ -58,7 +58,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.abs
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.components.AppUserGuideSheet
@@ -72,6 +71,7 @@ import com.example.ui.theme.MapPurple
 import com.example.ui.theme.MapRed
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SurveyNavy
+import kotlin.math.abs
 
 @Composable
 fun AutoDagScreen(
@@ -97,6 +97,8 @@ fun AutoDagScreen(
         if (uri != null) vm.loadFromUri(uri)
     }
 
+    val openAnyDoc = { anyDocLauncher.launch(arrayOf("application/pdf", "image/*", "*/*")) }
+
     LaunchedEffect(state.statusMessage, state.errorMessage) {
         val msg = state.errorMessage ?: state.statusMessage
         if (!msg.isNullOrBlank()) {
@@ -105,21 +107,7 @@ fun AutoDagScreen(
         }
     }
 
-    if (state.screenMode == AutoDagScreenMode.HOME) {
-        AutoDagHomeScreen(
-            state = state,
-            onBackToHub = onBackToHub,
-            onPickPdf = { pdfLauncher.launch(arrayOf("application/pdf")) },
-            onPickImageOrTiff = { imageOrTiffLauncher.launch(arrayOf("image/*")) },
-            onPickAnyDocument = { anyDocLauncher.launch(arrayOf("application/pdf", "image/*", "*/*")) },
-            onResumeActive = vm::resumeWorkspace,
-            onSearchChange = vm::setHistorySearchQuery,
-            onRefreshHistory = vm::refreshHistory,
-            onOpenHistory = vm::openHistoryEntry,
-            onDeleteHistory = vm::deleteHistoryEntry,
-            onOpenGuide = { vm.setShowGuideSheet(true) },
-        )
-    } else if (state.showPrintStudio) {
+    if (state.showPrintStudio) {
         AutoDagPrintStudioScreen(
             state = state,
             onUpdatePrintSettings = vm::updatePrintSettings,
@@ -129,7 +117,9 @@ fun AutoDagScreen(
             onDismiss = { vm.setShowPrintStudio(false) },
         )
     } else {
-        BackHandler { vm.backToHome() }
+        BackHandler { onBackToHub() }
+
+        val hasSheet = state.sourceBitmap != null
 
         Scaffold(
             containerColor = PureWhite,
@@ -138,11 +128,13 @@ fun AutoDagScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 AutoDagTopHeader(
                     state = state,
-                    onBack = vm::backToHome,
+                    onBack = onBackToHub,
+                    onOpenHistory = { vm.setShowHistorySheet(true) },
                     onOpenScale = { vm.setShowScaleSheet(true) },
+                    onSelectTool = vm::setToolMode,
                     onUndo = vm::undo,
                     onRedo = vm::redo,
-                    onOpenPlots = { vm.setShowPlotsSheet(true) },
+                    onPickNewMap = openAnyDoc,
                     onToggleMenu = vm::setShowOverflowMenu,
                     onOpenPrintStudio = { vm.setShowPrintStudio(true) },
                     onSharePdf = vm::triggerExportPdf,
@@ -153,236 +145,257 @@ fun AutoDagScreen(
                 )
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    AutoDagCanvas(
-                        state = state,
-                        cameraController = cameraController,
-                        onTapImage = { x, y, alreadySnapped -> vm.onCanvasTap(x, y, alreadySnapped) },
-                        onDragVertexStart = vm::startVertexDrag,
-                        onDragVertex = vm::dragVertex,
-                        onDragVertexEnd = vm::endVertexDrag,
-                        onRequestHdTile = vm::requestHdTile,
-                        onCompareSplitChange = vm::setCompareSplitFraction,
-                        onZoomPercentChange = { zoomPercent = it },
-                    )
-
-                    // Full-width Top Floating Mode Switcher + contextual guidance banners
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .padding(top = 10.dp, start = 12.dp, end = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        AutoDagModeBar(
-                            activeTool = state.activeTool,
-                            onSelect = vm::setToolMode,
+                    if (!hasSheet) {
+                        AutoDagEmptyCanvasOverlay(
+                            isLoading = state.isLoading,
+                            errorMessage = state.errorMessage,
+                            historyCount = state.historyEntries.size,
+                            onPickAnyDocument = openAnyDoc,
+                            onPickPdf = { pdfLauncher.launch(arrayOf("application/pdf")) },
+                            onPickImageOrTiff = { imageOrTiffLauncher.launch(arrayOf("image/*")) },
+                            onOpenHistory = { vm.setShowHistorySheet(true) },
                         )
 
-                        AnimatedVisibility(
-                            visible = state.activeTool == AutoDagToolMode.SCALE_LINE,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                        // Muted right-side zoom buttons matching Pantagraph empty canvas state
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 8.dp, bottom = 72.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Surface(
-                                color = Color(0xFFFFF8E1),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, Color(0xFFF59E0B)),
-                                shadowElevation = 2.dp,
-                            ) {
-                                Text(
-                                    text = if (state.scaleLinePoints.isEmpty())
-                                        "স্কেল দাগ বা পরিচিত বাহুর ১ম বিন্দুতে ট্যাপ করুন"
-                                    else
-                                        "এখন ২য় বিন্দুতে ট্যাপ করুন — দৈর্ঘ্য লেখার পপআপ আসবে",
-                                    color = Color(0xFF92400E),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                )
-                            }
+                            FloatingCircleAction(Icons.Filled.Add, SurveyNavy, "জুম ইন", "autodag_btn_zoom_in", enabled = false) {}
+                            FloatingCircleAction(Icons.Filled.Remove, SurveyNavy, "জুম আউট", "autodag_btn_zoom_out", enabled = false) {}
+                            FloatingCircleAction(Icons.Filled.FitScreen, SurveyNavy, "পুরো নকশা দেখুন", "autodag_btn_fit", enabled = false) {}
                         }
+                    } else {
+                        AutoDagCanvas(
+                            state = state,
+                            cameraController = cameraController,
+                            onTapImage = { x, y, alreadySnapped -> vm.onCanvasTap(x, y, alreadySnapped) },
+                            onDragVertexStart = vm::startVertexDrag,
+                            onDragVertex = vm::dragVertex,
+                            onDragVertexEnd = vm::endVertexDrag,
+                            onRequestHdTile = vm::requestHdTile,
+                            onCompareSplitChange = vm::setCompareSplitFraction,
+                            onZoomPercentChange = { zoomPercent = it },
+                        )
 
-                        AnimatedVisibility(
-                            visible = state.isSplitMode,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                        // Contextual guidance banners floating cleanly below the header strip
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, start = 12.dp, end = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Surface(
-                                color = Color(0xFFFFEBEE),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MapRed.copy(alpha = 0.6f)),
-                                shadowElevation = 2.dp,
+                            AnimatedVisibility(
+                                visible = state.activeTool == AutoDagToolMode.SCALE_LINE,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
                             ) {
-                                Text(
-                                    text = if (state.splitFirstPoint == null)
-                                        "২ বিন্দুতে ভাগ: ১ম বাহুতে ট্যাপ করুন"
-                                    else
-                                        "এখন বিপরীত বাহুতে ২য় বিন্দু ট্যাপ করুন",
-                                    color = MapRed,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = state.isManualDiagonalMode,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                        ) {
-                            Surface(
-                                color = Color(0xFFEFF6FF),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MapBlue.copy(alpha = 0.6f)),
-                                shadowElevation = 2.dp,
-                            ) {
-                                Text(
-                                    text = if (state.manualDiagonalStartVertex < 0)
-                                        "ম্যানুয়াল কর্ণ: ১ম কোণায় ট্যাপ করুন"
-                                    else
-                                        "এখন বিপরীত কোণায় ট্যাপ করুন",
-                                    color = MapBlue,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-
-                        if (state.activeTool == AutoDagToolMode.TAPE && state.tapePoints.isNotEmpty()) {
-                            Surface(
-                                color = MapOrangeSoftBg,
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(1.dp, MapOrange.copy(alpha = 0.5f)),
-                                shadowElevation = 2.dp,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                Surface(
+                                    color = Color(0xFFFFF8E1),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                                    shadowElevation = 2.dp,
                                 ) {
                                     Text(
-                                        text = "ফিতা: ${AutoDagFormatter.formatLength(state.tapeTotalFeet, state.displaySettings.lengthUnit)}",
-                                        color = MapOrange,
+                                        text = if (state.scaleLinePoints.isEmpty())
+                                            "স্কেল দাগ বা পরিচিত বাহুর ১ম বিন্দুতে ট্যাপ করুন"
+                                        else
+                                            "এখন ২য় বিন্দুতে ট্যাপ করুন — দৈর্ঘ্য লেখার পপআপ আসবে",
+                                        color = Color(0xFF92400E),
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                     )
-                                    Surface(
-                                        color = PureWhite,
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(CircleShape)
-                                            .clickable(onClick = vm::clearTape),
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = state.isSplitMode,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                            ) {
+                                Surface(
+                                    color = Color(0xFFFFEBEE),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MapRed.copy(alpha = 0.6f)),
+                                    shadowElevation = 2.dp,
+                                ) {
+                                    Text(
+                                        text = if (state.splitFirstPoint == null)
+                                            "২ বিন্দুতে ভাগ: ১ম বাহুতে ট্যাপ করুন"
+                                        else
+                                            "এখন বিপরীত বাহুতে ২য় বিন্দু ট্যাপ করুন",
+                                        color = MapRed,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = state.isManualDiagonalMode,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                            ) {
+                                Surface(
+                                    color = Color(0xFFEFF6FF),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MapBlue.copy(alpha = 0.6f)),
+                                    shadowElevation = 2.dp,
+                                ) {
+                                    Text(
+                                        text = if (state.manualDiagonalStartVertex < 0)
+                                            "ম্যানুয়াল কর্ণ: ১ম কোণায় ট্যাপ করুন"
+                                        else
+                                            "এখন বিপরীত কোণায় ট্যাপ করুন",
+                                        color = MapBlue,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+
+                            if (state.activeTool == AutoDagToolMode.TAPE && state.tapePoints.isNotEmpty()) {
+                                Surface(
+                                    color = MapOrangeSoftBg,
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(1.dp, MapOrange.copy(alpha = 0.5f)),
+                                    shadowElevation = 2.dp,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Icon(
-                                            Icons.Filled.Close,
-                                            contentDescription = "ফিতা মুছুন",
-                                            tint = MapOrange,
-                                            modifier = Modifier.padding(4.dp).size(14.dp),
+                                        Text(
+                                            text = "ফিতা: ${AutoDagFormatter.formatLength(state.tapeTotalFeet, state.displaySettings.lengthUnit)}",
+                                            color = MapOrange,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
                                         )
+                                        Surface(
+                                            color = PureWhite,
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(CircleShape)
+                                                .clickable(onClick = vm::clearTape),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                contentDescription = "ফিতা মুছুন",
+                                                tint = MapOrange,
+                                                modifier = Modifier.padding(4.dp).size(14.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        if (state.pdfPageCount > 1) {
-                            AutoDagPageChip(
-                                pageIndex = state.pdfPageIndex,
-                                pageCount = state.pdfPageCount,
-                                onPrev = { vm.requestPageChange(state.pdfPageIndex - 1) },
-                                onNext = { vm.requestPageChange(state.pdfPageIndex + 1) },
-                            )
-                        }
-                    }
-
-                    // Right-side vertical floating shortcut buttons positioned cleanly below top bar & above active bottom bar
-                    val hasBottomBar = state.activeTool == AutoDagToolMode.MANUAL_DRAW || state.selectedPlot != null
-                    val dynamicBottomPad = if (hasBottomBar) {
-                        with(density) { bottomBarHeightPx.toDp() }.coerceAtLeast(116.dp) + 8.dp
-                    } else {
-                        10.dp
-                    }
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(
-                                top = 66.dp,
-                                bottom = dynamicBottomPad,
-                                end = 8.dp,
-                            )
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        FloatingCircleAction(Icons.Filled.Settings, SurveyNavy, "ডিসপ্লে সেটিংস", "autodag_btn_settings") {
-                            vm.setShowDisplaySheet(true)
-                        }
-                        FloatingCircleAction(Icons.Filled.FitScreen, SurveyNavy, "পুরো নকশা দেখুন", "autodag_btn_fit") {
-                            cameraController.fit()
-                        }
-                        FloatingCircleAction(Icons.Filled.Add, SurveyNavy, "জুম ইন", "autodag_btn_zoom_in") {
-                            cameraController.zoomIn()
-                        }
-                        FloatingCircleAction(Icons.Filled.Remove, SurveyNavy, "জুম আউট", "autodag_btn_zoom_out") {
-                            cameraController.zoomOut()
-                        }
-                        FloatingCircleAction(Icons.Filled.AutoFixHigh, MapBlue, "নকশা ফিল্টার", "autodag_btn_filter") {
-                            vm.setShowFilterSheet(true)
-                        }
-                        FloatingCircleAction(Icons.Filled.Straighten, Color(0xFFD97706), "স্কেল ক্যালিব্রেশন", "autodag_btn_scale") {
-                            vm.setShowScaleSheet(true)
-                        }
-                        FloatingCircleAction(Icons.Filled.Tune, MapPurple, "বর্ডার সেন্সিটিভিটি", "autodag_btn_border") {
-                            vm.setShowBorderSheet(true)
-                        }
-                        FloatingCircleAction(
-                            Icons.Filled.GridOn,
-                            if (state.isTileScanning) Color(0xFFD97706) else Color(0xFF008F63),
-                            "ওভারল্যাপিং টাইল স্ক্যান",
-                            "autodag_btn_tile_scan",
-                        ) {
-                            vm.startOverlappingTileScan()
-                        }
-                        FloatingCircleAction(
-                            Icons.Filled.Compare,
-                            if (state.showCompareSlider) Color(0xFFD97706) else SurveyNavy,
-                            "আগে-পরে তুলনা",
-                            "autodag_btn_compare",
-                        ) {
-                            vm.toggleCompareSlider()
-                        }
-                    }
-
-                    if (state.isProcessingFill || state.isApplyingFilter || state.isExportingPdf) {
-                        Surface(
-                            color = SurveyNavy.copy(alpha = 0.9f),
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.align(Alignment.Center).padding(12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                CircularProgressIndicator(color = PureWhite, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = when {
-                                        state.isExportingPdf -> "PDF তৈরি হচ্ছে..."
-                                        state.isApplyingFilter -> "ফিল্টার প্রয়োগ হচ্ছে..."
-                                        else -> "দাগের সীমানা শনাক্ত হচ্ছে..."
-                                    },
-                                    color = PureWhite,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                            if (state.pdfPageCount > 1) {
+                                AutoDagPageChip(
+                                    pageIndex = state.pdfPageIndex,
+                                    pageCount = state.pdfPageCount,
+                                    onPrev = { vm.requestPageChange(state.pdfPageIndex - 1) },
+                                    onNext = { vm.requestPageChange(state.pdfPageIndex + 1) },
                                 )
+                            }
+                        }
+
+                        // Right-side floating shortcut buttons positioned cleanly below top edge & above active bottom bar
+                        val hasContextualBar = state.activeTool == AutoDagToolMode.MANUAL_DRAW || state.selectedPlot != null
+                        val dynamicBottomPad = if (hasContextualBar) {
+                            with(density) { bottomBarHeightPx.toDp() }.coerceAtLeast(62.dp) + 8.dp
+                        } else {
+                            10.dp
+                        }
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(
+                                    top = 12.dp,
+                                    bottom = dynamicBottomPad,
+                                    end = 8.dp,
+                                )
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            FloatingCircleAction(Icons.Filled.Settings, SurveyNavy, "ডিসপ্লে সেটিংস", "autodag_btn_settings") {
+                                vm.setShowDisplaySheet(true)
+                            }
+                            FloatingCircleAction(Icons.Filled.FitScreen, SurveyNavy, "পুরো নকশা দেখুন", "autodag_btn_fit") {
+                                cameraController.fit()
+                            }
+                            FloatingCircleAction(Icons.Filled.Add, SurveyNavy, "জুম ইন", "autodag_btn_zoom_in") {
+                                cameraController.zoomIn()
+                            }
+                            FloatingCircleAction(Icons.Filled.Remove, SurveyNavy, "জুম আউট", "autodag_btn_zoom_out") {
+                                cameraController.zoomOut()
+                            }
+                            FloatingCircleAction(Icons.Filled.AutoFixHigh, MapBlue, "নকশা ফিল্টার", "autodag_btn_filter") {
+                                vm.setShowFilterSheet(true)
+                            }
+                            FloatingCircleAction(Icons.Filled.Straighten, Color(0xFFD97706), "স্কেল ক্যালিব্রেশন", "autodag_btn_scale") {
+                                vm.setShowScaleSheet(true)
+                            }
+                            FloatingCircleAction(Icons.Filled.Tune, MapPurple, "বর্ডার সেন্সিটিভিটি", "autodag_btn_border") {
+                                vm.setShowBorderSheet(true)
+                            }
+                            FloatingCircleAction(
+                                Icons.Filled.GridOn,
+                                if (state.isTileScanning) Color(0xFFD97706) else Color(0xFF008F63),
+                                "ওভারল্যাপিং টাইল স্ক্যান",
+                                "autodag_btn_tile_scan",
+                            ) {
+                                vm.startOverlappingTileScan()
+                            }
+                            FloatingCircleAction(
+                                Icons.Filled.Compare,
+                                if (state.showCompareSlider) Color(0xFFD97706) else SurveyNavy,
+                                "আগে-পরে তুলনা",
+                                "autodag_btn_compare",
+                            ) {
+                                vm.toggleCompareSlider()
+                            }
+                        }
+
+                        if (state.isProcessingFill || state.isApplyingFilter || state.isExportingPdf || state.isLoading) {
+                            Surface(
+                                color = SurveyNavy.copy(alpha = 0.9f),
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.align(Alignment.Center).padding(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    CircularProgressIndicator(color = PureWhite, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = when {
+                                            state.isLoading -> "নকশা লোড হচ্ছে..."
+                                            state.isExportingPdf -> "PDF তৈরি হচ্ছে..."
+                                            state.isApplyingFilter -> "ফিল্টার প্রয়োগ হচ্ছে..."
+                                            else -> "দাগের সীমানা শনাক্ত হচ্ছে..."
+                                        },
+                                        color = PureWhite,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Bottom stacked overlay: Snackbar + Zoom/HD pill + flush edge-to-edge action bar
+                    // Bottom stacked overlay: Snackbar + Zoom/HD pill + single-line contextual bar
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -392,53 +405,75 @@ fun AutoDagScreen(
                             hostState = snackbarHostState,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
-                        val showZoomPill = state.sourceBitmap != null &&
-                            (abs(zoomPercent - 100) >= 8 || state.hdTile != null || state.isRenderingHdTile)
-                        if (showZoomPill) {
-                            AutoDagZoomHdPill(
-                                zoomPercent = zoomPercent,
-                                hdTile = state.hdTile,
-                                isRenderingHdTile = state.isRenderingHdTile,
-                                onFitSheet = { cameraController.fit() },
-                                modifier = Modifier
-                                    .align(Alignment.Start)
-                                    .padding(start = 10.dp, bottom = 6.dp),
-                            )
-                        }
-                        if (state.activeTool == AutoDagToolMode.MANUAL_DRAW) {
-                            AutoDagManualDrawBar(
-                                pointCount = state.manualDrawPoints.size,
-                                onUndoPoint = vm::undoLastManualPoint,
-                                onClear = vm::clearManualDraw,
-                                onFinish = vm::finishManualPlot,
-                                modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height },
-                            )
-                        } else state.selectedPlot?.let { selected ->
-                            AutoDagSelectedPlotBar(
-                                plot = selected,
-                                isAddVertexMode = state.isAddVertexMode,
-                                isDeleteVertexMode = state.isDeleteVertexMode,
-                                isSplitMode = state.isSplitMode,
-                                onFocus = vm::triggerFocusSelectedPlot,
-                                onSendToPlanning = { onOpenPlanning(selected.toMeasuredPlotForPlanning(state.feetPerPx)) },
-                                onToggleDiagonals = vm::toggleSelectedDiagonals,
-                                onToggleSplit = vm::toggleSplitMode,
-                                onToggleAddVertex = vm::toggleAddVertexMode,
-                                onToggleDeleteVertex = vm::toggleDeleteVertexMode,
-                                onClose = vm::clearSelectedPlot,
-                                modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height },
-                            )
+                        if (hasSheet) {
+                            val showZoomPill = abs(zoomPercent - 100) >= 8 || state.hdTile != null || state.isRenderingHdTile
+                            if (showZoomPill) {
+                                AutoDagZoomHdPill(
+                                    zoomPercent = zoomPercent,
+                                    hdTile = state.hdTile,
+                                    isRenderingHdTile = state.isRenderingHdTile,
+                                    onFitSheet = { cameraController.fit() },
+                                    modifier = Modifier
+                                        .align(Alignment.Start)
+                                        .padding(start = 10.dp, bottom = 6.dp),
+                                )
+                            }
+                            if (state.activeTool == AutoDagToolMode.MANUAL_DRAW) {
+                                AutoDagManualDrawBar(
+                                    pointCount = state.manualDrawPoints.size,
+                                    onUndoPoint = vm::undoLastManualPoint,
+                                    onClear = vm::clearManualDraw,
+                                    onFinish = vm::finishManualPlot,
+                                    modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height },
+                                )
+                            } else state.selectedPlot?.let { selected ->
+                                AutoDagSelectedPlotBar(
+                                    plot = selected,
+                                    isAddVertexMode = state.isAddVertexMode,
+                                    isDeleteVertexMode = state.isDeleteVertexMode,
+                                    isSplitMode = state.isSplitMode,
+                                    onFocus = vm::triggerFocusSelectedPlot,
+                                    onSendToPlanning = { onOpenPlanning(selected.toMeasuredPlotForPlanning(state.feetPerPx)) },
+                                    onToggleDiagonals = vm::toggleSelectedDiagonals,
+                                    onToggleSplit = vm::toggleSplitMode,
+                                    onToggleAddVertex = vm::toggleAddVertexMode,
+                                    onToggleDeleteVertex = vm::toggleDeleteVertexMode,
+                                    onClose = vm::clearSelectedPlot,
+                                    modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height },
+                                )
+                            }
                         }
                     }
                 }
 
+                // Single-line horizontally scrollable bottom pill bar (matches Pantagraph!)
                 AutoDagBottomSummaryBar(
                     state = state,
+                    onPickNewMap = openAnyDoc,
+                    onOpenHistory = { vm.setShowHistorySheet(true) },
+                    onOpenScale = { vm.setShowScaleSheet(true) },
+                    onOpenGuide = { vm.setShowGuideSheet(true) },
                     onOpenPlots = { vm.setShowPlotsSheet(true) },
                     onOpenReport = { vm.setShowReportSheet(true) },
+                    onOpenPrintStudio = { vm.setShowPrintStudio(true) },
+                    onSave = { vm.setShowSaveDialog(true) },
+                    onReset = { vm.setShowResetConfirm(true) },
                 )
             }
         }
+    }
+
+    if (state.showHistorySheet) {
+        AutoDagHistorySheet(
+            entries = state.historyEntries,
+            searchQuery = state.historySearchQuery,
+            areaUnit = state.displaySettings.areaUnit,
+            onSearchChange = vm::setHistorySearchQuery,
+            onRefresh = vm::refreshHistory,
+            onOpenEntry = vm::openHistoryEntry,
+            onDeleteEntry = vm::deleteHistoryEntry,
+            onDismiss = { vm.setShowHistorySheet(false) },
+        )
     }
 
     if (state.showDisplaySheet) {

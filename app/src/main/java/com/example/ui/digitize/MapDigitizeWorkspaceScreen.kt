@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,19 +23,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
@@ -51,14 +52,10 @@ import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,18 +63,12 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +76,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.toBengaliDigits
 import com.example.ui.mapnoksha.MeasuredPlot
+import com.example.ui.theme.MapBlue
+import com.example.ui.theme.MapBlueBorder
+import com.example.ui.theme.MapBlueSoftBg
+import com.example.ui.theme.MapGreen
+import com.example.ui.theme.MapGreenBorder
+import com.example.ui.theme.MapGreenSoftBg
+import com.example.ui.theme.MapRed
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SoftCanvasTint
+import com.example.ui.theme.SubtleBorder
+import com.example.ui.theme.SurveyNavy
+import com.example.ui.theme.SurveyNavyLight
 import kotlinx.coroutines.delay
 
 @Composable
@@ -94,7 +97,7 @@ fun MapDigitizeScreen(
     vm: MapDigitizeViewModel = viewModel(),
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val hasSheet = state.sourceBitmap != null
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -111,10 +114,10 @@ fun MapDigitizeScreen(
     }
 
     BackHandler {
-        when {
-            state.activeEditMode -> vm.toggleEditMode()
-            state.screenMode == DigitizeScreenMode.WORKSPACE -> vm.backToLanding()
-            else -> onBackToHub()
+        if (state.activeEditMode && hasSheet) {
+            vm.toggleEditMode()
+        } else {
+            onBackToHub()
         }
     }
 
@@ -125,587 +128,529 @@ fun MapDigitizeScreen(
         }
     }
 
-    if (state.screenMode == DigitizeScreenMode.LANDING) {
-        MapDigitizeLandingScreen(
-            isLoadingFile = state.isLoadingFile,
-            hasPreviousSession = state.sourceBitmap != null,
-            showBetaDialog = state.showBetaDialog,
-            historyEntries = state.historyEntries,
-            onBack = onBackToHub,
-            onPickFile = openPickerWithBetaCheck,
-            onResumeWorkspace = vm::returnToWorkspace,
-            onOpenHistory = vm::openHistoryEntry,
-            onDeleteHistory = vm::deleteHistoryEntry,
-            onAcceptBetaAndPick = { dontShowAgain ->
-                vm.acceptBetaNotice(dontShowAgain)
-                filePicker.launch(arrayOf("application/pdf", "image/*"))
-            },
-            onDismissBeta = vm::dismissBetaDialog,
-        )
-        return
-    }
-
-    val gold = Color(0xFFFACC15)
-    val topBarBg = if (state.activeEditMode) Color(0xFF1F2937) else Color(0xFF0F172A)
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(state.display.theme.canvasBgArgb))
-            .navigationBarsPadding(),
+            .background(if (hasSheet) Color(state.display.theme.canvasBgArgb) else PureWhite),
     ) {
-        // Top Header Bar
-        Surface(color = topBarBg, shadowElevation = 4.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { if (state.activeEditMode) vm.toggleEditMode() else vm.backToLanding() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "ফিরে যান", tint = Color.White)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.fileName.substringBeforeLast('.').ifBlank { "নকশা ডিজিটালাইজড" },
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${toBengaliDigits(state.plots.size)}টি প্লট • মোট ${MapDigitizeFormatter.formatDecimal(state.totalDecimal)} শতক",
-                        color = gold,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                    )
-                }
-                if (state.isPdfFile && state.pdfPageCount > 1) {
-                    Surface(
-                        color = Color(0xFF1E293B),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { vm.switchPdfPage((state.pdfPageIndex + 1) % state.pdfPageCount) },
-                    ) {
-                        Text(
-                            text = "পৃ. ${toBengaliDigits(state.pdfPageIndex + 1)}/${toBengaliDigits(state.pdfPageCount)}",
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-                Surface(
-                    color = if (state.activeEditMode) Color(0xFFDC2626) else gold,
-                    shape = RoundedCornerShape(10.dp),
+        // Unified Pantagraph / Auto Dag style SurveyNavy top header + white control strip
+        Surface(
+            color = PureWhite,
+            shadowElevation = 3.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
                     modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { vm.toggleEditMode() }
-                        .testTag("digitize_toggle_edit_mode"),
+                        .fillMaxWidth()
+                        .background(SurveyNavy)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(horizontal = 2.dp, vertical = 5.dp),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = if (state.activeEditMode) Icons.Filled.GridOn else Icons.Filled.Edit,
-                            contentDescription = null,
-                            tint = if (state.activeEditMode) Color.White else Color(0xFF0F172A),
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = if (state.activeEditMode) "Digitize-এ ফিরুন" else "Edit",
-                            color = if (state.activeEditMode) Color.White else Color(0xFF0F172A),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        IconButton(
+                            onClick = { if (state.activeEditMode && hasSheet) vm.toggleEditMode() else onBackToHub() },
+                            modifier = Modifier.testTag("digitize_ws_back"),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "ফিরে যান", tint = PureWhite)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 2.dp),
+                        ) {
+                            Text(
+                                text = state.fileName.substringBeforeLast('.').ifBlank { "নকশা ডিজিটালাইজড" },
+                                color = PureWhite,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (hasSheet) {
+                                    "${toBengaliDigits(state.plots.size)}টি প্লট • মোট ${MapDigitizeFormatter.formatDecimal(state.totalDecimal)} শতক"
+                                } else {
+                                    "মৌজা নকশা নির্বাচন করুন..."
+                                },
+                                color = PureWhite.copy(alpha = 0.8f),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (hasSheet && state.isPdfFile && state.pdfPageCount > 1) {
+                            Surface(
+                                color = SurveyNavyLight,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { vm.switchPdfPage((state.pdfPageIndex + 1) % state.pdfPageCount) }
+                                    .testTag("digitize_pdf_page_chip"),
+                            ) {
+                                Text(
+                                    text = "পৃ. ${toBengaliDigits(state.pdfPageIndex + 1)}/${toBengaliDigits(state.pdfPageCount)}",
+                                    color = PureWhite,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { vm.setShowHistorySheet(true) },
+                            modifier = Modifier.testTag("digitize_btn_history"),
+                        ) {
+                            Icon(Icons.Filled.History, contentDescription = "সংরক্ষিত হিস্ট্রি", tint = PureWhite)
+                        }
+                        if (hasSheet) {
+                            IconButton(
+                                onClick = { vm.saveCurrentSession(showToast = true) },
+                                enabled = state.plots.isNotEmpty() && !state.isScanning,
+                                modifier = Modifier.testTag("digitize_save_session"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Save,
+                                    contentDescription = "সেশন সংরক্ষণ",
+                                    tint = if (state.plots.isNotEmpty() && !state.isScanning) PureWhite else PureWhite.copy(alpha = 0.35f),
+                                )
+                            }
+                            IconButton(
+                                onClick = { vm.setShowExportSheet(true) },
+                                modifier = Modifier.testTag("digitize_open_export"),
+                            ) {
+                                Icon(Icons.Filled.FileDownload, contentDescription = "এক্সপোর্ট / প্রিন্ট", tint = PureWhite)
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { vm.setShowGuideSheet(true) },
+                                modifier = Modifier.testTag("digitize_btn_help"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = "ব্যবহার নির্দেশিকা", tint = PureWhite)
+                            }
+                        }
                     }
                 }
-                IconButton(
-                    onClick = { vm.saveCurrentSession(showToast = true) },
-                    enabled = state.plots.isNotEmpty() && !state.isScanning,
-                    modifier = Modifier.testTag("digitize_save_session"),
+
+                // Compact white control strip: Scale chip + segmented Digitize | Edit pills
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(PureWhite)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Filled.Save, contentDescription = "সেশন সংরক্ষণ", tint = gold)
+                    Surface(
+                        color = PureWhite,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.4.dp, SurveyNavy),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { vm.setShowScaleSheet(true) }
+                            .testTag("digitize_scale_chip"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Straighten,
+                                contentDescription = null,
+                                tint = SurveyNavy,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            val shortScale = state.scalePreset.labelBn.substringBefore(" =").trim()
+                            Text(
+                                text = "স্কেল: $shortScale",
+                                color = SurveyNavy,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    // Segmented Digitize | Edit pill switcher
+                    Surface(
+                        color = SoftCanvasTint,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SubtleBorder),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val digitizeSelected = !state.activeEditMode || !hasSheet
+                            ModeSegmentPill(
+                                icon = Icons.Filled.GridOn,
+                                label = "Digitize",
+                                selected = digitizeSelected,
+                                selectedBg = SurveyNavy,
+                                enabled = true,
+                                testTag = "digitize_mode_digitize",
+                                onClick = { if (state.activeEditMode) vm.toggleEditMode() },
+                            )
+                            ModeSegmentPill(
+                                icon = Icons.Filled.Edit,
+                                label = "Edit",
+                                selected = state.activeEditMode && hasSheet,
+                                selectedBg = MapRed,
+                                enabled = hasSheet,
+                                testTag = "digitize_toggle_edit_mode",
+                                onClick = { if (hasSheet && !state.activeEditMode) vm.toggleEditMode() },
+                            )
+                        }
+                    }
+
+                    if (hasSheet) {
+                        Surface(
+                            color = MapGreenSoftBg,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, MapGreenBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable { vm.setShowGuideSheet(true) }
+                                .testTag("digitize_strip_guide"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                    contentDescription = null,
+                                    tint = MapGreen,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "নির্দেশিকা",
+                                    color = MapGreen,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
-                IconButton(onClick = { vm.setShowExportSheet(true) }, modifier = Modifier.testTag("digitize_open_export")) {
-                    Icon(Icons.Filled.FileDownload, contentDescription = "এক্সপোর্ট / প্রিন্ট", tint = Color.White)
-                }
+                HorizontalDivider(color = SubtleBorder.copy(alpha = 0.7f))
             }
         }
 
         // Scale banner (honest wording clarifying default preset until user confirms/calibrates)
-        if (!state.scaleBannerDismissed && !state.isScanning && !state.activeEditMode && state.plots.isNotEmpty()) {
-            Surface(color = Color(0xFFFDE68A), modifier = Modifier.fillMaxWidth()) {
+        if (hasSheet && !state.scaleBannerDismissed && !state.isScanning && !state.activeEditMode && state.plots.isNotEmpty()) {
+            Surface(
+                color = Color(0xFFFFF8E1),
+                border = BorderStroke(1.dp, Color(0xFFFCD34D)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = "ডিফল্ট স্কেল: ${state.scaleDisplayLabelBn} — মিলিয়ে নিন",
-                        color = Color(0xFF451A03),
+                        color = Color(0xFF78350F),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = { vm.setShowScaleSheet(true) }) {
-                        Text("বদলান", color = Color(0xFF92400E), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("বদলান", color = Color(0xFFB45309), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     TextButton(onClick = vm::dismissScaleBanner) {
-                        Text("ঠিক আছে", color = Color(0xFF0F172A), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("ঠিক আছে", color = SurveyNavy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
         }
 
         // Multi-select action bar
-        if (state.multiSelectedIds.isNotEmpty()) {
-            Surface(color = Color(0xFF1D4ED8), modifier = Modifier.fillMaxWidth()) {
+        if (hasSheet && state.multiSelectedIds.isNotEmpty()) {
+            Surface(color = MapBlue, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "${toBengaliDigits(state.multiSelectedIds.size)}টি নির্বাচিত",
-                        color = Color.White,
+                        color = PureWhite,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = {
                         vm.exportSelectedOrAll("dxf", state.plots.filter { it.id in state.multiSelectedIds })
-                    }) { Text("DXF", color = gold, fontWeight = FontWeight.Bold) }
+                    }) { Text("DXF", color = PureWhite, fontWeight = FontWeight.Bold) }
                     TextButton(onClick = vm::requestDeleteMulti) {
-                        Text("মুছুন", color = Color(0xFFFCA5A5), fontWeight = FontWeight.Bold)
+                        Text("মুছুন", color = Color(0xFFFFD6D6), fontWeight = FontWeight.Bold)
                     }
                     TextButton(onClick = vm::clearMultiSelection) {
-                        Text("বাদ দিন", color = Color.White)
+                        Text("বাদ দিন", color = PureWhite)
                     }
                 }
             }
         }
 
-        // Main Interactive Canvas
+        // Main Interactive Canvas or Light Empty Canvas Card
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            MapDigitizeCanvas(
-                state = state,
-                onTapImage = vm::handleCanvasTap,
-                onBeginVertexDrag = vm::beginVertexDrag,
-                onMoveVertex = vm::movePlotVertex,
-                onCompareSplitChange = vm::setCompareSplitFraction,
-                onViewportChanged = vm::updateHdTile,
-            )
+            if (!hasSheet) {
+                MapDigitizeEmptyCanvasOverlay(
+                    isLoadingFile = state.isLoadingFile,
+                    errorMessage = state.errorMessage,
+                    historyCount = state.historyEntries.size,
+                    onPickFile = openPickerWithBetaCheck,
+                    onOpenHistory = { vm.setShowHistorySheet(true) },
+                )
+            } else {
+                MapDigitizeCanvas(
+                    state = state,
+                    onTapImage = vm::handleCanvasTap,
+                    onBeginVertexDrag = vm::beginVertexDrag,
+                    onMoveVertex = vm::movePlotVertex,
+                    onCompareSplitChange = vm::setCompareSplitFraction,
+                    onViewportChanged = vm::updateHdTile,
+                )
 
-            // Live overlapping-tile scan progress card with Cancel button
-            if (state.isScanning) {
-                Surface(
-                    color = Color(0xF20F172A),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.2.dp, gold.copy(alpha = 0.65f)),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(16.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                // Live overlapping-tile scan progress card with Cancel button
+                if (state.isScanning) {
+                    Surface(
+                        color = SurveyNavy.copy(alpha = 0.96f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.2.dp, MapGreen.copy(alpha = 0.7f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(16.dp),
                     ) {
-                        CircularProgressIndicator(
-                            progress = { state.scanProgress.coerceIn(0f, 1f) },
-                            color = gold,
-                            trackColor = Color.White.copy(alpha = 0.2f),
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(26.dp),
-                        )
-                        Column {
-                            Text(
-                                text = "${state.scanStageLabelBn} ${toBengaliDigits((state.scanProgress * 100).toInt())}%",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                progress = { state.scanProgress.coerceIn(0f, 1f) },
+                                color = MapGreen,
+                                trackColor = PureWhite.copy(alpha = 0.22f),
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(26.dp),
                             )
-                            if (state.scanTotalTiles > 0) {
+                            Column {
                                 Text(
-                                    text = "টাইল ${toBengaliDigits(state.scanCompletedTiles)}/${toBengaliDigits(state.scanTotalTiles)}",
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = 11.sp,
+                                    text = "${state.scanStageLabelBn} ${toBengaliDigits((state.scanProgress * 100).toInt())}%",
+                                    color = PureWhite,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
                                 )
+                                if (state.scanTotalTiles > 0) {
+                                    Text(
+                                        text = "টাইল ${toBengaliDigits(state.scanCompletedTiles)}/${toBengaliDigits(state.scanTotalTiles)}",
+                                        color = PureWhite.copy(alpha = 0.72f),
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                            TextButton(onClick = vm::cancelScan) {
+                                Text("বাতিল", color = Color(0xFFFFB4B4), fontWeight = FontWeight.Bold)
                             }
                         }
-                        TextButton(onClick = vm::cancelScan) {
-                            Text("বাতিল", color = Color(0xFFFCA5A5), fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
-            }
 
-            // Status / error toast pill
-            val toastText = state.errorMessage ?: state.statusMessage
-            if (toastText != null && !state.isScanning) {
-                Surface(
-                    color = if (state.errorMessage != null) Color(0xFF991B1B) else Color(0xE60F172A),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, if (state.errorMessage != null) Color(0xFFFCA5A5) else gold.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp, start = 16.dp, end = 16.dp),
-                ) {
-                    Text(
-                        text = toastText,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    )
-                }
-            }
-
-            if (state.isExporting || state.isLoadingFile) {
-                Surface(
-                    color = Color(0xCC0F172A),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.align(Alignment.Center),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                // Status / error toast pill
+                val toastText = state.errorMessage ?: state.statusMessage
+                if (toastText != null && !state.isScanning) {
+                    Surface(
+                        color = if (state.errorMessage != null) MapRed else SurveyNavy.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, if (state.errorMessage != null) PureWhite.copy(alpha = 0.35f) else MapGreenBorder.copy(alpha = 0.55f)),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp, start = 16.dp, end = 16.dp),
                     ) {
-                        CircularProgressIndicator(color = gold, strokeWidth = 2.6.dp, modifier = Modifier.size(22.dp))
                         Text(
-                            if (state.isExporting) "ফাইল তৈরি হচ্ছে..." else "নকশা লোড হচ্ছে...",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
+                            text = toastText,
+                            color = PureWhite,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         )
+                    }
+                }
+
+                if (state.isExporting || state.isLoadingFile) {
+                    Surface(
+                        color = SurveyNavy.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(14.dp),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.align(Alignment.Center),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(color = MapGreen, strokeWidth = 2.6.dp, modifier = Modifier.size(22.dp))
+                            Text(
+                                text = if (state.isExporting) "ফাইল তৈরি হচ্ছে..." else "নকশা লোড হচ্ছে...",
+                                color = PureWhite,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Bottom Scrollable Toolbar (Digitize Mode vs Edit Mode)
-        Surface(color = Color(0xFF0F172A), tonalElevation = 6.dp) {
+        // Light Single-Line Horizontally Scrollable Bottom Pill Toolbar
+        Surface(
+            color = PureWhite,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, SubtleBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (state.activeEditMode) {
-                    ToolbarChip(Icons.Filled.TouchApp, "সিলেক্ট", state.activeEditTool == DigitizeEditTool.SELECT) { vm.setEditTool(DigitizeEditTool.SELECT) }
-                    ToolbarChip(Icons.Filled.SelectAll, "একাধিক", state.activeEditTool == DigitizeEditTool.MULTI_SELECT) { vm.setEditTool(DigitizeEditTool.MULTI_SELECT) }
-                    ToolbarChip(Icons.Filled.OpenWith, "পয়েন্ট সরান", state.activeEditTool == DigitizeEditTool.MOVE_POINT) { vm.setEditTool(DigitizeEditTool.MOVE_POINT) }
-                    ToolbarChip(Icons.Filled.AddCircleOutline, "পয়েন্ট যোগ", state.activeEditTool == DigitizeEditTool.ADD_POINT) { vm.setEditTool(DigitizeEditTool.ADD_POINT) }
-                    ToolbarChip(Icons.Filled.RemoveCircleOutline, "পয়েন্ট মুছুন", state.activeEditTool == DigitizeEditTool.DELETE_POINT) { vm.setEditTool(DigitizeEditTool.DELETE_POINT) }
-                    ToolbarChip(Icons.Filled.Timeline, "লাইন", state.activeEditTool == DigitizeEditTool.DRAW_LINE) { vm.setEditTool(DigitizeEditTool.DRAW_LINE) }
-                    ToolbarChip(Icons.Filled.RadioButtonUnchecked, "বৃত্ত", state.activeEditTool == DigitizeEditTool.DRAW_CIRCLE) { vm.setEditTool(DigitizeEditTool.DRAW_CIRCLE) }
-                    ToolbarChip(Icons.Filled.TextFields, "নোট", state.activeEditTool == DigitizeEditTool.ADD_TEXT) { vm.setEditTool(DigitizeEditTool.ADD_TEXT) }
-                    if (state.annotations.isNotEmpty()) {
-                        ToolbarChip(Icons.Filled.DeleteOutline, "নোট মুছুন", false, accent = Color(0xFFEF4444)) { vm.clearAllAnnotations() }
+                // Leading emerald action pill matching Pantagraph "+ আরও নকশা"
+                Surface(
+                    color = MapGreen,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = openPickerWithBetaCheck)
+                        .testTag("digitize_bottom_pick_map"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = PureWhite, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = if (hasSheet) "নতুন নকশা" else "নকশা নিন",
+                            color = PureWhite,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                        )
                     }
-                    ToolbarChip(Icons.Filled.Straighten, "স্কেল দাগ", state.activeEditTool == DigitizeEditTool.SCALE_LINE) { vm.setEditTool(DigitizeEditTool.SCALE_LINE) }
-                    ToolbarChip(Icons.AutoMirrored.Filled.Undo, "Undo", false, enabled = state.canUndo) { vm.undo() }
-                    ToolbarChip(Icons.AutoMirrored.Filled.Redo, "Redo", false, enabled = state.canRedo) { vm.redo() }
-                } else {
-                    ToolbarChip(Icons.Filled.FormatListNumbered, "Auto নম্বর", false) { vm.requestAutoNumberPlots() }
-                    val qCount = state.reviewQueuePlots.size
-                    ToolbarChip(
-                        icon = Icons.Filled.WarningAmber,
-                        label = if (qCount > 0) "দেখে নিন (${toBengaliDigits(qCount)})" else "দেখে নিন",
-                        active = qCount > 0,
-                        accent = Color(0xFFEF4444),
-                    ) { vm.openReviewQueue() }
-                    ToolbarChip(Icons.Filled.Layers, "মূল স্ক্যান", state.display.showRawScan) { vm.toggleRawScan() }
-                    ToolbarChip(Icons.Filled.Compare, "আগে-পরে", state.showCompareSlider) { vm.toggleCompareSlider() }
-                    ToolbarChip(Icons.Filled.Tag, "নম্বর", state.display.showPlotNumbers) { vm.togglePlotNumbers() }
-                    ToolbarChip(Icons.Filled.GridOn, "শতক", state.display.showAreaDecimal) { vm.toggleAreaDecimal() }
-                    ToolbarChip(Icons.Filled.Straighten, "বাহুর মাপ", state.display.showEdgeLengths) { vm.toggleEdgeLengths() }
-                    ToolbarChip(Icons.Filled.Palette, "রং সেটিং", false) { vm.setShowDisplaySheet(true) }
-                    ToolbarChip(Icons.Filled.Straighten, "স্কেল", false) { vm.setShowScaleSheet(true) }
-                    ToolbarChip(Icons.Filled.PictureAsPdf, "Print Studio", false) { vm.setShowPrintStudio(true) }
-                    if (state.canUndo) ToolbarChip(Icons.AutoMirrored.Filled.Undo, "Undo", false) { vm.undo() }
-                    if (state.canRedo) ToolbarChip(Icons.AutoMirrored.Filled.Redo, "Redo", false) { vm.redo() }
+                }
+
+                when {
+                    !hasSheet -> {
+                        ToolbarChip(
+                            icon = Icons.Filled.History,
+                            label = "হিস্ট্রি (${toBengaliDigits(state.historyEntries.size)})",
+                            active = false,
+                            bg = MapBlueSoftBg,
+                            border = MapBlueBorder,
+                            contentColor = SurveyNavy,
+                            testTag = "digitize_bottom_history",
+                        ) { vm.setShowHistorySheet(true) }
+                        ToolbarChip(
+                            icon = Icons.Filled.Straighten,
+                            label = "স্কেল",
+                            active = false,
+                            testTag = "digitize_bottom_scale",
+                        ) { vm.setShowScaleSheet(true) }
+                        ToolbarChip(
+                            icon = Icons.Filled.Palette,
+                            label = "রং সেটিং",
+                            active = false,
+                            testTag = "digitize_bottom_display",
+                        ) { vm.setShowDisplaySheet(true) }
+                        ToolbarChip(
+                            icon = Icons.AutoMirrored.Filled.MenuBook,
+                            label = "নির্দেশিকা",
+                            active = false,
+                            testTag = "digitize_bottom_guide",
+                        ) { vm.setShowGuideSheet(true) }
+                    }
+                    state.activeEditMode -> {
+                        ToolbarChip(Icons.Filled.TouchApp, "সিলেক্ট", state.activeEditTool == DigitizeEditTool.SELECT) { vm.setEditTool(DigitizeEditTool.SELECT) }
+                        ToolbarChip(Icons.Filled.SelectAll, "একাধিক", state.activeEditTool == DigitizeEditTool.MULTI_SELECT) { vm.setEditTool(DigitizeEditTool.MULTI_SELECT) }
+                        ToolbarChip(Icons.Filled.OpenWith, "পয়েন্ট সরান", state.activeEditTool == DigitizeEditTool.MOVE_POINT) { vm.setEditTool(DigitizeEditTool.MOVE_POINT) }
+                        ToolbarChip(Icons.Filled.AddCircleOutline, "পয়েন্ট যোগ", state.activeEditTool == DigitizeEditTool.ADD_POINT) { vm.setEditTool(DigitizeEditTool.ADD_POINT) }
+                        ToolbarChip(Icons.Filled.RemoveCircleOutline, "পয়েন্ট মুছুন", state.activeEditTool == DigitizeEditTool.DELETE_POINT) { vm.setEditTool(DigitizeEditTool.DELETE_POINT) }
+                        ToolbarChip(Icons.Filled.Timeline, "লাইন", state.activeEditTool == DigitizeEditTool.DRAW_LINE) { vm.setEditTool(DigitizeEditTool.DRAW_LINE) }
+                        ToolbarChip(Icons.Filled.RadioButtonUnchecked, "বৃত্ত", state.activeEditTool == DigitizeEditTool.DRAW_CIRCLE) { vm.setEditTool(DigitizeEditTool.DRAW_CIRCLE) }
+                        ToolbarChip(Icons.Filled.TextFields, "নোট", state.activeEditTool == DigitizeEditTool.ADD_TEXT) { vm.setEditTool(DigitizeEditTool.ADD_TEXT) }
+                        if (state.annotations.isNotEmpty()) {
+                            ToolbarChip(
+                                icon = Icons.Filled.DeleteOutline,
+                                label = "নোট মুছুন",
+                                active = false,
+                                bg = Color(0xFFFFEBEE),
+                                border = MapRed.copy(alpha = 0.45f),
+                                contentColor = MapRed,
+                            ) { vm.clearAllAnnotations() }
+                        }
+                        ToolbarChip(Icons.Filled.Straighten, "স্কেল দাগ", state.activeEditTool == DigitizeEditTool.SCALE_LINE) { vm.setEditTool(DigitizeEditTool.SCALE_LINE) }
+                        ToolbarChip(Icons.AutoMirrored.Filled.Undo, "Undo", false, enabled = state.canUndo) { vm.undo() }
+                        ToolbarChip(Icons.AutoMirrored.Filled.Redo, "Redo", false, enabled = state.canRedo) { vm.redo() }
+                    }
+                    else -> {
+                        ToolbarChip(Icons.Filled.FormatListNumbered, "Auto নম্বর", false) { vm.requestAutoNumberPlots() }
+                        val qCount = state.reviewQueuePlots.size
+                        ToolbarChip(
+                            icon = Icons.Filled.WarningAmber,
+                            label = if (qCount > 0) "দেখে নিন (${toBengaliDigits(qCount)})" else "দেখে নিন",
+                            active = qCount > 0,
+                            activeBg = MapRed,
+                            activeBorder = MapRed,
+                        ) { vm.openReviewQueue() }
+                        ToolbarChip(Icons.Filled.Layers, "মূল স্ক্যান", state.display.showRawScan) { vm.toggleRawScan() }
+                        ToolbarChip(Icons.Filled.Compare, "আগে-পরে", state.showCompareSlider) { vm.toggleCompareSlider() }
+                        ToolbarChip(Icons.Filled.Tag, "নম্বর", state.display.showPlotNumbers) { vm.togglePlotNumbers() }
+                        ToolbarChip(Icons.Filled.GridOn, "শতক", state.display.showAreaDecimal) { vm.toggleAreaDecimal() }
+                        ToolbarChip(Icons.Filled.Straighten, "বাহুর মাপ", state.display.showEdgeLengths) { vm.toggleEdgeLengths() }
+                        ToolbarChip(Icons.Filled.Palette, "রং সেটিং", false) { vm.setShowDisplaySheet(true) }
+                        ToolbarChip(Icons.Filled.Straighten, "স্কেল", false) { vm.setShowScaleSheet(true) }
+                        ToolbarChip(
+                            icon = Icons.Filled.PictureAsPdf,
+                            label = "Print Studio",
+                            active = false,
+                            bg = MapBlueSoftBg,
+                            border = MapBlueBorder,
+                            contentColor = SurveyNavy,
+                        ) { vm.setShowPrintStudio(true) }
+                        if (state.canUndo) ToolbarChip(Icons.AutoMirrored.Filled.Undo, "Undo", false) { vm.undo() }
+                        if (state.canRedo) ToolbarChip(Icons.AutoMirrored.Filled.Redo, "Redo", false) { vm.redo() }
+                    }
                 }
             }
         }
     }
 
-    // Bottom sheets & dialogs
-    if (state.showScaleSheet) {
-        DigitizeScaleSheet(state, { vm.setShowScaleSheet(false) }, vm::applyScalePreset, vm::startScaleLineMode)
-    }
-    if (state.showDisplaySheet) {
-        DigitizeDisplaySheet(state.display, { vm.setShowDisplaySheet(false) }, vm::updateDisplaySettings, vm::startWholeSheetScan)
-    }
-    if (state.showPlotDetailSheet && state.selectedPlot != null) {
-        val plot = state.selectedPlot!!
-        DigitizePlotDetailSheet(
-            plot = plot,
-            state = state,
-            onDismiss = { vm.openPlotDetailSheet(false) },
-            onSaveNumber = { num -> vm.savePlotNumber(plot.id, num) },
-            onExportSinglePdf = { vm.exportSelectedOrAll("pdf", listOf(plot)) },
-            onExportSingleDxf = { vm.exportSelectedOrAll("dxf", listOf(plot)) },
-            onSendToPlanning = {
-                vm.openPlotDetailSheet(false)
-                onOpenPlanning(vm.buildPlotForPlanning(plot))
-            },
-            onDeletePlot = { vm.requestDeleteSinglePlot(plot.id) },
-        )
-    }
-    if (state.showReviewDialog) {
-        DigitizeReviewDialog(
-            queue = state.reviewQueuePlots,
-            thumbnail = state.activeThumbnailBitmap,
-            onSelectPlot = vm::selectReviewPlot,
-            onSaveAndNext = { id, num -> vm.savePlotNumber(id, num, clearReview = true) },
-            onDismiss = vm::closeReviewQueue,
-        )
-    }
-    if (state.showExportSheet) {
-        DigitizeExportSheet(
-            state = state,
-            onDismiss = { vm.setShowExportSheet(false) },
-            onScopeChange = vm::setExportScope,
-            onPaperChange = vm::setExportPaper,
-            onIncludeAreaChange = vm::setExportIncludeArea,
-            onOpenPrintStudio = {
-                vm.setShowExportSheet(false)
-                vm.setShowPrintStudio(true)
-            },
-            onExport = { fmt -> vm.exportSelectedOrAll(fmt) },
-        )
-    }
-    if (state.showPrintStudio) {
-        val studioPlots = when {
-            state.exportScope == DigitizeExportScope.SELECTED_PLOTS && state.multiSelectedIds.isNotEmpty() ->
-                state.plots.filter { it.id in state.multiSelectedIds }
-            state.exportScope == DigitizeExportScope.SELECTED_PLOTS && state.selectedPlot != null ->
-                listOfNotNull(state.selectedPlot)
-            else -> state.plots
-        }
-        MapDigitizePrintStudioSheet(
-            fileName = state.fileName,
-            scaleLabelBn = state.scaleDisplayLabelBn,
-            plots = studioPlots,
-            annotations = state.annotations,
-            feetPerPx = state.feetPerPx,
-            settings = state.printSettings,
-            onSettingsChange = vm::updatePrintSettings,
-            onSavePdf = {
-                vm.setShowPrintStudio(false)
-                vm.exportSelectedOrAll("pdf", overridePlots = studioPlots, overridePrintSettings = state.printSettings)
-            },
-            onDismiss = { vm.setShowPrintStudio(false) },
-        )
-    }
-
-    // CAD Text annotation input dialog
-    if (state.pendingTextPoint != null) {
-        var noteText by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = vm::clearPendingTextPoint,
-            title = { Text("নকশায় নোট লিখুন", fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = noteText,
-                    onValueChange = { noteText = it.take(48) },
-                    label = { Text("যেমন: রাস্তা, খাল, পুকুর") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("digitize_annotation_text_input"),
-                )
-            },
-            dismissButton = { TextButton(onClick = vm::clearPendingTextPoint) { Text("বাতিল") } },
-            confirmButton = {
-                Button(onClick = { vm.addTextAnnotation(noteText) }) { Text("বসান") }
-            },
-        )
-    }
-
-    // Auto-number overwrite confirmation dialog
-    if (state.showAutoNumberDialog) {
-        AlertDialog(
-            onDismissRequest = vm::dismissAutoNumberDialog,
-            title = { Text("ক্রমিক দাগ নম্বর", fontWeight = FontWeight.Bold) },
-            text = { Text("কিছু প্লটে আগেই দাগ নম্বর বসানো আছে। শুধু ফাঁকা দাগগুলোতে বসাবেন, নাকি সবগুলো নতুন করে সাজাবেন?") },
-            dismissButton = {
-                TextButton(onClick = { vm.autoNumberAllPlots(onlyBlank = true) }) { Text("শুধু ফাঁকাগুলো") }
-            },
-            confirmButton = {
-                Button(onClick = { vm.autoNumberAllPlots(onlyBlank = false) }) { Text("সব নতুন করে") }
-            },
-        )
-    }
-
-    // Delete single plot confirmation
-    val pendingDelId = state.pendingDeletePlotId
-    if (pendingDelId != null) {
-        AlertDialog(
-            onDismissRequest = vm::cancelDeleteSinglePlot,
-            title = { Text("প্লট মুছে ফেলবেন?", fontWeight = FontWeight.Bold) },
-            text = { Text("এই ডিজিটাল প্লটটি তালিকা থেকে বাদ যাবে (প্রয়োজনে Undo করা যাবে)।") },
-            dismissButton = { TextButton(onClick = vm::cancelDeleteSinglePlot) { Text("বাতিল") } },
-            confirmButton = {
-                Button(
-                    onClick = { vm.deleteSinglePlot(pendingDelId) },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                ) { Text("মুছুন") }
-            },
-        )
-    }
-
-    // Delete multi-selected plots confirmation
-    if (state.showDeleteMultiConfirm) {
-        AlertDialog(
-            onDismissRequest = vm::cancelDeleteMulti,
-            title = { Text("${toBengaliDigits(state.multiSelectedIds.size)}টি প্লট মুছবেন?", fontWeight = FontWeight.Bold) },
-            text = { Text("নির্বাচিত সবগুলো প্লট একসাথে মুছে যাবে (প্রয়োজনে Undo করা যাবে)।") },
-            dismissButton = { TextButton(onClick = vm::cancelDeleteMulti) { Text("বাতিল") } },
-            confirmButton = {
-                Button(
-                    onClick = vm::deleteMultiSelectedPlots,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                ) { Text("মুছুন") }
-            },
-        )
-    }
-
-    // 2-point scale line distance input dialog with Link / Feet / Meter units
-    if (state.pendingScaleLinePx != null) {
-        var distUnit by remember { mutableStateOf(DigitizeCalibrationUnit.LINK) }
-        var distText by remember { mutableStateOf("100") }
-        AlertDialog(
-            onDismissRequest = vm::clearPendingScaleLine,
-            title = { Text("স্কেল দাগের আসল মাপ", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        DigitizeCalibrationUnit.entries.forEach { u ->
-                            FilterChip(
-                                selected = distUnit == u,
-                                onClick = {
-                                    distUnit = u
-                                    distText = when (u) {
-                                        DigitizeCalibrationUnit.LINK -> "100"
-                                        DigitizeCalibrationUnit.FEET -> "66"
-                                        DigitizeCalibrationUnit.METER -> "20"
-                                    }
-                                },
-                                label = { Text(u.labelBn, fontSize = 11.5.sp) },
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = distText,
-                        onValueChange = { distText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("মাপ (${distUnit.labelBn})") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                    )
-                }
-            },
-            dismissButton = { TextButton(onClick = vm::clearPendingScaleLine) { Text("বাতিল") } },
-            confirmButton = {
-                Button(onClick = { distText.toFloatOrNull()?.let { vm.applyScaleLineCalibration(it, distUnit) } }) {
-                    Text("ক্যালিব্রেট করুন")
-                }
-            },
-        )
-    }
-
-    // Saved export feedback dialog
-    val exported = state.lastExport
-    if (exported != null) {
-        AlertDialog(
-            onDismissRequest = vm::dismissExportFeedback,
-            icon = { Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Color(0xFF059669)) },
-            title = { Text("সেভ হয়েছে!", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(exported.formatLabel, fontWeight = FontWeight.SemiBold)
-                    Text(exported.fileName, fontSize = 12.5.sp)
-                    Text("ফোল্ডার: ${exported.locationLabel}", fontSize = 12.sp, color = Color(0xFF64748B))
-                }
-            },
-            dismissButton = { TextButton(onClick = vm::dismissExportFeedback) { Text("বন্ধ") } },
-            confirmButton = {
-                if (exported.shareUriString != null) {
-                    Button(
-                        onClick = {
-                            val mime = when {
-                                exported.fileName.endsWith(".dxf") -> "application/dxf"
-                                exported.fileName.endsWith(".svg") -> "image/svg+xml"
-                                exported.fileName.endsWith(".csv") -> "text/csv"
-                                exported.fileName.endsWith(".png") -> "image/png"
-                                else -> "application/pdf"
-                            }
-                            MapDigitizeExportHelper.shareExport(context, exported.shareUriString, mime)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F172A)),
-                    ) { Text("শেয়ার করুন") }
-                } else {
-                    TextButton(onClick = vm::dismissExportFeedback) { Text("ঠিক আছে") }
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun ToolbarChip(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    accent: Color = Color(0xFFFACC15),
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    Surface(
-        color = if (active) accent.copy(alpha = 0.2f) else Color(0xFF1E293B),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, if (active) accent else Color(0xFF334155)),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = when {
-                    !enabled -> Color(0xFF475569)
-                    active -> accent
-                    else -> Color(0xFFE2E8F0)
-                },
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = label,
-                color = when {
-                    !enabled -> Color(0xFF475569)
-                    active -> accent
-                    else -> Color(0xFFCBD5E1)
-                },
-                fontSize = 10.sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
-    }
+    MapDigitizeOverlaysAndDialogs(
+        state = state,
+        vm = vm,
+        onAcceptBetaAndPick = { dontShowAgain ->
+            vm.acceptBetaNotice(dontShowAgain)
+            filePicker.launch(arrayOf("application/pdf", "image/*"))
+        },
+        onOpenPlanning = onOpenPlanning,
+    )
 }

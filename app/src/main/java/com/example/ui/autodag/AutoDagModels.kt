@@ -284,7 +284,7 @@ data class AutoDagHistoryEntry(
 )
 
 data class AutoDagUiState(
-    val screenMode: AutoDagScreenMode = AutoDagScreenMode.HOME,
+    val screenMode: AutoDagScreenMode = AutoDagScreenMode.WORKSPACE,
     val sessionId: String = UUID.randomUUID().toString(),
     val sessionTitle: String = "নকশা সেশন",
     val mouzaName: String = "",
@@ -346,6 +346,7 @@ data class AutoDagUiState(
     val showSaveDialog: Boolean = false,
     val showResetConfirm: Boolean = false,
     val showGuideSheet: Boolean = false,
+    val showHistorySheet: Boolean = false,
     val historyEntries: List<AutoDagHistoryEntry> = emptyList(),
     val historySearchQuery: String = "",
     val isLoading: Boolean = false,

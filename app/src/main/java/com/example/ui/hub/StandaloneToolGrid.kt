@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,7 +45,7 @@ private data class StandaloneToolSpec(
 )
 
 /**
- * Clean 2×2 grid of the 4 flagship standalone survey tools styled identically
+ * Clean 2-column grid of the 5 flagship standalone survey tools styled identically
  * to the শেপ ও ক্ষেত্রফল & জমি বন্টন 3D isometric cards below.
  */
 @Composable
@@ -85,6 +86,13 @@ internal fun StandaloneToolGrid(
             testTag = "hub_card_plot_planning",
             onClick = onOpenPlotPlanning,
         ),
+        StandaloneToolSpec(
+            titleBn = "নকশা ডিজিটালাইজড",
+            subtitleBn = "পুরো নকশা থেকে CAD ও DXF",
+            imageRes = R.drawable.img_tool_map_digitize,
+            testTag = "hub_card_map_digitize",
+            onClick = onOpenMapDigitize,
+        ),
     )
 
     Column(
@@ -106,92 +114,9 @@ internal fun StandaloneToolGrid(
                             .fillMaxHeight(),
                     )
                 }
-            }
-        }
-
-        // Featured 5th Standalone Tool: নকশা ডিজিটালাইজড (Full-sheet CAD digitization)
-        FeaturedStandaloneCard(
-            item = StandaloneToolSpec(
-                titleBn = "নকশা ডিজিটালাইজড",
-                subtitleBn = "হাতে আঁকা ছাড়াই পুরো মৌজা নকশা স্ক্যান করে CAD ভেক্টর, দাগ নম্বর, PDF ও DXF বানান",
-                imageRes = R.drawable.img_tool_map_digitize,
-                testTag = "hub_card_map_digitize",
-                onClick = onOpenMapDigitize,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun FeaturedStandaloneCard(
-    item: StandaloneToolSpec,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        color = PureWhite,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.2.dp, SurveyNavy.copy(alpha = 0.22f)),
-        shadowElevation = 3.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = item.onClick)
-            .testTag(item.testTag),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.38f)
-                    .aspectRatio(4f / 3f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(PureWhite),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(id = item.imageRes),
-                    contentDescription = item.titleBn,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Surface(
-                    color = SurveyNavy,
-                    shape = RoundedCornerShape(50),
-                ) {
-                    Text(
-                        text = "৫নং • CAD স্টুডিও",
-                        color = PureWhite,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
+                repeat(2 - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
-                Text(
-                    text = item.titleBn,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    color = SurveyNavy,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = item.subtitleBn,
-                    fontSize = 11.5.sp,
-                    color = MutedText,
-                    lineHeight = 16.sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
