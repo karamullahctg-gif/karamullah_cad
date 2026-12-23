@@ -43,6 +43,7 @@ internal fun drawPantographLayers(
     activeCam: CameraState,
     highResTile: HighResTile?,
     secondaryHighResTile: HighResTile?,
+    extraHighResTiles: Map<Int, HighResTile> = emptyMap(),
     fineTune: FineTuneAdjust,
     rubberSheetEnabled: Boolean,
     ransacProtectionEnabled: Boolean,
@@ -177,16 +178,29 @@ internal fun drawPantographLayers(
             fineTuneForSlot2 = fineTune,
             ransacProtectionEnabled = ransacProtectionEnabled,
         )
-        paints.drawMatrix.reset()
-        if (extraAlign != null) {
-            paints.drawMatrix.set(extraAlign)
-            paints.drawMatrix.postConcat(worldToScreen)
-        } else {
-            paints.drawMatrix.postTranslate(-be.width / 2f, -be.height / 2f)
-            paints.drawMatrix.postScale(activeCam.scale, activeCam.scale)
-            paints.drawMatrix.postTranslate(cx + activeCam.offsetX, cy + activeCam.offsetY)
+        val extraTile = extraHighResTiles[extra.slotNumber]?.takeIf {
+            it.slotNumber == extra.slotNumber && it.colorOption == extra.colorOption && !it.bitmap.isRecycled
         }
-        nc.drawBitmap(be, paints.drawMatrix, paints.overlayPaint)
+        if (extraTile != null && extraAlign != null) {
+            paints.tileSrcRect.set(0f, 0f, extraTile.bitmap.width.toFloat(), extraTile.bitmap.height.toFloat())
+            paints.tileDstRect.set(extraTile.baseLeft, extraTile.baseTop, extraTile.baseRight, extraTile.baseBottom)
+            paints.drawMatrix.reset()
+            paints.drawMatrix.setRectToRect(paints.tileSrcRect, paints.tileDstRect, Matrix.ScaleToFit.FILL)
+            paints.drawMatrix.postConcat(extraAlign)
+            paints.drawMatrix.postConcat(worldToScreen)
+            nc.drawBitmap(extraTile.bitmap, paints.drawMatrix, paints.overlayPaint)
+        } else {
+            paints.drawMatrix.reset()
+            if (extraAlign != null) {
+                paints.drawMatrix.set(extraAlign)
+                paints.drawMatrix.postConcat(worldToScreen)
+            } else {
+                paints.drawMatrix.postTranslate(-be.width / 2f, -be.height / 2f)
+                paints.drawMatrix.postScale(activeCam.scale, activeCam.scale)
+                paints.drawMatrix.postTranslate(cx + activeCam.offsetX, cy + activeCam.offsetY)
+            }
+            nc.drawBitmap(be, paints.drawMatrix, paints.overlayPaint)
+        }
     }
 
     // Draw aligned reference markers in Pantograph mode (flagged outliers appear crimson)

@@ -46,6 +46,7 @@ data class PantographUiState(
     val hasPantographCamera: Boolean = false,
     val highResTile: HighResTile? = null,
     val secondaryHighResTile: HighResTile? = null,
+    val extraHighResTiles: Map<Int, HighResTile> = emptyMap(),
     val isRenderingHdTile: Boolean = false,
     val autoMatchSummary: String? = null,
     val autoMatchConfidence: Int? = null,

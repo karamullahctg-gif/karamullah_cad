@@ -188,6 +188,7 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
                             measureVertices = clearedVertices,
                             highResTile = null,
                             secondaryHighResTile = null,
+                            extraHighResTiles = emptyMap(),
                         )
                     } else {
                         state.copy(
@@ -195,6 +196,7 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
                             measureVertices = clearedVertices,
                             highResTile = null,
                             secondaryHighResTile = null,
+                            extraHighResTiles = emptyMap(),
                         )
                     }
                 }
@@ -204,6 +206,7 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
                         measureVertices = clearedVertices,
                         highResTile = null,
                         secondaryHighResTile = null,
+                        extraHighResTiles = emptyMap(),
                     )
                     val isPrimaryPair = base.activeTargetLayer.slotNumber == 2
                     val nextIdx = base.map2.points.size
@@ -224,7 +227,7 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     } else base
                 }
-                AppStep.MAP_1 -> state.copy(step = step, highResTile = null, secondaryHighResTile = null)
+                AppStep.MAP_1 -> state.copy(step = step, highResTile = null, secondaryHighResTile = null, extraHighResTiles = emptyMap())
             }
         }
         tileController.scheduleUpdate(delayMs = 35)

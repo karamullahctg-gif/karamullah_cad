@@ -25,6 +25,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     private val undoStack = ArrayDeque<AutoDagSnapshot>()
     private val redoStack = ArrayDeque<AutoDagSnapshot>()
     private var filterJob: Job? = null
+    private var tileScanJob: Job? = null
     private var dragSnapshotPushed = false
 
     internal val uiStateMutable = MutableStateFlow(
@@ -121,6 +122,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                     AutoDagFileLoader.loadFromUri(getApplication(), uri, 0)
                 }
             }.onSuccess { loaded ->
+                tileScanJob?.cancel()
                 undoStack.clear()
                 redoStack.clear()
                 val baseTitle = loaded.displayName.substringBeforeLast('.').ifBlank { "নকশা" }
@@ -166,6 +168,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         canUndo = false,
                         canRedo = false,
                         isLoading = false,
+                        isTileScanning = false,
+                        scanProgress = 0f,
+                        scanTileRectNorm = null,
+                        showCompareSlider = false,
                         showScaleSheet = true,
                         fitCameraVersion = it.fitCameraVersion + 1,
                         statusMessage = if (autoPdfScale)
@@ -827,5 +833,80 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     fun setShowReportSheet(show: Boolean) = _uiState.update { it.copy(showReportSheet = show) }
     fun setShowSaveDialog(show: Boolean) = _uiState.update { it.copy(showSaveDialog = show) }
     fun setShowResetConfirm(show: Boolean) = _uiState.update { it.copy(showResetConfirm = show) }
+    fun startOverlappingTileScan() {
+        val state = _uiState.value
+        val bmp = state.filteredBitmap ?: state.sourceBitmap ?: return
+        if (state.isTileScanning) {
+            tileScanJob?.cancel()
+            _uiState.update { it.copy(isTileScanning = false, scanProgress = 0f, scanTileRectNorm = null) }
+            return
+        }
+        val thresh = state.borderThreshold
+        val isNight = state.filterPreset == AutoDagFilterPreset.NIGHT
+        val sealGaps = state.displaySettings.sealSmallGaps
+
+        tileScanJob?.cancel()
+        tileScanJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isTileScanning = true,
+                    scanProgress = 0f,
+                    scanCompletedTiles = 0,
+                    scanTotalTiles = 0,
+                    scanTileRectNorm = null,
+                )
+            }
+            val result = runCatching {
+                AutoDagTileScanEngine.scanSheetInOverlappingTiles(
+                    bitmap = bmp,
+                    threshold = thresh,
+                    isInverted = isNight,
+                    onProgress = { p ->
+                        _uiState.update { cur ->
+                            cur.copy(
+                                scanProgress = p.progress,
+                                scanCompletedTiles = p.completedTiles,
+                                scanTotalTiles = p.totalTiles,
+                                scanTileRectNorm = p.tileRectNorm,
+                            )
+                        }
+                    },
+                )
+            }.getOrNull()
+
+            if (result != null) {
+                AutoDagFloodFillEngine.installTiledScanResult(result, sealGaps)
+                _uiState.update {
+                    it.copy(
+                        isTileScanning = false,
+                        scanProgress = 1f,
+                        scanTileRectNorm = null,
+                        statusMessage = "স্মার্ট টাইল স্ক্যান সম্পন্ন (${toBengaliDigits(result.tileCount)}টি ওভারল্যাপিং ভাগ) — এখন দাগের ভেতরে ট্যাপ করুন",
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isTileScanning = false,
+                        scanProgress = 0f,
+                        scanTileRectNorm = null,
+                        errorMessage = "টাইল স্ক্যান সম্পন্ন করা যায়নি",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleCompareSlider() {
+        _uiState.update {
+            if (it.sourceBitmap == null) it
+            else it.copy(showCompareSlider = !it.showCompareSlider)
+        }
+    }
+
+    fun setCompareSplitFraction(fraction: Float) {
+        _uiState.update { it.copy(compareSplitFraction = fraction.coerceIn(0.08f, 0.92f)) }
+    }
+
     fun setShowGuideSheet(show: Boolean) = _uiState.update { it.copy(showGuideSheet = show) }
 }

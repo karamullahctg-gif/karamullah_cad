@@ -25,7 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Straighten
@@ -152,6 +154,7 @@ fun AutoDagScreen(
                         onDragVertex = vm::dragVertex,
                         onDragVertexEnd = vm::endVertexDrag,
                         onRequestHdTile = vm::requestHdTile,
+                        onCompareSplitChange = vm::setCompareSplitFraction,
                     )
 
                     // Top Floating 4-Mode Switcher + contextual guidance banners
@@ -320,6 +323,22 @@ fun AutoDagScreen(
                         }
                         FloatingCircleAction(Icons.Filled.Tune, MapPurple, "বর্ডার সেন্সিটিভিটি", "autodag_btn_border") {
                             vm.setShowBorderSheet(true)
+                        }
+                        FloatingCircleAction(
+                            Icons.Filled.GridOn,
+                            if (state.isTileScanning) Color(0xFFD97706) else Color(0xFF008F63),
+                            "ওভারল্যাপিং টাইল স্ক্যান",
+                            "autodag_btn_tile_scan",
+                        ) {
+                            vm.startOverlappingTileScan()
+                        }
+                        FloatingCircleAction(
+                            Icons.Filled.Compare,
+                            if (state.showCompareSlider) Color(0xFFD97706) else SurveyNavy,
+                            "আগে-পরে তুলনা",
+                            "autodag_btn_compare",
+                        ) {
+                            vm.toggleCompareSlider()
                         }
                     }
 

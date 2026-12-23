@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -101,10 +102,13 @@ internal fun AutoDagCanvas(
         desiredScreenH: Float,
         zoomRatioToFit: Float,
     ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onCompareSplitChange: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val bmp = state.filteredBitmap ?: state.sourceBitmap
+    val rawSrcBmp = state.sourceBitmap
     val imageBitmap = remember(bmp) { bmp?.takeIf { !it.isRecycled }?.asImageBitmap() }
+    val sourceImageBitmap = remember(rawSrcBmp) { rawSrcBmp?.takeIf { !it.isRecycled }?.asImageBitmap() }
     val hdTile = state.hdTile
     val hdTileBitmap = remember(hdTile) { hdTile?.bitmap?.takeIf { !it.isRecycled }?.asImageBitmap() }
     val density = LocalDensity.current
@@ -469,34 +473,87 @@ internal fun AutoDagCanvas(
                     }
                 }
         ) {
-            if (imageBitmap != null) {
-                drawImage(
-                    image = imageBitmap,
-                    srcOffset = IntOffset.Zero,
-                    srcSize = IntSize(imageBitmap.width, imageBitmap.height),
-                    dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
-                    dstSize = IntSize(
-                        (imageBitmap.width * scale).roundToInt().coerceAtLeast(1),
-                        (imageBitmap.height * scale).roundToInt().coerceAtLeast(1),
-                    ),
-                    filterQuality = if (scale >= 3.8f) FilterQuality.None else FilterQuality.Low,
-                )
+            val compareSplitX = if (state.showCompareSlider) {
+                size.width * state.compareSplitFraction.coerceIn(0.08f, 0.92f)
+            } else {
+                0f
             }
 
-            // Overlay crisp high-DPI sub-region tile seamlessly over the zoomed visible region
-            if (hdTile != null && hdTileBitmap != null && !hdTile.bitmap.isRecycled) {
-                val hLeft = hdTile.baseLeft * scale + offsetX
-                val hTop = hdTile.baseTop * scale + offsetY
-                val hW = ((hdTile.baseRight - hdTile.baseLeft) * scale).roundToInt().coerceAtLeast(1)
-                val hH = ((hdTile.baseBottom - hdTile.baseTop) * scale).roundToInt().coerceAtLeast(1)
-                drawImage(
-                    image = hdTileBitmap,
-                    srcOffset = IntOffset.Zero,
-                    srcSize = IntSize(hdTileBitmap.width, hdTileBitmap.height),
-                    dstOffset = IntOffset(hLeft.roundToInt(), hTop.roundToInt()),
-                    dstSize = IntSize(hW, hH),
-                    filterQuality = FilterQuality.Low,
-                )
+            if (state.showCompareSlider && sourceImageBitmap != null) {
+                // Left side: untouched original scanned sheet
+                clipRect(left = 0f, top = 0f, right = compareSplitX, bottom = size.height) {
+                    drawImage(
+                        image = sourceImageBitmap,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(sourceImageBitmap.width, sourceImageBitmap.height),
+                        dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
+                        dstSize = IntSize(
+                            (sourceImageBitmap.width * scale).roundToInt().coerceAtLeast(1),
+                            (sourceImageBitmap.height * scale).roundToInt().coerceAtLeast(1),
+                        ),
+                        filterQuality = if (scale >= 3.8f) FilterQuality.None else FilterQuality.Low,
+                    )
+                }
+                // Right side: filtered + HD sheet
+                clipRect(left = compareSplitX, top = 0f, right = size.width, bottom = size.height) {
+                    if (imageBitmap != null) {
+                        drawImage(
+                            image = imageBitmap,
+                            srcOffset = IntOffset.Zero,
+                            srcSize = IntSize(imageBitmap.width, imageBitmap.height),
+                            dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
+                            dstSize = IntSize(
+                                (imageBitmap.width * scale).roundToInt().coerceAtLeast(1),
+                                (imageBitmap.height * scale).roundToInt().coerceAtLeast(1),
+                            ),
+                            filterQuality = if (scale >= 3.8f) FilterQuality.None else FilterQuality.Low,
+                        )
+                    }
+                    if (hdTile != null && hdTileBitmap != null && !hdTile.bitmap.isRecycled) {
+                        val hLeft = hdTile.baseLeft * scale + offsetX
+                        val hTop = hdTile.baseTop * scale + offsetY
+                        val hW = ((hdTile.baseRight - hdTile.baseLeft) * scale).roundToInt().coerceAtLeast(1)
+                        val hH = ((hdTile.baseBottom - hdTile.baseTop) * scale).roundToInt().coerceAtLeast(1)
+                        drawImage(
+                            image = hdTileBitmap,
+                            srcOffset = IntOffset.Zero,
+                            srcSize = IntSize(hdTileBitmap.width, hdTileBitmap.height),
+                            dstOffset = IntOffset(hLeft.roundToInt(), hTop.roundToInt()),
+                            dstSize = IntSize(hW, hH),
+                            filterQuality = FilterQuality.Low,
+                        )
+                    }
+                }
+            } else {
+                if (imageBitmap != null) {
+                    drawImage(
+                        image = imageBitmap,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(imageBitmap.width, imageBitmap.height),
+                        dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
+                        dstSize = IntSize(
+                            (imageBitmap.width * scale).roundToInt().coerceAtLeast(1),
+                            (imageBitmap.height * scale).roundToInt().coerceAtLeast(1),
+                        ),
+                        filterQuality = if (scale >= 3.8f) FilterQuality.None else FilterQuality.Low,
+                    )
+                }
+
+                // Overlay crisp high-DPI sub-region tile seamlessly over the zoomed visible region
+                if (hdTile != null && hdTileBitmap != null && !hdTile.bitmap.isRecycled) {
+                    val hLeft = hdTile.baseLeft * scale + offsetX
+                    val hTop = hdTile.baseTop * scale + offsetY
+                    val hW = ((hdTile.baseRight - hdTile.baseLeft) * scale).roundToInt().coerceAtLeast(1)
+                    val hH = ((hdTile.baseBottom - hdTile.baseTop) * scale).roundToInt().coerceAtLeast(1)
+                    drawImage(
+                        image = hdTileBitmap,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(hdTileBitmap.width, hdTileBitmap.height),
+                        dstOffset = IntOffset(hLeft.roundToInt(), hTop.roundToInt()),
+                        dstSize = IntSize(hW, hH),
+                        filterQuality = FilterQuality.Low,
+                    )
+                }
             }
 
             val ds = state.displaySettings
@@ -506,6 +563,8 @@ internal fun AutoDagCanvas(
             val fpp = state.feetPerPx
             val isVeryZoomedOut = scale < fitScaleState * 0.85f
 
+            val plotClipLeft = if (state.showCompareSlider && sourceImageBitmap != null) compareSplitX else 0f
+            clipRect(left = plotClipLeft, top = 0f, right = size.width, bottom = size.height) {
             state.plots.forEach { plot ->
                 if (plot.points.size < 3) return@forEach
                 val isSelected = plot.id == state.selectedPlotId
@@ -701,6 +760,7 @@ internal fun AutoDagCanvas(
                     }
                 }
             }
+            }
 
             if (state.scaleLinePoints.isNotEmpty()) {
                 val amber = Color(0xFFF59E0B)
@@ -742,6 +802,26 @@ internal fun AutoDagCanvas(
                     hdTileBitmap = hdTileBitmap,
                 )
             }
+        }
+
+        if (state.showCompareSlider && bmp != null && !state.isTileScanning) {
+            AutoDagCompareDividerOverlay(
+                splitFraction = state.compareSplitFraction,
+                onSplitChange = onCompareSplitChange,
+            )
+        }
+
+        if (state.isTileScanning && bmp != null) {
+            AutoDagTileScanOverlay(
+                tileRectNorm = state.scanTileRectNorm,
+                imageLeft = offsetX,
+                imageTop = offsetY,
+                imageW = bmp.width * scale,
+                imageH = bmp.height * scale,
+                progress = state.scanProgress,
+                completedTiles = state.scanCompletedTiles,
+                totalTiles = state.scanTotalTiles,
+            )
         }
 
         // Compact Zoom % + live HD DPI pill badge (tap to reset smoothly to Fit Sheet)

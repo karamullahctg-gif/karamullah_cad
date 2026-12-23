@@ -62,9 +62,14 @@ internal class PantographTileController(
     ) {
         val cam = state.pantographCamera
         if (cam.scale < 0.72f) {
-            if (state.highResTile != null || state.secondaryHighResTile != null) {
+            if (state.highResTile != null || state.secondaryHighResTile != null || state.extraHighResTiles.isNotEmpty()) {
                 uiState.update {
-                    it.copy(highResTile = null, secondaryHighResTile = null, isRenderingHdTile = false)
+                    it.copy(
+                        highResTile = null,
+                        secondaryHighResTile = null,
+                        extraHighResTiles = emptyMap(),
+                        isRenderingHdTile = false,
+                    )
                 }
             }
             return
@@ -72,13 +77,18 @@ internal class PantographTileController(
 
         val m1 = state.map1
         val m2 = state.map2
-        val dualMode = m1.isPdf && !m1.hasLensCorrection && m1.isVisible &&
-            m2.isPdf && !m2.hasLensCorrection && m2.isVisible
+        val visiblePdfExtras = state.extraLayers.filter {
+            it.isPdf && !it.hasLensCorrection && it.isVisible && it.cachedPdfPath != null && it.width > 0 && it.height > 0
+        }
+        val visiblePdfCount = (if (m1.isPdf && !m1.hasLensCorrection && m1.isVisible) 1 else 0) +
+            (if (m2.isPdf && !m2.hasLensCorrection && m2.isVisible) 1 else 0) +
+            visiblePdfExtras.size
+        val dualMode = visiblePdfCount >= 2
         val safeTileMax = MapImageProcessor.computeSafeTileMaxDim(app, dualLayer = dualMode)
 
         uiState.update { it.copy(isRenderingHdTile = true) }
         try {
-            val (tile1, tile2) = withContext(Dispatchers.Default) {
+            val (tile1, tile2, extraTiles) = withContext(Dispatchers.Default) {
                 val b1W = m1.width.toFloat()
                 val b1H = m1.height.toFloat()
 
@@ -103,7 +113,17 @@ internal class PantographTileController(
                     renderSecondaryTile(state, m1, m2, cam.scale, cam.offsetX, cam.offsetY, viewW, viewH, cx, cy, padX, padY, b1W, b1H, safeTileMax, settingsSnapshot)
                 } else null
 
-                t1 to t2
+                val extrasMap = buildMap<Int, HighResTile> {
+                    for (extra in visiblePdfExtras) {
+                        val tile = renderSecondaryTile(
+                            state, m1, extra, cam.scale, cam.offsetX, cam.offsetY,
+                            viewW, viewH, cx, cy, padX, padY, b1W, b1H, safeTileMax, settingsSnapshot,
+                        )
+                        if (tile != null) put(extra.slotNumber, tile)
+                    }
+                }
+
+                Triple(t1, t2, extrasMap)
             }
 
             uiState.update { st ->
@@ -111,6 +131,7 @@ internal class PantographTileController(
                     st.copy(
                         highResTile = tile1,
                         secondaryHighResTile = tile2,
+                        extraHighResTiles = extraTiles,
                         isRenderingHdTile = false,
                     )
                 } else {
@@ -248,7 +269,7 @@ internal class PantographTileController(
             }
             uiState.update { st ->
                 if (st.step != AppStep.PANTOGRAPH && st.activeLayerForSingleView.slotNumber == slotSnapshot) {
-                    st.copy(highResTile = rendered, secondaryHighResTile = null, isRenderingHdTile = false)
+                    st.copy(highResTile = rendered, secondaryHighResTile = null, extraHighResTiles = emptyMap(), isRenderingHdTile = false)
                 } else {
                     st.copy(isRenderingHdTile = false)
                 }

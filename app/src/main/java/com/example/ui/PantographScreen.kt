@@ -202,6 +202,7 @@ fun PantographScreen(
                     camera = activeCamera,
                     highResTile = state.highResTile,
                     secondaryHighResTile = state.secondaryHighResTile,
+                    extraHighResTiles = state.extraHighResTiles,
                     fineTune = state.fineTune,
                     showCrosshair = state.inkSettings.showCrosshair,
                     rubberSheetEnabled = state.rubberSheetEnabled,

@@ -2,6 +2,7 @@ package com.example.ui.autodag
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.RectF
 import com.example.data.HybridPdfExportResult
 import com.example.model.PointFData
 import com.example.model.toBengaliDigits
@@ -351,6 +352,13 @@ data class AutoDagUiState(
     val isProcessingFill: Boolean = false,
     val isApplyingFilter: Boolean = false,
     val isExportingPdf: Boolean = false,
+    val isTileScanning: Boolean = false,
+    val scanProgress: Float = 0f,
+    val scanCompletedTiles: Int = 0,
+    val scanTotalTiles: Int = 0,
+    val scanTileRectNorm: RectF? = null,
+    val showCompareSlider: Boolean = false,
+    val compareSplitFraction: Float = 0.5f,
     val lastPdfExport: HybridPdfExportResult? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null,

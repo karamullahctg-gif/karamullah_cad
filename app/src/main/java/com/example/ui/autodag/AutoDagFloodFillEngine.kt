@@ -110,6 +110,37 @@ object AutoDagFloodFillEngine {
         return built
     }
 
+    /**
+     * Installs an overlapping smart-tiled border mask computed by [AutoDagTileScanEngine]
+     * so subsequent plot taps are instant and use higher-resolution adaptive borders.
+     */
+    internal fun installTiledScanResult(
+        result: AutoDagTileScanEngine.TiledScanResult,
+        sealGaps: Boolean,
+    ) {
+        val bmp = result.bitmap
+        if (bmp.isRecycled) return
+        val active = if (sealGaps) {
+            dilateBorderMaskOnce(result.rawBorder, result.ww, result.wh)
+        } else {
+            result.rawBorder
+        }
+        cachedMask = CachedMask(
+            bmpRef = WeakReference(bmp),
+            bmpW = bmp.width,
+            bmpH = bmp.height,
+            genId = bmp.generationId,
+            threshold = result.threshold,
+            isInverted = result.isInverted,
+            sealGaps = sealGaps,
+            ww = result.ww,
+            wh = result.wh,
+            scale = result.scale,
+            rawBorder = result.rawBorder,
+            activeBorder = active,
+        )
+    }
+
     fun detectPlotPolygon(
         bitmap: Bitmap,
         tapX: Float,
