@@ -59,7 +59,7 @@ internal object MapNokshaPdfAnnotations {
         mapW: Int,
         mapH: Int,
     ) {
-        val unitScale = (min(mapW, mapH) / 1080f).coerceIn(0.8f, 2.2f)
+        val unitScale = (min(mapW, mapH) / 1080f).coerceIn(0.8f, 6.0f)
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeJoin = Paint.Join.ROUND
@@ -165,13 +165,14 @@ internal object MapNokshaPdfAnnotations {
         centerLon: Double,
         mapSpanMetersW: Double,
         offlineNote: Boolean,
+        effectiveDpi: Int = 0,
     ) {
         val bgPaint = Paint().apply { color = Color.parseColor("#0A2447") }
         canvas.drawRect(0f, mapH.toFloat(), mapW.toFloat(), (mapH + footerH).toFloat(), bgPaint)
 
         val padX = mapW * 0.03f
-        val titleSize = (footerH * 0.25f).coerceIn(22f, 38f)
-        val subSize = (footerH * 0.165f).coerceIn(15f, 25f)
+        val titleSize = (footerH * 0.27f).coerceIn(24f, 110f)
+        val subSize = (footerH * 0.17f).coerceIn(15f, 70f)
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -186,23 +187,30 @@ internal object MapNokshaPdfAnnotations {
         val coordStr = String.format(Locale.US, "%.5f, %.5f", centerLat, centerLon)
         val layerLabel = if (layerCount > 0) "লেয়ার: ${toBengaliDigits(layerCount)}টি" else "ম্যাপ ভিউ"
         val mapLabel = if (offlineNote) "অফলাইন ম্যাপ ব্যাকগ্রাউন্ড" else mapLayerType.labelBn
+        val dpiTag = if (effectiveDpi > 0) "  •  ${toBengaliDigits(effectiveDpi)} DPI HD" else ""
 
         canvas.drawText(title.take(44), padX, mapH + footerH * 0.42f, titlePaint)
-        canvas.drawText("$layerLabel  •  $mapLabel  •  কেন্দ্র: $coordStr  •  $dateStr", padX, mapH + footerH * 0.74f, subPaint)
+        canvas.drawText(
+            "$layerLabel  •  $mapLabel$dpiTag  •  কেন্দ্র: $coordStr  •  $dateStr",
+            padX,
+            mapH + footerH * 0.74f,
+            subPaint,
+        )
 
         // Graphic scale bar on the right side of the footer
         val niceMeters = pickNiceScaleMeters(mapSpanMetersW * 0.18)
-        val barPx = ((niceMeters / mapSpanMetersW.coerceAtLeast(1.0)) * mapW).toFloat().coerceIn(80f, mapW * 0.22f)
+        val barPx = ((niceMeters / mapSpanMetersW.coerceAtLeast(1.0)) * mapW).toFloat().coerceIn(mapW * 0.07f, mapW * 0.22f)
         val barRight = mapW - padX
         val barLeft = barRight - barPx
-        val barY = mapH + footerH * 0.56f
+        val barY = mapH + footerH * 0.58f
+        val tickHalf = (footerH * 0.08f).coerceIn(8f, 30f)
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            strokeWidth = 4f
+            strokeWidth = (footerH * 0.028f).coerceIn(3f, 12f)
         }
         canvas.drawLine(barLeft, barY, barRight, barY, barPaint)
-        canvas.drawLine(barLeft, barY - 9f, barLeft, barY + 9f, barPaint)
-        canvas.drawLine(barRight, barY - 9f, barRight, barY + 9f, barPaint)
+        canvas.drawLine(barLeft, barY - tickHalf, barLeft, barY + tickHalf, barPaint)
+        canvas.drawLine(barRight, barY - tickHalf, barRight, barY + tickHalf, barPaint)
         val scaleText = if (niceMeters >= 1000.0) {
             "${toBengaliDigits(String.format(Locale.US, "%.1f", niceMeters / 1000.0))} কিমি"
         } else {
@@ -213,7 +221,7 @@ internal object MapNokshaPdfAnnotations {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText(scaleText, (barLeft + barRight) * 0.5f, barY - 14f, scaleLabelPaint)
+        canvas.drawText(scaleText, (barLeft + barRight) * 0.5f, barY - tickHalf * 1.45f, scaleLabelPaint)
     }
 
     private fun pickNiceScaleMeters(rawMeters: Double): Double {

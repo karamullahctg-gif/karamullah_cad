@@ -388,176 +388,6 @@ internal fun AnaGondaCalculatorScreen(
 }
 
 @Composable
-internal fun MuslimFaraizScreen(
-    tool: SurveyToolId,
-    onBack: () -> Unit,
-) {
-    BackHandler(onBack = onBack)
-    val context = LocalContext.current
-    val repo = remember { SurveyToolsRepository(context) }
-    val scope = rememberCoroutineScope()
-    val snack = remember { SnackbarHostState() }
-
-    var deceasedMale by remember { mutableStateOf(true) }
-    var applySec4 by remember { mutableStateOf(true) }
-    var areaInput by remember { mutableStateOf("100") }
-    var areaUnit by remember { mutableStateOf(SurveyAreaUnit.DECIMAL) }
-    var cashInput by remember { mutableStateOf("0") }
-
-    var spouseCount by remember { mutableIntStateOf(1) }
-    var fatherAlive by remember { mutableStateOf(true) }
-    var motherAlive by remember { mutableStateOf(true) }
-    var grandfatherAlive by remember { mutableStateOf(false) }
-    var grandmotherAlive by remember { mutableStateOf(false) }
-    var sons by remember { mutableIntStateOf(2) }
-    var daughters by remember { mutableIntStateOf(1) }
-    var predeceasedSons by remember { mutableIntStateOf(0) }
-    var predeceasedDaughters by remember { mutableIntStateOf(0) }
-    var fullBrothers by remember { mutableIntStateOf(0) }
-    var fullSisters by remember { mutableIntStateOf(0) }
-    var maternalSiblings by remember { mutableIntStateOf(0) }
-
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
-    var history by remember { mutableStateOf(repo.loadHistory(tool.id)) }
-    var isExporting by remember { mutableStateOf(false) }
-    var pdfResult by remember { mutableStateOf<HybridPdfExportResult?>(null) }
-
-    val totalSqFt = ((areaInput.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)) * areaUnit.sqFtDivisor
-    val totalCash = (cashInput.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-    val result = remember(
-        deceasedMale, applySec4, totalSqFt, totalCash, spouseCount, fatherAlive, motherAlive,
-        grandfatherAlive, grandmotherAlive, sons, daughters, predeceasedSons, predeceasedDaughters,
-        fullBrothers, fullSisters, maternalSiblings,
-    ) {
-        MuslimFaraizEngine.calculate(
-            MuslimFaraizInput(
-                deceasedIsMale = deceasedMale,
-                totalSqFeet = totalSqFt,
-                totalCash = totalCash,
-                applySec4OrphanRule = applySec4,
-                spouseCount = if (deceasedMale) spouseCount.coerceIn(0, 4) else spouseCount.coerceIn(0, 1),
-                fatherAlive = fatherAlive,
-                motherAlive = motherAlive,
-                grandfatherAlive = grandfatherAlive,
-                grandmotherAlive = grandmotherAlive,
-                sons = sons,
-                daughters = daughters,
-                predeceasedSons = predeceasedSons,
-                predeceasedDaughters = predeceasedDaughters,
-                fullBrothers = fullBrothers,
-                fullSisters = fullSisters,
-                maternalSiblings = maternalSiblings,
-            ),
-        )
-    }
-
-    Scaffold(
-        containerColor = SoftCanvasTint,
-        snackbarHost = { SnackbarHost(snack) },
-        topBar = { SurveyToolTopBar(tool, onBack, { showHistory = true }, { showSaveDialog = true }) },
-        bottomBar = {
-            SurveyActionBottomBar(
-                enabled = result.rows.isNotEmpty(),
-                isExporting = isExporting,
-                onSave = { showSaveDialog = true },
-                onExportPdf = {
-                    scope.launch {
-                        isExporting = true
-                        pdfResult = runCatching {
-                            SurveyPdfExporter.exportReport(
-                                context,
-                                SurveyPdfReportPayload(
-                                    tool = tool,
-                                    title = "মুসলিম উত্তরাধিকার (ফারায়েজ) রিপোর্ট",
-                                    totalSqFeet = totalSqFt,
-                                    inputSummaryLines = listOf(
-                                        "মৃত ব্যক্তি" to if (deceasedMale) "পুরুষ" else "নারী",
-                                        "১৯৬১ ধারা ৪ (এতিম নাতি-নাতনি)" to if (applySec4) "প্রযোজ্য (চালু)" else "বন্ধ",
-                                        "মোট নগদ সম্পত্তি" to "${SurveyMathEngine.formatNum(totalCash, 0)} টাকা",
-                                    ),
-                                    tableHeaders = listOf("ওয়ারিশ (সংখ্যা)", "ভগ্নাংশ", "আনা-গণ্ডা", "জমি (শতক)"),
-                                    tableRows = result.rows.map { r ->
-                                        listOf(
-                                            "${r.heirLabelBn} (${SurveyMathEngine.bnNum(r.count)})",
-                                            r.fractionTextBn,
-                                            r.anaGonda.toFormattedBn(),
-                                            SurveyMathEngine.formatNum(r.totalSqFeet / 435.6, 2),
-                                        )
-                                    },
-                                    note = result.summaryNoteBn.ifBlank { "হানাফি ফারায়েজ ও মুসলিম পারিবারিক আইন অধ্যাদেশ ১৯৬১ অনুযায়ী প্রস্তুতকৃত।" },
-                                ),
-                            )
-                        }.onFailure { snack.showSnackbar("PDF তৈরিতে সমস্যা হয়েছে") }.getOrNull()
-                        isExporting = false
-                    }
-                },
-            )
-        },
-    ) { pad ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                SegmentChip("মৃত ব্যক্তি: পুরুষ", deceasedMale, Modifier.weight(1f)) { deceasedMale = true; spouseCount = spouseCount.coerceAtMost(4) }
-                SegmentChip("মৃত ব্যক্তি: নারী", !deceasedMale, Modifier.weight(1f)) { deceasedMale = false; spouseCount = spouseCount.coerceAtMost(1) }
-            }
-
-            TotalLandCard(areaInput, areaUnit, { areaInput = it }, { areaUnit = it }, cashInput = cashInput, onCashChange = { cashInput = it })
-
-            // 1961 Section 4 toggle
-            Surface(color = MapBlueSoftBg, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MapBlue.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("১৯৬১ ধারা ৪ (এতিম নাতি-নাতনি)", fontWeight = FontWeight.Bold, color = SurveyNavy, fontSize = 13.5.sp)
-                        Text("মৃত পুত্র/কন্যার সন্তানরা তাদের পিতা/মাতার অংশ পাবে", fontSize = 11.5.sp, color = MutedText)
-                    }
-                    Switch(checked = applySec4, onCheckedChange = { applySec4 = it }, colors = SwitchDefaults.colors(checkedTrackColor = MapGreen))
-                }
-            }
-
-            // Heirs input panel
-            Surface(color = PureWhite, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, SubtleBorder), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("ওয়ারিশদের তালিকা নির্বাচন করুন", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = SurveyNavy)
-                    HeirStepperRow(if (deceasedMale) "স্ত্রী সংখ্যা (সর্বোচ্চ ৪)" else "স্বামী সংখ্যা", spouseCount, 0, if (deceasedMale) 4 else 1) { spouseCount = it }
-                    HeirToggleRow("বাবা জীবিত", fatherAlive) { fatherAlive = it }
-                    HeirToggleRow("মা জীবিত", motherAlive) { motherAlive = it }
-                    if (!fatherAlive) HeirToggleRow("দাদা জীবিত", grandfatherAlive) { grandfatherAlive = it }
-                    if (!motherAlive) HeirToggleRow("দাদি / নানি জীবিত", grandmotherAlive) { grandmotherAlive = it }
-                    HeirStepperRow("জীবিত পুত্র", sons, 0, 15) { sons = it }
-                    HeirStepperRow("জীবিত কন্যা", daughters, 0, 15) { daughters = it }
-                    if (applySec4) {
-                        HeirStepperRow("মৃত পুত্র (যার সন্তান আছে)", predeceasedSons, 0, 10) { predeceasedSons = it }
-                        HeirStepperRow("মৃত কন্যা (যার সন্তান আছে)", predeceasedDaughters, 0, 10) { predeceasedDaughters = it }
-                    }
-                    HeirStepperRow("সহোদর ভাই", fullBrothers, 0, 12) { fullBrothers = it }
-                    HeirStepperRow("সহোদর বোন", fullSisters, 0, 12) { fullSisters = it }
-                    HeirStepperRow("বৈপিত্রেয় ভাই/বোন", maternalSiblings, 0, 10) { maternalSiblings = it }
-                }
-            }
-
-            InheritanceResultSection(result, totalCash)
-        }
-    }
-
-    if (showSaveDialog) {
-        SurveySaveDialog(
-            defaultTitle = "মুসলিম ফারায়েজ বণ্টন",
-            onSave = { t, m, d ->
-                history = repo.saveEntry(SavedSurveyCalc(toolId = tool.id, title = t, mouza = m, dagOrKhatian = d, totalSqFeet = totalSqFt, summaryText = "${result.rows.size}টি ওয়ারিশ শ্রেণি • ${SurveyMathEngine.formatArea(totalSqFt, SurveyAreaUnit.DECIMAL)}"))
-                showSaveDialog = false
-                scope.launch { snack.showSnackbar("সংরক্ষিত হয়েছে") }
-            },
-            onDismiss = { showSaveDialog = false },
-        )
-    }
-    if (showHistory) SurveyHistorySheet(tool, history, { id -> history = repo.deleteEntry(id, tool.id) }, { showHistory = false })
-    pdfResult?.let { res -> ExportPdfSuccessDialog(res, { pdfResult = null }, { AutoDagExportHelper.sharePdf(context, res.shareUri, "com.whatsapp") }, { AutoDagExportHelper.sharePdf(context, res.shareUri, null) }) }
-}
-
-@Composable
 internal fun HinduDayabhagScreen(
     tool: SurveyToolId,
     onBack: () -> Unit,
@@ -679,7 +509,7 @@ internal fun HinduDayabhagScreen(
 }
 
 @Composable
-private fun TotalLandCard(
+internal fun TotalLandCard(
     areaInput: String,
     areaUnit: SurveyAreaUnit,
     onAreaChange: (String) -> Unit,
@@ -718,7 +548,7 @@ private fun TotalLandCard(
 }
 
 @Composable
-private fun InheritanceResultSection(result: InheritanceResult, totalCash: Double) {
+internal fun InheritanceResultSection(result: InheritanceResult, totalCash: Double) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("বণ্টন ফলাফল", fontWeight = FontWeight.Bold, fontSize = 15.5.sp, color = SurveyNavy)
@@ -812,7 +642,7 @@ internal fun HeirStepperRow(label: String, value: Int, min: Int, max: Int, onCha
 }
 
 @Composable
-private fun HeirToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun HeirToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, fontSize = 13.sp, color = BodyInk)
         Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = MapGreen))
