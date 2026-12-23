@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.ui.theme.BodyInk
 import com.example.ui.theme.MapBlue
 import com.example.ui.theme.MapGreen
@@ -86,7 +87,9 @@ internal fun AutoDagTopHeader(
     Surface(
         color = PureWhite,
         shadowElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(3f),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Pantagraph-style deep SurveyNavy top bar
@@ -113,17 +116,30 @@ internal fun AutoDagTopHeader(
                             .weight(1f)
                             .padding(horizontal = 2.dp),
                     ) {
+                        Text(
+                            text = "নকশায় অটো দাগ",
+                            color = PureWhite,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val sub = if (hasSheet) {
+                            "${state.fileName.ifBlank { state.sessionTitle }} • ১:${AutoDagFormatter.formatNumber(state.effectiveRfDenominator)}"
+                        } else {
+                            "মৌজা নকশা নির্বাচন করুন..."
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Text(
-                                text = "নকশায় অটো দাগ",
-                                color = PureWhite,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
+                                text = sub,
+                                color = PureWhite.copy(alpha = 0.8f),
+                                fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             if (hasSheet) {
                                 val isManualCalibrated = kotlin.math.abs(state.pxPerChain - state.baselinePxPerChain) > 0.5f
@@ -143,23 +159,13 @@ internal fun AutoDagTopHeader(
                                         color = PureWhite,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                     )
                                 }
                             }
                         }
-                        val sub = if (hasSheet) {
-                            "${state.fileName.ifBlank { state.sessionTitle }} • ১:${AutoDagFormatter.formatNumber(state.effectiveRfDenominator)}"
-                        } else {
-                            "মৌজা নকশা নির্বাচন করুন..."
-                        }
-                        Text(
-                            text = sub,
-                            color = PureWhite.copy(alpha = 0.8f),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
 
                     IconButton(

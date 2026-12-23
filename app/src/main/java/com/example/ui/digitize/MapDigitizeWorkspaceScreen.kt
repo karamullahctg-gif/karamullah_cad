@@ -66,12 +66,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.toBengaliDigits
@@ -136,7 +138,9 @@ fun MapDigitizeScreen(
         Surface(
             color = PureWhite,
             shadowElevation = 3.dp,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .zIndex(3f),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
@@ -370,7 +374,13 @@ fun MapDigitizeScreen(
         }
 
         // Main Interactive Canvas or Light Empty Canvas Card
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .zIndex(1f),
+        ) {
             if (!hasSheet) {
                 MapDigitizeEmptyCanvasOverlay(
                     isLoadingFile = state.isLoadingFile,

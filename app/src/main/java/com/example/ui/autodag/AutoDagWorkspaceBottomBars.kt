@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.ui.theme.BodyInk
 import com.example.ui.theme.MapBlue
 import com.example.ui.theme.MapBlueBorder
@@ -218,7 +219,8 @@ internal fun AutoDagBottomSummaryBar(
         border = BorderStroke(1.dp, SubtleBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .zIndex(3f),
     ) {
         Row(
             modifier = Modifier
