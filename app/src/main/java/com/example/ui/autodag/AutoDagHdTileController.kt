@@ -36,6 +36,7 @@ data class AutoDagHdTile(
     val effectiveDpi: Int,
     val sourceKey: String,
     val desiredDensity: Float,
+    val rawBitmap: Bitmap? = null,
 )
 
 internal class AutoDagHdTileController(
@@ -184,7 +185,8 @@ internal class AutoDagHdTileController(
                     } ?: return@withContext null
 
                     val (rawBmp, dpi) = rawResult
-                    val finalBmp = if (AutoDagImageFilter.isIdentity(filterPreset, brightness, contrast)) {
+                    val isIdentityFilter = AutoDagImageFilter.isIdentity(filterPreset, brightness, contrast)
+                    val finalBmp = if (isIdentityFilter) {
                         rawBmp
                     } else {
                         AutoDagImageFilter.applyFilter(rawBmp, filterPreset, brightness, contrast)
@@ -198,6 +200,7 @@ internal class AutoDagHdTileController(
                         effectiveDpi = dpi,
                         sourceKey = srcKey,
                         desiredDensity = targetDensity,
+                        rawBitmap = if (isIdentityFilter) null else rawBmp,
                     )
                 }
 

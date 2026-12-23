@@ -45,15 +45,20 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.components.AppUserGuideSheet
@@ -76,8 +81,11 @@ fun AutoDagScreen(
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val density = LocalDensity.current
     val snackbarHostState = remember { SnackbarHostState() }
     val cameraController = remember { AutoDagCameraController() }
+    var zoomPercent by remember { mutableIntStateOf(100) }
+    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
 
     val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.loadFromUri(uri)
@@ -125,7 +133,6 @@ fun AutoDagScreen(
 
         Scaffold(
             containerColor = PureWhite,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { _ ->
             Column(modifier = Modifier.fillMaxSize()) {
@@ -155,13 +162,15 @@ fun AutoDagScreen(
                         onDragVertexEnd = vm::endVertexDrag,
                         onRequestHdTile = vm::requestHdTile,
                         onCompareSplitChange = vm::setCompareSplitFraction,
+                        onZoomPercentChange = { zoomPercent = it },
                     )
 
-                    // Top Floating 4-Mode Switcher + contextual guidance banners
+                    // Full-width Top Floating Mode Switcher + contextual guidance banners
                     Column(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 10.dp, start = 12.dp, end = 64.dp),
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, start = 12.dp, end = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -289,18 +298,23 @@ fun AutoDagScreen(
                         }
                     }
 
-                    // Right-side vertical floating shortcut buttons
+                    // Right-side vertical floating shortcut buttons positioned cleanly below top bar & above active bottom bar
                     val hasBottomBar = state.activeTool == AutoDagToolMode.MANUAL_DRAW || state.selectedPlot != null
+                    val dynamicBottomPad = if (hasBottomBar) {
+                        with(density) { bottomBarHeightPx.toDp() }.coerceAtLeast(116.dp) + 8.dp
+                    } else {
+                        10.dp
+                    }
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(
-                                top = 62.dp,
-                                bottom = if (hasBottomBar) 124.dp else 16.dp,
-                                end = 10.dp,
+                                top = 66.dp,
+                                bottom = dynamicBottomPad,
+                                end = 8.dp,
                             )
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         FloatingCircleAction(Icons.Filled.Settings, SurveyNavy, "ডিসপ্লে সেটিংস", "autodag_btn_settings") {
@@ -368,33 +382,53 @@ fun AutoDagScreen(
                         }
                     }
 
-                    if (state.activeTool == AutoDagToolMode.MANUAL_DRAW) {
-                        AutoDagManualDrawBar(
-                            pointCount = state.manualDrawPoints.size,
-                            onUndoPoint = vm::undoLastManualPoint,
-                            onClear = vm::clearManualDraw,
-                            onFinish = vm::finishManualPlot,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                    // Bottom stacked overlay: Snackbar + Zoom/HD pill + flush edge-to-edge action bar
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                    ) {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
-                    } else state.selectedPlot?.let { selected ->
-                        AutoDagSelectedPlotBar(
-                            plot = selected,
-                            isAddVertexMode = state.isAddVertexMode,
-                            isDeleteVertexMode = state.isDeleteVertexMode,
-                            isSplitMode = state.isSplitMode,
-                            onFocus = vm::triggerFocusSelectedPlot,
-                            onSendToPlanning = { onOpenPlanning(selected.toMeasuredPlotForPlanning(state.feetPerPx)) },
-                            onToggleDiagonals = vm::toggleSelectedDiagonals,
-                            onToggleSplit = vm::toggleSplitMode,
-                            onToggleAddVertex = vm::toggleAddVertexMode,
-                            onToggleDeleteVertex = vm::toggleDeleteVertexMode,
-                            onClose = vm::clearSelectedPlot,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                        )
+                        val showZoomPill = state.sourceBitmap != null &&
+                            (abs(zoomPercent - 100) >= 8 || state.hdTile != null || state.isRenderingHdTile)
+                        if (showZoomPill) {
+                            AutoDagZoomHdPill(
+                                zoomPercent = zoomPercent,
+                                hdTile = state.hdTile,
+                                isRenderingHdTile = state.isRenderingHdTile,
+                                onFitSheet = { cameraController.fit() },
+                                modifier = Modifier
+                                    .align(Alignment.Start)
+                                    .padding(start = 10.dp, bottom = 6.dp),
+                            )
+                        }
+                        if (state.activeTool == AutoDagToolMode.MANUAL_DRAW) {
+                            AutoDagManualDrawBar(
+                                pointCount = state.manualDrawPoints.size,
+                                onUndoPoint = vm::undoLastManualPoint,
+                                onClear = vm::clearManualDraw,
+                                onFinish = vm::finishManualPlot,
+                                modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height },
+                            )
+                        } else state.selectedPlot?.let { selected ->
+                            AutoDagSelectedPlotBar(
+                                plot = selected,
+                                isAddVertexMode = state.isAddVertexMode,
+                                isDeleteVertexMode = state.isDeleteVertexMode,
+                                isSplitMode = state.isSplitMode,
+                                onFocus = vm::triggerFocusSelectedPlot,
+                                onSendToPlanning = { onOpenPlanning(selected.toMeasuredPlotForPlanning(state.feetPerPx)) },
+                                onToggleDiagonals = vm::toggleSelectedDiagonals,
+                                onToggleSplit = vm::toggleSplitMode,
+                                onToggleAddVertex = vm::toggleAddVertexMode,
+                                onToggleDeleteVertex = vm::toggleDeleteVertexMode,
+                                onClose = vm::clearSelectedPlot,
+                                modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height },
+                            )
+                        }
                     }
                 }
 

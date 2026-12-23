@@ -155,11 +155,27 @@ object AutoDagFloodFillEngine {
 
         // Primary pass using cached border mask
         val primary = getOrBuildMask(bitmap, baseThresh, isInvertedMode, sealSmallGaps, if (sealSmallGaps) 1 else 0)
-        val firstAttempt = runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = sealSmallGaps)
+
+        // Try undilated ink borders FIRST so thick plot numbers (e.g. ১৭০৭) near narrow side walls
+        // do not fuse across to boundaries during dilation and slice a plot in half.
+        val firstAttempt = if (sealSmallGaps) {
+            runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = true)
+        } else {
+            runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = false)
+        }
         if (firstAttempt is FillResult.Success) return firstAttempt
 
-        // Smart progressive auto-retry #1: stronger gap sealing for faded/broken ink lines
-        if (firstAttempt is FillResult.Error && firstAttempt.messageBn.contains("খোলা")) {
+        // Fallback #1: 1px gap-sealing dilation for broken/faded ink boundaries
+        val dilatedAttempt = if (sealSmallGaps && firstAttempt is FillResult.Error && firstAttempt.messageBn.contains("খোলা")) {
+            val d1 = runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = true, useRawBorder = false)
+            if (d1 is FillResult.Success) return d1
+            d1
+        } else {
+            firstAttempt
+        }
+
+        // Fallback #2: stronger gap sealing for very faded/broken ink lines
+        if (dilatedAttempt is FillResult.Error && dilatedAttempt.messageBn.contains("খোলা")) {
             val strongerMask = getOrBuildMask(
                 bitmap = bitmap,
                 threshold = (baseThresh + 18).coerceAtMost(230),
@@ -167,18 +183,18 @@ object AutoDagFloodFillEngine {
                 sealGaps = true,
                 dilationPasses = 2,
             )
-            val retryStrong = runSingleFill(strongerMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = true)
+            val retryStrong = runSingleFill(strongerMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = true, useRawBorder = false)
             if (retryStrong is FillResult.Success) return retryStrong
         }
 
-        // Smart progressive auto-retry #2: undilated pass for very tiny/narrow plots
-        if (sealSmallGaps && firstAttempt is FillResult.Error && firstAttempt.messageBn.contains("ছোট")) {
+        // Fallback #3: lower-threshold undilated pass for very tiny/narrow plots
+        if (firstAttempt is FillResult.Error && firstAttempt.messageBn.contains("ছোট")) {
             val rawMask = getOrBuildMask(bitmap, (baseThresh - 10).coerceAtLeast(30), isInvertedMode, sealGaps = false, dilationPasses = 0)
-            val retryThin = runSingleFill(rawMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = false)
+            val retryThin = runSingleFill(rawMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = true)
             if (retryThin is FillResult.Success) return retryThin
         }
 
-        return firstAttempt
+        return dilatedAttempt
     }
 
     private fun runSingleFill(
@@ -187,11 +203,12 @@ object AutoDagFloodFillEngine {
         tapY: Float,
         simplifyEpsilon: Float,
         snapBackToRaw: Boolean,
+        useRawBorder: Boolean = false,
     ): FillResult {
         val ww = mask.ww
         val wh = mask.wh
         val scale = mask.scale
-        val borderMask = mask.activeBorder
+        val borderMask = if (useRawBorder) mask.rawBorder else mask.activeBorder
         val sx0 = (tapX.coerceIn(0f, (mask.bmpW - 1).toFloat()) * scale).toInt().coerceIn(0, ww - 1)
         val sy0 = (tapY.coerceIn(0f, (mask.bmpH - 1).toFloat()) * scale).toInt().coerceIn(0, wh - 1)
 

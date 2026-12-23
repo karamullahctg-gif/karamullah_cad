@@ -5,26 +5,14 @@ import android.graphics.Typeface
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FitScreen
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,46 +24,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.model.PointFData
-import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoftCanvasTint
-import com.example.ui.theme.SubtleBorder
-import com.example.ui.theme.SurveyNavy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 class AutoDagCameraController {
     internal var zoomAction: ((Float) -> Unit)? = null
@@ -103,6 +73,7 @@ internal fun AutoDagCanvas(
         zoomRatioToFit: Float,
     ) -> Unit = { _, _, _, _, _, _, _ -> },
     onCompareSplitChange: (Float) -> Unit = {},
+    onZoomPercentChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val bmp = state.filteredBitmap ?: state.sourceBitmap
@@ -111,6 +82,10 @@ internal fun AutoDagCanvas(
     val sourceImageBitmap = remember(rawSrcBmp) { rawSrcBmp?.takeIf { !it.isRecycled }?.asImageBitmap() }
     val hdTile = state.hdTile
     val hdTileBitmap = remember(hdTile) { hdTile?.bitmap?.takeIf { !it.isRecycled }?.asImageBitmap() }
+    val rawHdTileBitmap = remember(hdTile) {
+        val raw = hdTile?.rawBitmap?.takeIf { !it.isRecycled } ?: hdTile?.bitmap?.takeIf { !it.isRecycled }
+        raw?.asImageBitmap()
+    }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -136,6 +111,7 @@ internal fun AutoDagCanvas(
     val latestDrag by rememberUpdatedState(onDragVertex)
     val latestDragEnd by rememberUpdatedState(onDragVertexEnd)
     val latestOnRequestHdTile by rememberUpdatedState(onRequestHdTile)
+    val latestOnZoomPercentChange by rememberUpdatedState(onZoomPercentChange)
 
     LaunchedEffect(state.plots.size) {
         if (state.plots.size > prevPlotCount) {
@@ -225,6 +201,7 @@ internal fun AutoDagCanvas(
             val bR = ((viewW - offsetX) / s).coerceIn(bL + 1f, b.width.toFloat())
             val bB = ((viewH - offsetY) / s).coerceIn(bT + 1f, b.height.toFloat())
             val zoomRatio = s / fitScaleState.coerceAtLeast(0.01f)
+            latestOnZoomPercentChange((zoomRatio * 100f).roundToInt())
             latestOnRequestHdTile(bL, bT, bR, bB, (bR - bL) * s, (bB - bT) * s, zoomRatio)
         }
 
@@ -480,7 +457,7 @@ internal fun AutoDagCanvas(
             }
 
             if (state.showCompareSlider && sourceImageBitmap != null) {
-                // Left side: untouched original scanned sheet
+                // Left side: untouched original scanned sheet + crisp raw HD tile
                 clipRect(left = 0f, top = 0f, right = compareSplitX, bottom = size.height) {
                     drawImage(
                         image = sourceImageBitmap,
@@ -493,6 +470,20 @@ internal fun AutoDagCanvas(
                         ),
                         filterQuality = if (scale >= 3.8f) FilterQuality.None else FilterQuality.Low,
                     )
+                    if (hdTile != null && rawHdTileBitmap != null) {
+                        val hLeft = hdTile.baseLeft * scale + offsetX
+                        val hTop = hdTile.baseTop * scale + offsetY
+                        val hW = ((hdTile.baseRight - hdTile.baseLeft) * scale).roundToInt().coerceAtLeast(1)
+                        val hH = ((hdTile.baseBottom - hdTile.baseTop) * scale).roundToInt().coerceAtLeast(1)
+                        drawImage(
+                            image = rawHdTileBitmap,
+                            srcOffset = IntOffset.Zero,
+                            srcSize = IntSize(rawHdTileBitmap.width, rawHdTileBitmap.height),
+                            dstOffset = IntOffset(hLeft.roundToInt(), hTop.roundToInt()),
+                            dstSize = IntSize(hW, hH),
+                            filterQuality = FilterQuality.Low,
+                        )
+                    }
                 }
                 // Right side: filtered + HD sheet
                 clipRect(left = compareSplitX, top = 0f, right = size.width, bottom = size.height) {
@@ -556,233 +547,12 @@ internal fun AutoDagCanvas(
                 }
             }
 
-            val ds = state.displaySettings
-            val lineFactor = ds.lineWidthPercent / 100f
-            val textFactor = ds.textSizePercent / 100f
-            val fillAlpha = (ds.fillAlphaPercent / 100f).coerceIn(0f, 0.85f)
-            val fpp = state.feetPerPx
-            val isVeryZoomedOut = scale < fitScaleState * 0.85f
-
             val plotClipLeft = if (state.showCompareSlider && sourceImageBitmap != null) compareSplitX else 0f
             clipRect(left = plotClipLeft, top = 0f, right = size.width, bottom = size.height) {
-            state.plots.forEach { plot ->
-                if (plot.points.size < 3) return@forEach
-                val isSelected = plot.id == state.selectedPlotId
-                val baseColor = Color(plot.colorArgb)
-                val path = Path().apply {
-                    val p0 = plot.points[0]
-                    moveTo(p0.x * scale + offsetX, p0.y * scale + offsetY)
-                    for (i in 1 until plot.points.size) {
-                        val pt = plot.points[i]
-                        lineTo(pt.x * scale + offsetX, pt.y * scale + offsetY)
-                    }
-                    close()
-                }
-                val screenW = (plot.points.maxOf { it.x } - plot.points.minOf { it.x }) * scale
-                val screenH = (plot.points.maxOf { it.y } - plot.points.minOf { it.y }) * scale
-                val maxScreenDim = maxOf(screenW, screenH)
-
-                if (fillAlpha > 0.01f) {
-                    drawPath(
-                        path = path,
-                        color = baseColor.copy(alpha = if (isSelected) (fillAlpha + 0.08f).coerceAtMost(0.85f) else fillAlpha),
-                    )
-                }
-
-                // Subtle soft halo on selected plot for instant visual recognition
-                if (isSelected) {
-                    drawPath(
-                        path = path,
-                        color = baseColor.copy(alpha = 0.25f),
-                        style = Stroke(width = 7.dp.toPx() * lineFactor, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-                }
-
-                drawPath(
-                    path = path,
-                    color = baseColor,
-                    style = Stroke(
-                        width = (if (isSelected) 3.2.dp.toPx() else 2.2.dp.toPx()) * lineFactor,
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round,
-                    ),
-                )
-
-                if (plot.showDiagonals) {
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
-                    plot.triangulationIndices().forEach { (i, j) ->
-                        val a = plot.points[i]; val b = plot.points[j]
-                        val ax = a.x * scale + offsetX; val ay = a.y * scale + offsetY
-                        val bx = b.x * scale + offsetX; val by = b.y * scale + offsetY
-                        drawLine(Color(0xFF0284C7), Offset(ax, ay), Offset(bx, by), strokeWidth = 1.8.dp.toPx() * lineFactor, pathEffect = dash)
-                        val diagFt = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) * fpp
-                        drawHaloText(
-                            AutoDagFormatter.formatLength(diagFt, ds.lengthUnit),
-                            (ax + bx) * 0.5f, (ay + by) * 0.5f - 4.dp.toPx(),
-                            10.dp.toPx() * textFactor, android.graphics.Color.parseColor("#0369A1"),
-                            labelPaint, haloPaint,
-                        )
-                    }
-                }
-
-                // Level-of-Detail (LOD): show edge lengths only when readable on screen
-                if (ds.showEdgeLengths && (!isVeryZoomedOut || isSelected) && maxScreenDim >= 52.dp.toPx()) {
-                    val edges = plot.edgeLengthsFeet(fpp)
-                    edges.forEachIndexed { idx, ft ->
-                        val a = plot.points[idx]; val b = plot.points[(idx + 1) % plot.points.size]
-                        val ax = a.x * scale + offsetX; val ay = a.y * scale + offsetY
-                        val bx = b.x * scale + offsetX; val by = b.y * scale + offsetY
-                        if (hypot(bx - ax, by - ay) < 38.dp.toPx()) return@forEachIndexed
-                        val mx = (ax + bx) * 0.5f; val my = (ay + by) * 0.5f
-                        val angle = atan2((by - ay).toDouble(), (bx - ax).toDouble())
-                        val nx = -sin(angle).toFloat() * 10.dp.toPx()
-                        val ny = cos(angle).toFloat() * 10.dp.toPx()
-                        drawHaloText(
-                            AutoDagFormatter.formatLength(ft, ds.lengthUnit),
-                            mx + nx, my + ny + 3.dp.toPx(),
-                            10.5.dp.toPx() * textFactor, plot.colorArgb,
-                            labelPaint, haloPaint,
-                        )
-                    }
-                }
-
-                if (ds.showPlotLabels && (isSelected || maxScreenDim >= 28.dp.toPx())) {
-                    val c = plot.centroid()
-                    val cx = c.x * scale + offsetX; val cy = c.y * scale + offsetY
-                    drawHaloText(
-                        plot.label, cx, cy - 2.dp.toPx() * textFactor,
-                        12.dp.toPx() * textFactor, plot.colorArgb,
-                        labelPaint, haloPaint,
-                    )
-                    if (isSelected || maxScreenDim >= 52.dp.toPx()) {
-                        val areaTxt = AutoDagFormatter.formatArea(plot.areaSqFeet(fpp), ds.areaUnit)
-                        drawHaloText(
-                            areaTxt, cx, cy + 12.dp.toPx() * textFactor,
-                            11.dp.toPx() * textFactor, android.graphics.Color.parseColor("#0A2447"),
-                            labelPaint, haloPaint,
-                        )
-                    }
-                }
-
-                if (ds.showCornerDots && (isSelected || maxScreenDim >= 44.dp.toPx())) {
-                    val outerColor = if (isSelected && state.isDeleteVertexMode) Color(0xFFDC2626) else baseColor
-                    val outerR = if (isSelected) 7.dp.toPx() else 3.8.dp.toPx()
-                    val innerR = if (isSelected) 4.2.dp.toPx() else 2.2.dp.toPx()
-                    plot.points.forEach { pt ->
-                        val sx = pt.x * scale + offsetX; val sy = pt.y * scale + offsetY
-                        drawCircle(outerColor, radius = outerR, center = Offset(sx, sy))
-                        drawCircle(Color.White, radius = innerR, center = Offset(sx, sy))
-                    }
-                }
+                drawAutoDagPlots(state, scale, offsetX, offsetY, fitScaleState, labelPaint, haloPaint)
+                drawAutoDagToolOverlays(state, scale, offsetX, offsetY, labelPaint, haloPaint)
             }
-
-            // Tape measurement overlay
-            if (state.tapePoints.isNotEmpty()) {
-                val tapeColor = Color(0xFFEA580C)
-                for (i in 0 until state.tapePoints.lastIndex) {
-                    val a = state.tapePoints[i]; val b = state.tapePoints[i + 1]
-                    val ax = a.x * scale + offsetX; val ay = a.y * scale + offsetY
-                    val bx = b.x * scale + offsetX; val by = b.y * scale + offsetY
-                    drawLine(tapeColor, Offset(ax, ay), Offset(bx, by), strokeWidth = 2.8.dp.toPx())
-                    val segFt = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) * fpp
-                    drawHaloText(
-                        AutoDagFormatter.formatLength(segFt, ds.lengthUnit),
-                        (ax + bx) * 0.5f, (ay + by) * 0.5f - 6.dp.toPx(),
-                        11.dp.toPx() * textFactor, android.graphics.Color.parseColor("#C2410C"),
-                        labelPaint, haloPaint,
-                    )
-                }
-                state.tapePoints.forEach { pt ->
-                    drawCircle(tapeColor, radius = 6.dp.toPx(), center = Offset(pt.x * scale + offsetX, pt.y * scale + offsetY))
-                    drawCircle(Color.White, radius = 3.dp.toPx(), center = Offset(pt.x * scale + offsetX, pt.y * scale + offsetY))
-                }
-            }
-
-            // Manual draw live polygon preview
-            if (state.manualDrawPoints.isNotEmpty()) {
-                val drawColor = Color(0xFF0284C7)
-                val mp = state.manualDrawPoints
-                if (mp.size >= 3) {
-                    val mPath = Path().apply {
-                        moveTo(mp[0].x * scale + offsetX, mp[0].y * scale + offsetY)
-                        for (i in 1 until mp.size) lineTo(mp[i].x * scale + offsetX, mp[i].y * scale + offsetY)
-                        close()
-                    }
-                    drawPath(mPath, drawColor.copy(alpha = 0.16f))
-                }
-                for (i in 0 until mp.lastIndex) {
-                    val a = mp[i]; val b = mp[i + 1]
-                    val ax = a.x * scale + offsetX; val ay = a.y * scale + offsetY
-                    val bx = b.x * scale + offsetX; val by = b.y * scale + offsetY
-                    drawLine(drawColor, Offset(ax, ay), Offset(bx, by), strokeWidth = 2.6.dp.toPx())
-                    val ft = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) * fpp
-                    drawHaloText(
-                        AutoDagFormatter.formatLength(ft, ds.lengthUnit),
-                        (ax + bx) * 0.5f, (ay + by) * 0.5f - 6.dp.toPx(),
-                        10.5.dp.toPx() * textFactor, android.graphics.Color.parseColor("#0369A1"),
-                        labelPaint, haloPaint,
-                    )
-                }
-                if (mp.size >= 3) {
-                    val first = mp.first(); val last = mp.last()
-                    drawLine(
-                        drawColor.copy(alpha = 0.65f),
-                        Offset(last.x * scale + offsetX, last.y * scale + offsetY),
-                        Offset(first.x * scale + offsetX, first.y * scale + offsetY),
-                        strokeWidth = 2.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
-                    )
-                }
-                mp.forEachIndexed { idx, pt ->
-                    drawCircle(if (idx == 0) Color(0xFF00A66C) else drawColor, radius = 6.5.dp.toPx(), center = Offset(pt.x * scale + offsetX, pt.y * scale + offsetY))
-                    drawCircle(Color.White, radius = 3.2.dp.toPx(), center = Offset(pt.x * scale + offsetX, pt.y * scale + offsetY))
-                }
-            }
-
-            state.splitFirstPoint?.let { sp ->
-                val c = Offset(sp.x * scale + offsetX, sp.y * scale + offsetY)
-                drawCircle(Color(0xFFDC2626), radius = 11.dp.toPx(), center = c, style = Stroke(2.5.dp.toPx()))
-                drawCircle(Color(0xFFDC2626), radius = 5.dp.toPx(), center = c)
-            }
-
-            state.selectedPlot?.let { sel ->
-                if (sel.showDiagonals || state.isManualDiagonalMode) {
-                    sel.points.forEachIndexed { idx, pt ->
-                        val sx = pt.x * scale + offsetX; val sy = pt.y * scale + offsetY
-                        val isStart = state.isManualDiagonalMode && state.manualDiagonalStartVertex == idx
-                        if (isStart) drawCircle(Color(0xFF00A66C), radius = 13.dp.toPx(), center = Offset(sx, sy), style = Stroke(3.dp.toPx()))
-                        drawHaloText(
-                            AutoDagTriangulationHelper.cornerLetter(idx), sx, sy - 11.dp.toPx(),
-                            10.5.dp.toPx() * textFactor,
-                            if (isStart) android.graphics.Color.parseColor("#00A66C") else android.graphics.Color.parseColor("#0A2447"),
-                            labelPaint, haloPaint,
-                        )
-                    }
-                }
-            }
-            }
-
-            if (state.scaleLinePoints.isNotEmpty()) {
-                val amber = Color(0xFFF59E0B)
-                if (state.scaleLinePoints.size >= 2) {
-                    val a = state.scaleLinePoints[0]; val b = state.scaleLinePoints[1]
-                    val ax = a.x * scale + offsetX; val ay = a.y * scale + offsetY
-                    val bx = b.x * scale + offsetX; val by = b.y * scale + offsetY
-                    drawLine(amber, Offset(ax, ay), Offset(bx, by), strokeWidth = 3.2.dp.toPx())
-                    val pxDist = hypot(b.x - a.x, b.y - a.y)
-                    drawHaloText(
-                        "${AutoDagFormatter.formatPx(pxDist, 1)} px",
-                        (ax + bx) * 0.5f, (ay + by) * 0.5f - 8.dp.toPx(),
-                        11.5.dp.toPx(), android.graphics.Color.parseColor("#92400E"),
-                        labelPaint, haloPaint,
-                    )
-                }
-                state.scaleLinePoints.forEach { pt ->
-                    val c = Offset(pt.x * scale + offsetX, pt.y * scale + offsetY)
-                    drawCircle(amber, radius = 9.dp.toPx(), center = c, style = Stroke(3.dp.toPx()))
-                    drawCircle(Color.White, radius = 4.dp.toPx(), center = c)
-                }
-            }
+            drawAutoDagScaleLine(state, scale, offsetX, offsetY, labelPaint, haloPaint)
 
             // Upgraded high-precision Magnifier Loupe overlay
             val loupeScreen = activeLoupeScreenPos
@@ -824,72 +594,5 @@ internal fun AutoDagCanvas(
             )
         }
 
-        // Compact Zoom % + live HD DPI pill badge (tap to reset smoothly to Fit Sheet)
-        val zoomPercent = ((scale / fitScaleState.coerceAtLeast(0.01f)) * 100f).roundToInt()
-        if (bmp != null && (abs(zoomPercent - 100) >= 8 || hdTile != null)) {
-            val hasBottomBar = state.activeTool == AutoDagToolMode.MANUAL_DRAW || state.selectedPlot != null
-            Surface(
-                color = PureWhite.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(50),
-                shadowElevation = 3.dp,
-                border = BorderStroke(1.dp, if (hdTile != null) Color(0xFF00A66C).copy(alpha = 0.45f) else SubtleBorder),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, bottom = if (hasBottomBar) 104.dp else 12.dp)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(50))
-                    .clickable { fitSheet(instant = false) },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Filled.FitScreen, contentDescription = "পুরো নকশা", tint = SurveyNavy, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = " ${AutoDagFormatter.formatNumber(zoomPercent)}%",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = SurveyNavy,
-                    )
-                    if (hdTile != null) {
-                        val dpiText = if (hdTile.effectiveDpi > 0) {
-                            " • HD ${AutoDagFormatter.formatNumber(hdTile.effectiveDpi)} DPI"
-                        } else {
-                            " • HD"
-                        }
-                        Text(
-                            text = dpiText,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF008F63),
-                        )
-                    } else if (state.isRenderingHdTile) {
-                        Text(
-                            text = " • HD...",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF0284C7),
-                        )
-                    }
-                }
-            }
-        }
     }
-}
-
-private fun DrawScope.drawHaloText(
-    text: String,
-    x: Float,
-    y: Float,
-    sizePx: Float,
-    color: Int,
-    labelPaint: Paint,
-    haloPaint: Paint,
-) {
-    labelPaint.textSize = sizePx
-    labelPaint.color = color
-    haloPaint.textSize = sizePx
-    haloPaint.strokeWidth = sizePx * 0.28f
-    drawContext.canvas.nativeCanvas.drawText(text, x, y, haloPaint)
-    drawContext.canvas.nativeCanvas.drawText(text, x, y, labelPaint)
 }

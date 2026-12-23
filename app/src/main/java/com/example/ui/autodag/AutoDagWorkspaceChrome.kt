@@ -49,6 +49,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -146,8 +149,9 @@ internal fun AutoDagTopHeader(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val cleanScaleLabel = state.scalePreset.labelBn.substringBefore(" (")
                     Text(
-                        text = "১:${AutoDagFormatter.formatNumber(state.effectiveRfDenominator)} • ${state.scalePreset.labelBn}",
+                        text = "১:${AutoDagFormatter.formatNumber(state.effectiveRfDenominator)} • $cleanScaleLabel",
                         color = PureWhite.copy(alpha = 0.85f),
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -230,18 +234,21 @@ internal fun AutoDagTopHeader(
 internal fun AutoDagModeBar(
     activeTool: AutoDagToolMode,
     onSelect: (AutoDagToolMode) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         color = PureWhite.copy(alpha = 0.96f),
         shape = RoundedCornerShape(50),
         shadowElevation = 4.dp,
         border = BorderStroke(1.dp, SubtleBorder),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
+                .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 4.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AutoDagToolMode.entries.forEach { mode ->
@@ -263,9 +270,9 @@ internal fun AutoDagModeBar(
                         .testTag("autodag_mode_${mode.name.lowercase()}"),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Icon(
                             imageVector = icon,
@@ -307,10 +314,10 @@ internal fun FloatingCircleAction(
             .testTag(testTag),
     ) {
         Box(
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(40.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(21.dp))
+            Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -332,14 +339,16 @@ internal fun AutoDagSelectedPlotBar(
 ) {
     Surface(
         color = PureWhite,
-        shape = RoundedCornerShape(16.dp),
-        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        shadowElevation = 8.dp,
         border = BorderStroke(1.dp, SubtleBorder),
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Column(modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -407,6 +416,7 @@ internal fun AutoDagSelectedPlotBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Spacer(modifier = Modifier.width(4.dp))
                 Surface(
                     color = if (plot.showDiagonals) MapBlue else PureWhite,
                     shape = RoundedCornerShape(10.dp),
@@ -523,6 +533,7 @@ internal fun AutoDagSelectedPlotBar(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.width(4.dp))
             }
         }
     }
@@ -644,13 +655,13 @@ internal fun AutoDagManualDrawBar(
 ) {
     Surface(
         color = PureWhite,
-        shape = RoundedCornerShape(16.dp),
-        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        shadowElevation = 8.dp,
         border = BorderStroke(1.dp, MapBlueBorder),
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -691,6 +702,59 @@ internal fun AutoDagManualDrawBar(
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AutoDagZoomHdPill(
+    zoomPercent: Int,
+    hdTile: AutoDagHdTile?,
+    isRenderingHdTile: Boolean,
+    onFitSheet: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = PureWhite.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(50),
+        shadowElevation = 3.dp,
+        border = BorderStroke(1.dp, if (hdTile != null) Color(0xFF00A66C).copy(alpha = 0.45f) else SubtleBorder),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onFitSheet),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.FitScreen, contentDescription = "পুরো নকশা", tint = SurveyNavy, modifier = Modifier.size(14.dp))
+            Text(
+                text = " ${AutoDagFormatter.formatNumber(zoomPercent)}%",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = SurveyNavy,
+            )
+            if (hdTile != null) {
+                val dpiText = if (hdTile.effectiveDpi > 0) {
+                    " • HD ${AutoDagFormatter.formatNumber(hdTile.effectiveDpi)} DPI"
+                } else {
+                    " • HD"
+                }
+                Text(
+                    text = dpiText,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF008F63),
+                )
+            } else if (isRenderingHdTile) {
+                Text(
+                    text = " • HD লোড...",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF0284C7),
                 )
             }
         }
