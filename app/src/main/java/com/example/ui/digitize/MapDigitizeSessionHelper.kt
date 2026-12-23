@@ -41,7 +41,6 @@ internal object MapDigitizeSessionHelper {
             ?: DigitizeScalePreset.CUSTOM
         return current.copy(
             sessionId = entry.id,
-            screenMode = DigitizeScreenMode.WORKSPACE,
             fileName = entry.fileName,
             cachedSourcePath = entry.cachedSourcePath,
             sourceMimeType = entry.sourceMimeType,
@@ -66,6 +65,7 @@ internal object MapDigitizeSessionHelper {
             rfDenominator = entry.rfDenominator,
             pxPerFoot = entry.pxPerFoot,
             scaleBannerDismissed = true,
+            hasUnsavedChanges = false,
             canUndo = false,
             canRedo = false,
             fitCameraVersion = current.fitCameraVersion + 1,

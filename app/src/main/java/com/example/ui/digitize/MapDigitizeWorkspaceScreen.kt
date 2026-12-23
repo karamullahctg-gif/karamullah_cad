@@ -105,21 +105,20 @@ fun MapDigitizeScreen(
         if (uri != null) vm.loadFromUri(uri)
     }
 
-    val openPickerWithBetaCheck = {
-        if (state.hasAcceptedBetaNotice) {
-            filePicker.launch(arrayOf("application/pdf", "image/*"))
-        } else {
-            vm.showBetaDialog()
-        }
+    val openPicker = {
+        filePicker.launch(arrayOf("application/pdf", "image/*"))
     }
 
-    BackHandler {
+    val handleBack = {
         if (state.activeEditMode && hasSheet) {
             vm.toggleEditMode()
         } else {
+            vm.flushUnsavedSession()
             onBackToHub()
         }
     }
+
+    BackHandler(onBack = handleBack)
 
     LaunchedEffect(state.statusMessage, state.errorMessage) {
         if (state.statusMessage != null || state.errorMessage != null) {
@@ -152,7 +151,7 @@ fun MapDigitizeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(
-                            onClick = { if (state.activeEditMode && hasSheet) vm.toggleEditMode() else onBackToHub() },
+                            onClick = handleBack,
                             modifier = Modifier.testTag("digitize_ws_back"),
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "ফিরে যান", tint = PureWhite)
@@ -207,6 +206,12 @@ fun MapDigitizeScreen(
                         ) {
                             Icon(Icons.Filled.History, contentDescription = "সংরক্ষিত হিস্ট্রি", tint = PureWhite)
                         }
+                        IconButton(
+                            onClick = { vm.setShowGuideSheet(true) },
+                            modifier = Modifier.testTag("digitize_btn_help"),
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = "ব্যবহার নির্দেশিকা", tint = PureWhite)
+                        }
                         if (hasSheet) {
                             IconButton(
                                 onClick = { vm.saveCurrentSession(showToast = true) },
@@ -224,13 +229,6 @@ fun MapDigitizeScreen(
                                 modifier = Modifier.testTag("digitize_open_export"),
                             ) {
                                 Icon(Icons.Filled.FileDownload, contentDescription = "এক্সপোর্ট / প্রিন্ট", tint = PureWhite)
-                            }
-                        } else {
-                            IconButton(
-                                onClick = { vm.setShowGuideSheet(true) },
-                                modifier = Modifier.testTag("digitize_btn_help"),
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = "ব্যবহার নির্দেশিকা", tint = PureWhite)
                             }
                         }
                     }
@@ -292,7 +290,7 @@ fun MapDigitizeScreen(
                             val digitizeSelected = !state.activeEditMode || !hasSheet
                             ModeSegmentPill(
                                 icon = Icons.Filled.GridOn,
-                                label = "Digitize",
+                                label = "ডিজিটালাইজ",
                                 selected = digitizeSelected,
                                 selectedBg = SurveyNavy,
                                 enabled = true,
@@ -301,46 +299,13 @@ fun MapDigitizeScreen(
                             )
                             ModeSegmentPill(
                                 icon = Icons.Filled.Edit,
-                                label = "Edit",
+                                label = "এডিট",
                                 selected = state.activeEditMode && hasSheet,
                                 selectedBg = MapRed,
                                 enabled = hasSheet,
                                 testTag = "digitize_toggle_edit_mode",
                                 onClick = { if (hasSheet && !state.activeEditMode) vm.toggleEditMode() },
                             )
-                        }
-                    }
-
-                    if (hasSheet) {
-                        Surface(
-                            color = MapGreenSoftBg,
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, MapGreenBorder),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(50))
-                                .clickable { vm.setShowGuideSheet(true) }
-                                .testTag("digitize_strip_guide"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                    contentDescription = null,
-                                    tint = MapGreen,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "নির্দেশিকা",
-                                    color = MapGreen,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                )
-                            }
                         }
                     }
                 }
@@ -411,7 +376,7 @@ fun MapDigitizeScreen(
                     isLoadingFile = state.isLoadingFile,
                     errorMessage = state.errorMessage,
                     historyCount = state.historyEntries.size,
-                    onPickFile = openPickerWithBetaCheck,
+                    onPickFile = openPicker,
                     onOpenHistory = { vm.setShowHistorySheet(true) },
                 )
             } else {
@@ -423,6 +388,40 @@ fun MapDigitizeScreen(
                     onCompareSplitChange = vm::setCompareSplitFraction,
                     onViewportChanged = vm::updateHdTile,
                 )
+
+                // Persistent compact guide pill for multi-step Edit tools
+                val toolHint = if (state.activeEditMode && !state.isScanning) {
+                    when (state.activeEditTool) {
+                        DigitizeEditTool.SCALE_LINE -> if (state.scaleLinePoints.isEmpty()) "স্কেল দাগের ১ম প্রান্তে ট্যাপ করুন" else "স্কেল দাগের ২য় প্রান্তে ট্যাপ করুন"
+                        DigitizeEditTool.DRAW_LINE -> if (state.pendingAnnotationStart == null) "লাইনের শুরুর বিন্দুতে ট্যাপ করুন" else "লাইনের শেষ বিন্দুতে ট্যাপ করুন"
+                        DigitizeEditTool.DRAW_CIRCLE -> if (state.pendingAnnotationStart == null) "বৃত্তের কেন্দ্রে ট্যাপ করুন" else "ব্যাসার্ধের বিন্দুতে ট্যাপ করুন"
+                        DigitizeEditTool.ADD_TEXT -> "যেখানে নোট বসাতে চান সেখানে ট্যাপ করুন"
+                        DigitizeEditTool.MOVE_POINT -> if (state.selectedPlot == null) "আগে একটি প্লটে ট্যাপ করে নির্বাচন করুন" else "লাল কোণা টেনে সরান (জুম লুপসহ)"
+                        DigitizeEditTool.ADD_POINT -> "যে বাহুতে নতুন কোণা যোগ করতে চান ট্যাপ করুন"
+                        DigitizeEditTool.DELETE_POINT -> "মুছে ফেলার জন্য নির্দিষ্ট লাল কোণায় ট্যাপ করুন"
+                        DigitizeEditTool.MULTI_SELECT -> "একাধিক প্লটে ট্যাপ করে একসাথে বাছাই করুন"
+                        DigitizeEditTool.SELECT -> null
+                    }
+                } else null
+                if (toolHint != null && state.errorMessage == null && state.statusMessage == null) {
+                    Surface(
+                        color = SurveyNavy.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, MapGreenBorder.copy(alpha = 0.6f)),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp, start = 14.dp, end = 14.dp),
+                    ) {
+                        Text(
+                            text = toolHint,
+                            color = PureWhite,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                        )
+                    }
+                }
 
                 // Live overlapping-tile scan progress card with Cancel button
                 if (state.isScanning) {
@@ -539,7 +538,7 @@ fun MapDigitizeScreen(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
-                        .clickable(onClick = openPickerWithBetaCheck)
+                        .clickable(onClick = openPicker)
                         .testTag("digitize_bottom_pick_map"),
                 ) {
                     Row(
@@ -561,32 +560,11 @@ fun MapDigitizeScreen(
                 when {
                     !hasSheet -> {
                         ToolbarChip(
-                            icon = Icons.Filled.History,
-                            label = "হিস্ট্রি (${toBengaliDigits(state.historyEntries.size)})",
-                            active = false,
-                            bg = MapBlueSoftBg,
-                            border = MapBlueBorder,
-                            contentColor = SurveyNavy,
-                            testTag = "digitize_bottom_history",
-                        ) { vm.setShowHistorySheet(true) }
-                        ToolbarChip(
-                            icon = Icons.Filled.Straighten,
-                            label = "স্কেল",
-                            active = false,
-                            testTag = "digitize_bottom_scale",
-                        ) { vm.setShowScaleSheet(true) }
-                        ToolbarChip(
                             icon = Icons.Filled.Palette,
-                            label = "রং সেটিং",
+                            label = "রং ও স্ক্যান সেটিং",
                             active = false,
                             testTag = "digitize_bottom_display",
                         ) { vm.setShowDisplaySheet(true) }
-                        ToolbarChip(
-                            icon = Icons.AutoMirrored.Filled.MenuBook,
-                            label = "নির্দেশিকা",
-                            active = false,
-                            testTag = "digitize_bottom_guide",
-                        ) { vm.setShowGuideSheet(true) }
                     }
                     state.activeEditMode -> {
                         ToolbarChip(Icons.Filled.TouchApp, "সিলেক্ট", state.activeEditTool == DigitizeEditTool.SELECT) { vm.setEditTool(DigitizeEditTool.SELECT) }
@@ -608,11 +586,11 @@ fun MapDigitizeScreen(
                             ) { vm.clearAllAnnotations() }
                         }
                         ToolbarChip(Icons.Filled.Straighten, "স্কেল দাগ", state.activeEditTool == DigitizeEditTool.SCALE_LINE) { vm.setEditTool(DigitizeEditTool.SCALE_LINE) }
-                        ToolbarChip(Icons.AutoMirrored.Filled.Undo, "Undo", false, enabled = state.canUndo) { vm.undo() }
-                        ToolbarChip(Icons.AutoMirrored.Filled.Redo, "Redo", false, enabled = state.canRedo) { vm.redo() }
+                        ToolbarChip(Icons.AutoMirrored.Filled.Undo, "আনডু", false, enabled = state.canUndo) { vm.undo() }
+                        ToolbarChip(Icons.AutoMirrored.Filled.Redo, "রিডু", false, enabled = state.canRedo) { vm.redo() }
                     }
                     else -> {
-                        ToolbarChip(Icons.Filled.FormatListNumbered, "Auto নম্বর", false) { vm.requestAutoNumberPlots() }
+                        ToolbarChip(Icons.Filled.FormatListNumbered, "অটো নম্বর", false) { vm.requestAutoNumberPlots() }
                         val qCount = state.reviewQueuePlots.size
                         ToolbarChip(
                             icon = Icons.Filled.WarningAmber,
@@ -627,17 +605,16 @@ fun MapDigitizeScreen(
                         ToolbarChip(Icons.Filled.GridOn, "শতক", state.display.showAreaDecimal) { vm.toggleAreaDecimal() }
                         ToolbarChip(Icons.Filled.Straighten, "বাহুর মাপ", state.display.showEdgeLengths) { vm.toggleEdgeLengths() }
                         ToolbarChip(Icons.Filled.Palette, "রং সেটিং", false) { vm.setShowDisplaySheet(true) }
-                        ToolbarChip(Icons.Filled.Straighten, "স্কেল", false) { vm.setShowScaleSheet(true) }
                         ToolbarChip(
                             icon = Icons.Filled.PictureAsPdf,
-                            label = "Print Studio",
+                            label = "প্রিন্ট স্টুডিও",
                             active = false,
                             bg = MapBlueSoftBg,
                             border = MapBlueBorder,
                             contentColor = SurveyNavy,
                         ) { vm.setShowPrintStudio(true) }
-                        if (state.canUndo) ToolbarChip(Icons.AutoMirrored.Filled.Undo, "Undo", false) { vm.undo() }
-                        if (state.canRedo) ToolbarChip(Icons.AutoMirrored.Filled.Redo, "Redo", false) { vm.redo() }
+                        ToolbarChip(Icons.AutoMirrored.Filled.Undo, "আনডু", false, enabled = state.canUndo) { vm.undo() }
+                        ToolbarChip(Icons.AutoMirrored.Filled.Redo, "রিডু", false, enabled = state.canRedo) { vm.redo() }
                     }
                 }
             }
@@ -647,10 +624,6 @@ fun MapDigitizeScreen(
     MapDigitizeOverlaysAndDialogs(
         state = state,
         vm = vm,
-        onAcceptBetaAndPick = { dontShowAgain ->
-            vm.acceptBetaNotice(dontShowAgain)
-            filePicker.launch(arrayOf("application/pdf", "image/*"))
-        },
         onOpenPlanning = onOpenPlanning,
     )
 }

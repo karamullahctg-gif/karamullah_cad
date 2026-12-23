@@ -405,7 +405,8 @@ internal fun DigitizeReviewDialog(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedButton(
                         enabled = safeIdx > 0,
@@ -414,14 +415,29 @@ internal fun DigitizeReviewDialog(
                             currentId = prev.id
                             onSelectPlot(prev)
                         },
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = null)
-                        Text("আগের")
+                        Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("আগের", fontSize = 12.sp)
+                    }
+                    TextButton(
+                        enabled = queue.size > 1,
+                        onClick = {
+                            val nextIdx = (safeIdx + 1) % queue.size
+                            val nextPlot = queue[nextIdx]
+                            currentId = nextPlot.id
+                            onSelectPlot(nextPlot)
+                        },
+                    ) {
+                        Text("পরে", fontSize = 12.sp, color = SurveyNavy, fontWeight = FontWeight.SemiBold)
                     }
                     Button(
+                        enabled = input.trim().isNotEmpty(),
                         onClick = {
+                            val trimmed = input.trim()
+                            if (trimmed.isEmpty()) return@Button
                             val remaining = queue.filter { it.id != current.id }
-                            onSaveAndNext(current.id, input)
+                            onSaveAndNext(current.id, trimmed)
                             val nextPlot = remaining.getOrNull(safeIdx.coerceAtMost(remaining.lastIndex))
                             if (nextPlot != null) {
                                 currentId = nextPlot.id
@@ -431,9 +447,10 @@ internal fun DigitizeReviewDialog(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
+                        modifier = Modifier.weight(1.1f),
                     ) {
-                        Text("বসান")
-                        Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = null)
+                        Text("বসান", fontSize = 12.sp)
+                        Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -495,7 +512,7 @@ internal fun DigitizeExportSheet(
             ) {
                 Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Print Studio-তে সাজান (হেডার/স্বাক্ষর/প্রিভিউ)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                Text("প্রিন্ট স্টুডিওতে সাজান (হেডার/স্বাক্ষর/প্রিভিউ)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
             }
             HorizontalDivider()
 

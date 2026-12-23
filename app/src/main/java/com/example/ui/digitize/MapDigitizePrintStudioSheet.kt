@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -104,7 +105,7 @@ internal fun MapDigitizePrintStudioSheet(
         }
     }
 
-    LaunchedEffect(activeTab, pageIndex, previewTrigger) {
+    LaunchedEffect(activeTab, pageIndex, previewTrigger, settings, plots.size) {
         if (activeTab != 1 || plots.isEmpty()) return@LaunchedEffect
         isRendering = true
         val rendered = withContext(Dispatchers.IO) {
@@ -137,7 +138,11 @@ internal fun MapDigitizePrintStudioSheet(
         }
         isRendering = false
         if (rendered != null) {
+            val oldBmp = previewBmp
             previewBmp = rendered.first
+            if (oldBmp != null && oldBmp !== rendered.first && !oldBmp.isRecycled) {
+                oldBmp.recycle()
+            }
             pageCount = rendered.second
             pageIndex = rendered.third
         }
@@ -151,7 +156,7 @@ internal fun MapDigitizePrintStudioSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Print Studio — কাস্টম PDF", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = SurveyNavy)
+            Text("প্রিন্ট স্টুডিও — কাস্টম PDF", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = SurveyNavy)
             TabRow(selectedTabIndex = activeTab, containerColor = Color.White) {
                 Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("সাজান") })
                 Tab(
@@ -165,7 +170,7 @@ internal fun MapDigitizePrintStudioSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp)
+                        .heightIn(min = 240.dp, max = 380.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -232,7 +237,7 @@ internal fun MapDigitizePrintStudioSheet(
                 }
             } else {
                 Column(
-                    modifier = Modifier.fillMaxWidth().height(340.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 380.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

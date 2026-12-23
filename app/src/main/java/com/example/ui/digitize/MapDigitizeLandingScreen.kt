@@ -32,13 +32,10 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -221,6 +218,15 @@ internal fun MapDigitizeEmptyCanvasOverlay(
                     Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(7.dp))
                     Text("PDF / ছবি নিন", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+
+                if (!isLoadingFile) {
+                    Text(
+                        text = "চূড়ান্ত হিসাবের আগে মূল স্ক্যানের সাথে মিলিয়ে নিন",
+                        fontSize = 11.sp,
+                        color = MutedText.copy(alpha = 0.85f),
+                        textAlign = TextAlign.Center,
+                    )
                 }
 
                 if (historyCount > 0) {
@@ -466,57 +472,4 @@ internal fun MapDigitizeHistorySheet(
             },
         )
     }
-}
-
-@Composable
-internal fun MapDigitizeBetaDialog(
-    onAcceptAndPick: (Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var checked by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = PureWhite,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.WarningAmber,
-                contentDescription = null,
-                tint = Color(0xFFD97706),
-            )
-        },
-        title = {
-            Text("পরীক্ষামূলক ফিচার (Beta)", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = SurveyNavy)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "পুরো মৌজা নকশার স্বয়ংক্রিয় ডিজিটালাইজেশন ছবির পরিচ্ছন্নতার ওপর নির্ভর করে। চূড়ান্ত হিসাব বা DXF ব্যবহারের আগে মূল স্ক্যানের সাথে মিলিয়ে অবশ্যই যাচাই করে নিন।",
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = BodyInk,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable { checked = !checked },
-                ) {
-                    Checkbox(
-                        checked = checked,
-                        onCheckedChange = { checked = it },
-                        colors = CheckboxDefaults.colors(checkedColor = SurveyNavy),
-                    )
-                    Text("আর দেখাবেন না", fontSize = 13.sp, color = BodyInk)
-                }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("বাতিল") } },
-        confirmButton = {
-            Button(
-                onClick = { onAcceptAndPick(checked) },
-                colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
-                modifier = Modifier.testTag("digitize_beta_confirm"),
-            ) {
-                Text("বুঝেছি, নকশা খুলুন")
-            }
-        },
-    )
 }

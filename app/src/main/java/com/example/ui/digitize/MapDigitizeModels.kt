@@ -13,11 +13,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-enum class DigitizeScreenMode {
-    LANDING,
-    WORKSPACE,
-}
-
 enum class DigitizeEditTool(val labelBn: String) {
     SELECT("সিলেক্ট"),
     MULTI_SELECT("একাধিক"),
@@ -250,7 +245,7 @@ data class DigitizePlot(
         return MeasuredPlot(
             id = "digitize_$id",
             label = "দাগ $displayNumber",
-            colorArgb = 0xFFFACC15.toInt(),
+            colorArgb = 0xFF0A2447.toInt(),
             points = geoPoints,
         )
     }
@@ -284,7 +279,6 @@ data class DigitizeExportFeedback(
 
 data class MapDigitizeUiState(
     val sessionId: String = UUID.randomUUID().toString(),
-    val screenMode: DigitizeScreenMode = DigitizeScreenMode.WORKSPACE,
     val historyEntries: List<DigitizeHistoryEntry> = emptyList(),
     val historySearchQuery: String = "",
     val showHistorySheet: Boolean = false,
@@ -325,8 +319,7 @@ data class MapDigitizeUiState(
     val display: DigitizeDisplaySettings = DigitizeDisplaySettings(),
     val showCompareSlider: Boolean = false,
     val compareSplitFraction: Float = 0.5f,
-    val hasAcceptedBetaNotice: Boolean = false,
-    val showBetaDialog: Boolean = false,
+    val hasUnsavedChanges: Boolean = false,
     val showScaleSheet: Boolean = false,
     val showDisplaySheet: Boolean = false,
     val showPlotDetailSheet: Boolean = false,

@@ -13,21 +13,9 @@ import java.io.File
 internal object MapDigitizeHistoryRepository {
 
     private const val PREFS_NAME = "map_digitize_prefs"
-    private const val KEY_BETA_DISMISSED = "beta_notice_dismissed"
     private const val KEY_PRINT_SETTINGS = "print_settings_json"
     private const val HISTORY_FILE = "digitize_history.json"
     private const val MAX_ENTRIES = 20
-
-    fun isBetaNoticeDismissed(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_BETA_DISMISSED, false)
-
-    fun setBetaNoticeDismissed(context: Context, dismissed: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_BETA_DISMISSED, dismissed)
-            .apply()
-    }
 
     fun loadPrintSettings(context: Context): DigitizePrintSettings {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

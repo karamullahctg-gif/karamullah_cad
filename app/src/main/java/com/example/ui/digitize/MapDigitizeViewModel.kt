@@ -36,7 +36,6 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         val savedPrint = MapDigitizeHistoryRepository.loadPrintSettings(ctx)
         _uiState.update {
             it.copy(
-                hasAcceptedBetaNotice = MapDigitizeHistoryRepository.isBetaNoticeDismissed(ctx),
                 historyEntries = MapDigitizeHistoryRepository.loadEntries(ctx),
                 printSettings = savedPrint,
                 exportPaper = savedPrint.paper,
@@ -45,22 +44,11 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun acceptBetaNotice(dontShowAgain: Boolean) {
-        if (dontShowAgain) {
-            MapDigitizeHistoryRepository.setBetaNoticeDismissed(getApplication(), true)
-        }
-        _uiState.update {
-            it.copy(
-                hasAcceptedBetaNotice = dontShowAgain || it.hasAcceptedBetaNotice,
-                showBetaDialog = false,
-            )
-        }
-    }
-
     fun saveCurrentSession(showToast: Boolean = true) {
         val st = _uiState.value
         if (st.cachedSourcePath.isBlank() || st.plots.isEmpty()) return
         val entry = MapDigitizeSessionHelper.buildHistoryEntry(st)
+        _uiState.update { it.copy(hasUnsavedChanges = false) }
         viewModelScope.launch(Dispatchers.IO) {
             val updated = MapDigitizeHistoryRepository.saveEntry(getApplication(), entry)
             _uiState.update {
@@ -69,6 +57,14 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                     statusMessage = if (showToast) "সেশনটি অফলাইনে সংরক্ষণ হয়েছে" else it.statusMessage,
                 )
             }
+        }
+    }
+
+    /** Persists dirty edits silently (e.g., before leaving screen or switching PDF page). */
+    fun flushUnsavedSession() {
+        val st = _uiState.value
+        if (st.hasUnsavedChanges && st.cachedSourcePath.isNotBlank() && st.plots.isNotEmpty()) {
+            saveCurrentSession(showToast = false)
         }
     }
 
@@ -111,31 +107,6 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun dismissBetaDialog() {
-        _uiState.update { it.copy(showBetaDialog = false) }
-    }
-
-    fun showBetaDialog() {
-        _uiState.update { it.copy(showBetaDialog = true) }
-    }
-
-    fun backToLanding() {
-        cancelScan()
-        _uiState.update {
-            it.copy(
-                screenMode = DigitizeScreenMode.LANDING,
-                activeEditMode = false,
-                showCompareSlider = false,
-            )
-        }
-    }
-
-    fun returnToWorkspace() {
-        if (_uiState.value.sourceBitmap != null) {
-            _uiState.update { it.copy(screenMode = DigitizeScreenMode.WORKSPACE) }
-        }
-    }
-
     fun clearTransientMessages() {
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
     }
@@ -145,6 +116,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun loadFromUri(uri: Uri) {
+        flushUnsavedSession()
         cancelScan()
         viewModelScope.launch {
             _uiState.update {
@@ -152,7 +124,6 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                     isLoadingFile = true,
                     errorMessage = null,
                     statusMessage = null,
-                    showBetaDialog = false,
                 )
             }
             try {
@@ -176,6 +147,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         if (!st.isPdfFile || st.cachedSourcePath.isBlank()) return
         val safeIdx = pageIndex.coerceIn(0, (st.pdfPageCount - 1).coerceAtLeast(0))
         if (safeIdx == st.pdfPageIndex) return
+        flushUnsavedSession()
         cancelScan()
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingFile = true, errorMessage = null) }
@@ -213,7 +185,6 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update {
             it.copy(
                 sessionId = java.util.UUID.randomUUID().toString(),
-                screenMode = DigitizeScreenMode.WORKSPACE,
                 fileName = loaded.displayName,
                 cachedSourcePath = loaded.cachedFilePath,
                 sourceMimeType = loaded.mimeType,
@@ -240,6 +211,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 annotations = emptyList(),
                 pendingAnnotationStart = null,
                 pendingTextPoint = null,
+                hasUnsavedChanges = false,
                 canUndo = false,
                 canRedo = false,
                 showHistorySheet = false,
@@ -344,6 +316,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 pxPerFoot = newPxPerFoot,
                 showScaleSheet = false,
                 scaleBannerDismissed = true,
+                hasUnsavedChanges = true,
                 statusMessage = "স্কেল সেট হয়েছে: ১ : ${toBengaliDigits(rf)}",
             )
         }
@@ -375,6 +348,8 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 pxPerFoot = newPxPerFoot,
                 rfDenominator = estRf,
                 scalePreset = DigitizeScalePreset.CUSTOM,
+                scaleBannerDismissed = true,
+                hasUnsavedChanges = true,
                 scaleLinePoints = emptyList(),
                 pendingScaleLinePx = null,
                 activeEditTool = DigitizeEditTool.SELECT,
@@ -416,6 +391,8 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 activeEditMode = next,
                 activeEditTool = DigitizeEditTool.SELECT,
                 multiSelectedIds = if (next) it.multiSelectedIds else emptySet(),
+                pendingAnnotationStart = null,
+                pendingTextPoint = null,
                 scaleLinePoints = emptyList(),
                 pendingScaleLinePx = null,
                 showCompareSlider = false,
@@ -464,7 +441,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun handleCanvasTap(imgX: Float, imgY: Float) {
+    fun handleCanvasTap(imgX: Float, imgY: Float, hitRadiusImgPx: Float = 28f) {
         val st = _uiState.value
         val tap = PointFData(imgX, imgY)
 
@@ -498,6 +475,18 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
             }
             val vIdx = MapDigitizeGeometryHelper.nearestVertexIdx(sel, tap)
             if (vIdx >= 0) {
+                val pt = sel.points[vIdx]
+                val dist = hypot(pt.x - tap.x, pt.y - tap.y)
+                if (dist > hitRadiusImgPx.coerceAtLeast(8f)) {
+                    // Allow selecting a different plot instead of deleting a distant corner by mistake
+                    val hitOther = MapDigitizeGeometryHelper.findPlotAt(st.plots, imgX, imgY)
+                    if (hitOther != null && hitOther.id != sel.id) {
+                        _uiState.update { it.copy(selectedPlotId = hitOther.id, statusMessage = "দাগ ${hitOther.displayNumber} নির্বাচিত হয়েছে — মোছার জন্য কোণায় ট্যাপ করুন") }
+                    } else {
+                        _uiState.update { it.copy(statusMessage = "মুছে ফেলার জন্য নির্দিষ্ট কোণার (লাল বিন্দু) ওপর ট্যাপ করুন") }
+                    }
+                    return
+                }
                 pushUndo()
                 val updatedPts = sel.points.toMutableList().apply { removeAt(vIdx) }
                 replacePlot(sel.copy(points = updatedPts))
@@ -719,12 +708,12 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         undoStack.addLast(DigitizeSnapshot(cur.plots, cur.selectedPlotId, cur.annotations))
         if (undoStack.size > 25) undoStack.removeFirst()
         redoStack.clear()
-        _uiState.update { it.copy(canUndo = true, canRedo = false) }
+        _uiState.update { it.copy(canUndo = true, canRedo = false, hasUnsavedChanges = true) }
     }
 
     private fun replacePlot(updatedPlot: DigitizePlot) {
         _uiState.update { st ->
-            st.copy(plots = st.plots.map { if (it.id == updatedPlot.id) updatedPlot else it })
+            st.copy(plots = st.plots.map { if (it.id == updatedPlot.id) updatedPlot else it }, hasUnsavedChanges = true)
         }
     }
 
@@ -740,12 +729,16 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(printSettings = s, exportPaper = s.paper, exportIncludeArea = s.showAreaLabel)
         }
     }
-    fun setExportPaper(paper: DigitizePagePaper) = _uiState.update {
-        it.copy(exportPaper = paper, printSettings = it.printSettings.copy(paper = paper))
+    fun setExportPaper(paper: DigitizePagePaper) {
+        val nextSettings = _uiState.value.printSettings.copy(paper = paper)
+        MapDigitizeHistoryRepository.savePrintSettings(getApplication(), nextSettings)
+        _uiState.update { it.copy(exportPaper = paper, printSettings = nextSettings) }
     }
     fun setExportScope(scope: DigitizeExportScope) = _uiState.update { it.copy(exportScope = scope) }
-    fun setExportIncludeArea(include: Boolean) = _uiState.update {
-        it.copy(exportIncludeArea = include, printSettings = it.printSettings.copy(showAreaLabel = include))
+    fun setExportIncludeArea(include: Boolean) {
+        val nextSettings = _uiState.value.printSettings.copy(showAreaLabel = include)
+        MapDigitizeHistoryRepository.savePrintSettings(getApplication(), nextSettings)
+        _uiState.update { it.copy(exportIncludeArea = include, printSettings = nextSettings) }
     }
 
     fun exportSelectedOrAll(

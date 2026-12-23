@@ -55,7 +55,6 @@ import com.example.ui.theme.SurveyNavy
 internal fun MapDigitizeOverlaysAndDialogs(
     state: MapDigitizeUiState,
     vm: MapDigitizeViewModel,
-    onAcceptBetaAndPick: (Boolean) -> Unit,
     onOpenPlanning: (MeasuredPlot) -> Unit,
 ) {
     val context = LocalContext.current
@@ -69,14 +68,6 @@ internal fun MapDigitizeOverlaysAndDialogs(
             onOpenHistory = vm::openHistoryEntry,
             onDeleteHistory = vm::deleteHistoryEntry,
             onDismiss = { vm.setShowHistorySheet(false) },
-        )
-    }
-
-    // Beta Notice Dialog
-    if (state.showBetaDialog) {
-        MapDigitizeBetaDialog(
-            onAcceptAndPick = onAcceptBetaAndPick,
-            onDismiss = vm::dismissBetaDialog,
         )
     }
 

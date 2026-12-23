@@ -62,23 +62,22 @@ internal object MapDigitizePdfHelper {
         c1.drawColor(Color.WHITE)
         c1.drawRect(margin, margin, paper.widthPt - margin, paper.heightPt - margin, borderPaint)
 
+        val headerMaxW = paper.widthPt - (margin + 12f) * 2f
         val org = printSettings.organizationName.ifBlank { "ডিজিটাল সার্ভে ও ল্যান্ড কনসালটেন্সি" }
         val title = printSettings.reportTitle.ifBlank { "ডিজিটালাইজড মৌজা নকশা — ${fileName.substringBeforeLast('.')}" }
-        c1.drawText(org, margin + 12f, margin + 17f, orgPaint)
-        c1.drawText(title, margin + 12f, margin + 31f, titlePaint)
+        c1.drawText(ellipsizeToWidth(org, orgPaint, headerMaxW), margin + 12f, margin + 17f, orgPaint)
+        c1.drawText(ellipsizeToWidth(title, titlePaint, headerMaxW), margin + 12f, margin + 31f, titlePaint)
         var metaY = margin + 42f
         if (hasMeta) {
             val metaParts = listOfNotNull(
                 printSettings.mouzaJlKhatian.takeIf { it.isNotBlank() },
                 printSettings.upazilaDistrict.takeIf { it.isNotBlank() },
             ).joinToString("  •  ")
-            c1.drawText(metaParts, margin + 12f, metaY, subPaint)
+            c1.drawText(ellipsizeToWidth(metaParts, subPaint, headerMaxW), margin + 12f, metaY, subPaint)
             metaY += 12f
         }
-        c1.drawText(
-            "প্লট: ${toBengaliDigits(plots.size)}টি  •  মোট: ${MapDigitizeFormatter.formatDecimal(totalDec)} শতক (${MapDigitizeFormatter.formatAcre(totalAcre)} একর)  •  স্কেল: $scaleLabelBn",
-            margin + 12f, metaY, subPaint,
-        )
+        val summaryLine = "প্লট: ${toBengaliDigits(plots.size)}টি  •  মোট: ${MapDigitizeFormatter.formatDecimal(totalDec)} শতক (${MapDigitizeFormatter.formatAcre(totalAcre)} একর)  •  স্কেল: $scaleLabelBn"
+        c1.drawText(ellipsizeToWidth(summaryLine, subPaint, headerMaxW), margin + 12f, metaY, subPaint)
         c1.drawLine(margin, margin + headerH, paper.widthPt - margin, margin + headerH, borderPaint)
 
         val footerReserve = if (printSettings.showSignatures) 66f else 36f
@@ -238,7 +237,8 @@ internal object MapDigitizePdfHelper {
                 val c = page.canvas
                 c.drawColor(Color.WHITE)
                 c.drawRect(margin, margin, paper.widthPt - margin, paper.heightPt - margin, borderPaint)
-                c.drawText("প্লট সারণি ও জমির হিসাব (পৃষ্ঠা ${toBengaliDigits(pNum)}) — $org", margin + 12f, margin + 22f, orgPaint)
+                val pageHeader = "প্লট সারণি ও জমির হিসাব (পৃষ্ঠা ${toBengaliDigits(pNum)}) — $org"
+                c.drawText(ellipsizeToWidth(pageHeader, orgPaint, headerMaxW), margin + 12f, margin + 22f, orgPaint)
                 c.drawLine(margin, margin + headerH, paper.widthPt - margin, margin + headerH, borderPaint)
 
                 val tL = margin + 14f
@@ -270,7 +270,10 @@ internal object MapDigitizePdfHelper {
                         MapDigitizeFormatter.formatSqFt(plot.areaSqFeet(feetPerPx)),
                         MapDigitizeFormatter.formatFeet(plot.perimeterFeet(feetPerPx)),
                     )
-                    vals.forEachIndexed { ci, v -> c.drawText(v, tL + cols[ci] * tW + 6f, y + 13f, cellTxt) }
+                    vals.forEachIndexed { ci, v ->
+                        val colW = (cols[ci + 1] - cols[ci]) * tW - 10f
+                        c.drawText(ellipsizeToWidth(v, cellTxt, colW), tL + cols[ci] * tW + 6f, y + 13f, cellTxt)
+                    }
                     c.drawLine(tL, y + rowH, tL + tW, y + rowH, linePaint)
                     y += rowH
                 }
@@ -328,5 +331,14 @@ internal object MapDigitizePdfHelper {
         c.drawRect(x + barPt * 0.5f, y - 5f, x + barPt, y, stroke)
         c.drawText("০", x, y + 8.5f, txt)
         c.drawText("${toBengaliDigits(barFt)} ফুট", x + barPt, y + 8.5f, txtRight)
+    }
+
+    private fun ellipsizeToWidth(text: String, paint: Paint, maxWidth: Float): String {
+        if (maxWidth <= 4f || paint.measureText(text) <= maxWidth) return text
+        var end = text.length
+        while (end > 1 && paint.measureText(text.substring(0, end) + "…") > maxWidth) {
+            end--
+        }
+        return text.substring(0, end) + "…"
     }
 }

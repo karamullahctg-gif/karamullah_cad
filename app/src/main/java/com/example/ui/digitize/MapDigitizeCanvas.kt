@@ -71,7 +71,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun MapDigitizeCanvas(
     state: MapDigitizeUiState,
-    onTapImage: (Float, Float) -> Unit,
+    onTapImage: (Float, Float, Float) -> Unit,
     onBeginVertexDrag: () -> Unit,
     onMoveVertex: (String, Int, Float, Float) -> Unit,
     onCompareSplitChange: (Float) -> Unit,
@@ -185,11 +185,11 @@ internal fun MapDigitizeCanvas(
                                 activeLoupeScreen = startPos
                                 val pt = selPlot.points[bestIdx]
                                 activeLoupeImage = Offset(pt.x, pt.y)
-                                latestBeginDrag()
                             }
                         }
 
                         var maxPointers = 1
+                        var dragUndoPushed = false
                         while (true) {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
@@ -199,6 +199,10 @@ internal fun MapDigitizeCanvas(
                             if (isDraggingVertex && pressed.size == 1 && activeDragPlotId != null && activeDragVertexIdx >= 0) {
                                 val p = pressed.first()
                                 if (p.positionChanged()) {
+                                    if (!dragUndoPushed) {
+                                        dragUndoPushed = true
+                                        latestBeginDrag()
+                                    }
                                     moved = true
                                     val ix = ((p.position.x - offsetX) / scale).coerceIn(0f, (bmp.width - 1).toFloat())
                                     val iy = ((p.position.y - offsetY) / scale).coerceIn(0f, (bmp.height - 1).toFloat())
@@ -253,7 +257,7 @@ internal fun MapDigitizeCanvas(
                             val ix = (startPos.x - offsetX) / scale
                             val iy = (startPos.y - offsetY) / scale
                             if (ix in 0f..bmp.width.toFloat() && iy in 0f..bmp.height.toFloat()) {
-                                latestOnTap(ix, iy)
+                                latestOnTap(ix, iy, hitRadiusPx / scale.coerceAtLeast(0.01f))
                             }
                         }
                     }
@@ -343,13 +347,18 @@ internal fun MapDigitizeCanvas(
             )
         }
 
-        // Fit Screen + Zoom % pill button
+        // Fit Screen + Zoom % pill button (adapts to light/dark canvas theme)
         if (bmp != null && !state.isScanning) {
             val zoomPct = ((scale / fitScale.coerceAtLeast(0.01f)) * 100f).roundToInt()
+            val pillBg = if (theme.isDark) Color(0xE60F172A) else Color(0xF5FFFFFF)
+            val pillBorder = if (theme.isDark) Color(0x66FACC15) else Color(0xFFCBD5E1)
+            val pillFg = if (theme.isDark) Color.White else Color(0xFF0A2447)
+            val pillIconTint = if (theme.isDark) Color(0xFFFACC15) else Color(0xFF0A2447)
             Surface(
-                color = Color(0xE60F172A),
+                color = pillBg,
                 shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, Color(0x66FACC15)),
+                shadowElevation = 3.dp,
+                border = BorderStroke(1.dp, pillBorder),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 12.dp, bottom = 12.dp)
@@ -372,12 +381,12 @@ internal fun MapDigitizeCanvas(
                     Icon(
                         imageVector = Icons.Filled.FitScreen,
                         contentDescription = "পুরো নকশা স্ক্রিনে আনুন",
-                        tint = Color(0xFFFACC15),
+                        tint = pillIconTint,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
                         text = " ${toBengaliDigits(zoomPct)}%",
-                        color = Color.White,
+                        color = pillFg,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -513,26 +522,40 @@ private fun DrawScope.drawDigitizedContent(
             }
         }
 
-        // Plot number + শতক + red "?" indicator
+        // Plot number + শতক + red "?" indicator (with subtle halo when overlaid on raw scan)
         if ((state.display.showPlotNumbers || state.display.showAreaDecimal) && (isSel || maxDim >= 26.dp.toPx())) {
             val cen = plot.centroid()
             val cx = cen.x * scale + offsetX
             val cy = cen.y * scale + offsetY
-            labelPaint.color = if (plot.needsReview) 0xFFFCA5A5.toInt() else theme.textArgb.toInt()
+            val nc = drawContext.canvas.nativeCanvas
+            val needHalo = state.display.showRawScan
+            val haloColor = if (theme.isDark) 0xCC0B1120.toInt() else 0xEEFFFFFF.toInt()
             if (state.display.showPlotNumbers) {
                 val txt = if (plot.needsReview) "${plot.displayNumber}?" else plot.displayNumber
                 labelPaint.textSize = (maxDim * 0.16f).coerceIn(8.dp.toPx(), 13.dp.toPx()) * textFactor
-                drawContext.canvas.nativeCanvas.drawText(txt, cx, cy, labelPaint)
+                if (needHalo) {
+                    labelPaint.style = Paint.Style.STROKE
+                    labelPaint.strokeWidth = 3.2.dp.toPx()
+                    labelPaint.color = haloColor
+                    nc.drawText(txt, cx, cy, labelPaint)
+                    labelPaint.style = Paint.Style.FILL
+                }
+                labelPaint.color = if (plot.needsReview) 0xFFDC2626.toInt() else theme.textArgb.toInt()
+                nc.drawText(txt, cx, cy, labelPaint)
             }
             if (state.display.showAreaDecimal && (isSel || maxDim >= 52.dp.toPx())) {
+                val areaTxt = "${MapDigitizeFormatter.formatDecimal(plot.areaDecimal(fpp))} শ."
+                val ay = cy + 11.dp.toPx() * textFactor
                 labelPaint.textSize = 8.5.dp.toPx() * textFactor
+                if (needHalo) {
+                    labelPaint.style = Paint.Style.STROKE
+                    labelPaint.strokeWidth = 2.8.dp.toPx()
+                    labelPaint.color = haloColor
+                    nc.drawText(areaTxt, cx, ay, labelPaint)
+                    labelPaint.style = Paint.Style.FILL
+                }
                 labelPaint.color = if (theme.isDark) 0xFFCBD5E1.toInt() else 0xFF334155.toInt()
-                drawContext.canvas.nativeCanvas.drawText(
-                    "${MapDigitizeFormatter.formatDecimal(plot.areaDecimal(fpp))} শ.",
-                    cx,
-                    cy + 11.dp.toPx() * textFactor,
-                    labelPaint,
-                )
+                nc.drawText(areaTxt, cx, ay, labelPaint)
             }
         }
     }
@@ -637,7 +660,10 @@ private fun DrawScope.drawEditLoupe(
         addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
     }
 
-    drawCircle(Color.Black.copy(alpha = 0.4f), radius + 3.dp.toPx(), center + Offset(0f, 3.dp.toPx()))
+    val isDark = state.display.theme.isDark
+    val ringColor = if (isDark) Color(0xFFFACC15) else Color(0xFF0A2447)
+    val lineColor = if (isDark) Color(0xFFFACC15) else Color(0xFFDC2626)
+    drawCircle(Color.Black.copy(alpha = 0.35f), radius + 3.dp.toPx(), center + Offset(0f, 3.dp.toPx()))
     clipPath(circlePath) {
         drawRect(Color.White, Offset(center.x - radius, center.y - radius), Size(radius * 2f, radius * 2f))
         val dx = (center.x - imgPos.x * zoom).roundToInt()
@@ -659,11 +685,11 @@ private fun DrawScope.drawEditLoupe(
                 }
                 close()
             }
-            drawPath(path, Color(0xFFFACC15), style = Stroke(2.2.dp.toPx()))
+            drawPath(path, lineColor, style = Stroke(2.2.dp.toPx()))
         }
-        drawLine(Color(0xFF22C55E), Offset(center.x - 16.dp.toPx(), center.y), Offset(center.x + 16.dp.toPx(), center.y), 1.6.dp.toPx())
-        drawLine(Color(0xFF22C55E), Offset(center.x, center.y - 16.dp.toPx()), Offset(center.x, center.y + 16.dp.toPx()), 1.6.dp.toPx())
-        drawCircle(Color(0xFF22C55E), 5.dp.toPx(), center, style = Stroke(1.8.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f))))
+        drawLine(Color(0xFF008F63), Offset(center.x - 16.dp.toPx(), center.y), Offset(center.x + 16.dp.toPx(), center.y), 1.6.dp.toPx())
+        drawLine(Color(0xFF008F63), Offset(center.x, center.y - 16.dp.toPx()), Offset(center.x, center.y + 16.dp.toPx()), 1.6.dp.toPx())
+        drawCircle(Color(0xFF008F63), 5.dp.toPx(), center, style = Stroke(1.8.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f))))
     }
-    drawCircle(Color(0xFFFACC15), radius, center, style = Stroke(2.8.dp.toPx()))
+    drawCircle(ringColor, radius, center, style = Stroke(2.8.dp.toPx()))
 }

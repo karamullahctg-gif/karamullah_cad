@@ -99,7 +99,7 @@ internal object MapDigitizeExportHelper {
                 String.format(
                     Locale.US,
                     "0\nTEXT\n8\nLABELS\n10\n%.3f\n20\n%.3f\n30\n0.0\n40\n%.2f\n1\n%s\n72\n1\n11\n%.3f\n21\n%.3f\n31\n0.0",
-                    cxFt, cyFt, heightFt, labelText.replace('\n', ' '), cxFt, cyFt,
+                    cxFt, cyFt, heightFt, encodeDxfText(labelText), cxFt, cyFt,
                 )
             )
         }
@@ -121,7 +121,7 @@ internal object MapDigitizeExportHelper {
                     )
                 }
                 DigitizeAnnotationType.TEXT -> {
-                    val txt = toAsciiDigits(a.text).replace('\n', ' ')
+                    val txt = encodeDxfText(toAsciiDigits(a.text))
                     sb.appendLine(
                         String.format(Locale.US, "0\nTEXT\n8\nANNOTATIONS\n10\n%.3f\n20\n%.3f\n30\n0.0\n40\n6.0\n1\n%s", x1, y1, txt)
                     )
@@ -409,6 +409,17 @@ internal object MapDigitizeExportHelper {
     private fun toAsciiDigits(text: String): String = buildString(text.length) {
         for (ch in text) {
             append(if (ch in '০'..'৯') ('0' + (ch - '০')) else ch)
+        }
+    }
+
+    /** Encodes non-ASCII Unicode characters (e.g. Bengali notes) as CAD-safe \U+XXXX escapes. */
+    private fun encodeDxfText(text: String): String = buildString(text.length * 2) {
+        for (ch in text) {
+            when {
+                ch == '\n' || ch == '\r' -> append(' ')
+                ch.code in 0x20..0x7E -> append(ch)
+                else -> append(String.format(Locale.US, "\\U+%04X", ch.code))
+            }
         }
     }
 
