@@ -72,6 +72,12 @@ enum class GuideTool(
         accentColor = MapPurple,
         icon = Icons.Filled.AutoFixHigh,
     ),
+    MAP_DIGITIZE(
+        labelBn = "নকশা ডিজিটালাইজড",
+        subtitleBn = "হাতে আঁকা ছাড়াই পুরো মৌজা নকশাকে CAD ভেক্টর, দাগ নম্বর, PDF সারণি ও DXF ফাইলে রূপান্তরের নিয়ম।",
+        accentColor = SurveyNavy,
+        icon = Icons.Filled.Layers,
+    ),
 }
 
 data class GuideTaskTopic(
@@ -91,6 +97,7 @@ fun guideTopicsFor(tool: GuideTool): List<GuideTaskTopic> = when (tool) {
     GuideTool.MAP_NOKSHA -> mapNokshaGuideTopics
     GuideTool.PLOT_PLANNING -> plotPlanningGuideTopics
     GuideTool.AUTO_DAG -> autoDagGuideTopics
+    GuideTool.MAP_DIGITIZE -> mapDigitizeGuideTopics
 }
 
 private val pantographGuideTopics = listOf(
@@ -487,6 +494,51 @@ private val autoDagGuideTopics = listOf(
             "উপরের থ্রি-ডট মেনু (⋮) বা নিচের ‘রিপোর্ট’ শিট থেকে ‘উচ্চ রেজুলেশন PDF তৈরি ও শেয়ার’ করুন—সব বাহু ও কর্ণসহ স্বয়ংক্রিয়ভাবে একাধিক পৃষ্ঠায় রিপোর্ট হবে।",
             "এক্সেল বা গুগল শিটে হিসাব নিতে ‘CSV / এক্সেল রিপোর্ট শেয়ার’ ব্যবহার করুন।",
             "কাজ শেষে ‘হিস্ট্রিতে সংরক্ষণ’ চাপলে মৌজা, মালিকের নাম ও বর্তমান PDF পৃষ্ঠাসহ সংরক্ষিত থাকবে।",
+        ),
+    ),
+)
+
+private val mapDigitizeGuideTopics = listOf(
+    GuideTaskTopic(
+        id = "digitize_scan",
+        title = "১. পুরো নকশা স্বয়ংক্রিয় ডিজিটালাইজেশন",
+        whenToUse = "একটি PDF, JPG, PNG বা TIFF মৌজা নকশার সব দাগ একসাথে ভেক্টর বানাতে চাইলে।",
+        icon = Icons.Filled.UploadFile,
+        accentColor = SurveyNavy,
+        softBg = MapBlueSoftBg,
+        borderColor = MapBlueBorder,
+        steps = listOf(
+            "হোম পেজের ৫নং ‘নকশা ডিজিটালাইজড’ কার্ড খুলে ফোন থেকে মৌজা নকশা নির্বাচন করুন।",
+            "ওভারল্যাপিং স্মার্ট টাইল স্ক্যান চালু হয়ে পুরো নকশার সব বন্ধ প্লট হলুদ CAD লাইনে রূপান্তর হবে।",
+            "দাগ অস্পষ্ট হলে ‘রং সেটিং’ থেকে থ্রেশহোল্ড বা ভাঙা আইল জোড়ার শক্তি বাড়িয়ে আবার স্ক্যান করুন।",
+        ),
+    ),
+    GuideTaskTopic(
+        id = "digitize_scale_review",
+        title = "২. স্কেল মেলানো, Auto নম্বর ও ‘দেখে নিন’ রিভিউ",
+        whenToUse = "আসল শতক/একর হিসাব নিশ্চিত করতে ও হাতে লেখা দাগ নম্বর বসাতে।",
+        icon = Icons.Filled.Straighten,
+        accentColor = MapGreen,
+        softBg = MapGreenSoftBg,
+        borderColor = MapGreenBorder,
+        steps = listOf(
+            "উপরের স্কেল ব্যানার থেকে ১৬\"/৩২\"/৪৮\" বা মিটার স্কেল নিন, অথবা ‘স্কেল দাগ’ দিয়ে ২ প্রান্ত মেপে ক্যালিব্রেট করুন (লিংক/ফুট/মিটার)।",
+            "‘দেখে নিন’ বাটনে চাপলে সন্দেহজনক প্লটের মূল নকশার জুম ক্রপ ছবি দেখাবে—দেখে সঠিক দাগ নম্বর বসান।",
+            "‘আগে-পরে’ স্লাইডার ও ‘মূল স্ক্যান’ টগল করে আসল ছবির সাথে ডিজিটাল লাইন মিলিয়ে নিন।",
+        ),
+    ),
+    GuideTaskTopic(
+        id = "digitize_edit_export",
+        title = "৩. Edit মোড, সেভ ও DXF / PDF এক্সপোর্ট",
+        whenToUse = "কোণা সূক্ষ্মভাবে সরাতে, অফলাইনে সেভ রাখতে ও AutoCAD/প্রিন্ট ফাইল নিতে।",
+        icon = Icons.Filled.PictureAsPdf,
+        accentColor = MapOrange,
+        softBg = MapOrangeSoftBg,
+        borderColor = MapOrangeBorder,
+        steps = listOf(
+            "উপরের ‘Edit’ বাটনে গিয়ে ম্যাগনিফায়ার লুপসহ পয়েন্ট সরানো, যোগ/মোছা ও একাধিক দাগ সিলেক্ট করুন।",
+            "উপরের সেভ আইকন দিয়ে সেশন অফলাইনে সংরক্ষণ করুন যাতে পরে আবার খোলা যায়।",
+            "‘এক্সপোর্ট’ থেকে DXF (AutoCAD ASCII), SVG, PNG, CSV অথবা প্লট সারণি ও উত্তর দিকসহ A4/A3 PDF ডাউনলোড ও শেয়ার করুন।",
         ),
     ),
 )

@@ -86,6 +86,7 @@ fun HomeDashboardScreen(
     onOpenMapNoksha: () -> Unit,
     onOpenPlotPlanning: () -> Unit,
     onOpenAutoDag: () -> Unit = {},
+    onOpenMapDigitize: () -> Unit = {},
     onOpenSurveyTool: (SurveyToolId) -> Unit = {},
 ) {
     var visible by remember { mutableStateOf(false) }
@@ -142,7 +143,7 @@ fun HomeDashboardScreen(
                         border = BorderStroke(1.dp, InfoBannerBorder),
                     ) {
                         Text(
-                            text = "৪টি স্বতন্ত্র টুল",
+                            text = "৫টি স্বতন্ত্র টুল",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp,
@@ -166,6 +167,7 @@ fun HomeDashboardScreen(
                         onOpenMapNoksha = onOpenMapNoksha,
                         onOpenAutoDag = onOpenAutoDag,
                         onOpenPlotPlanning = onOpenPlotPlanning,
+                        onOpenMapDigitize = onOpenMapDigitize,
                     )
                 }
 
@@ -208,7 +210,7 @@ fun HomeDashboardScreen(
                                     color = BodyInk,
                                 )
                                 Text(
-                                    text = "দুটি মৌজা নকশা (CS/RS ও BS) মেলাতে ‘প্যান্টাগ্রাফ’, স্যাটেলাইট ম্যাপের ওপর নকশা বসিয়ে দাগ মাপতে ‘গুগল ম্যাপে নকশা’, স্ক্যান নকশায় এক ট্যাপে দাগ শনাক্ত করতে ‘নকশায় অটো দাগ’, এবং জমির অটো ভাগবণ্টন, রাস্তা তৈরি ও PDF রিপোর্টের জন্য ‘প্লট প্ল্যানিং’ স্টুডিও ব্যবহার করুন।",
+                                    text = "দুটি মৌজা নকশা (CS/RS ও BS) মেলাতে ‘প্যান্টাগ্রাফ’, স্যাটেলাইট ম্যাপের ওপর নকশা বসিয়ে দাগ মাপতে ‘গুগল ম্যাপে নকশা’, স্ক্যান নকশায় এক ট্যাপে দাগ শনাক্ত করতে ‘নকশায় অটো দাগ’, জমির অটো ভাগবণ্টনের জন্য ‘প্লট প্ল্যানিং’, এবং হাতে আঁকা ছাড়াই পুরো মৌজা নকশা ভেক্টর CAD/DXF বানাতে ‘নকশা ডিজিটালাইজড’ ব্যবহার করুন।",
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontSize = 12.5.sp,
                                         lineHeight = 18.sp,

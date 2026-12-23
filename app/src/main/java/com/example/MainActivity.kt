@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import com.example.ui.PantographScreen
 import com.example.ui.autodag.AutoDagScreen
+import com.example.ui.digitize.MapDigitizeScreen
 import com.example.ui.hub.HomeDashboardScreen
 import com.example.ui.mapnoksha.MapNokshaScreen
 import com.example.ui.mapnoksha.MeasuredPlot
@@ -34,6 +35,7 @@ private enum class AppDestination {
     MAP_NOKSHA,
     PLOT_PLANNING,
     AUTO_DAG,
+    MAP_DIGITIZE,
     SURVEY_TOOL,
 }
 
@@ -66,6 +68,7 @@ class MainActivity : ComponentActivity() {
                                 currentDestination = AppDestination.PLOT_PLANNING
                             },
                             onOpenAutoDag = { currentDestination = AppDestination.AUTO_DAG },
+                            onOpenMapDigitize = { currentDestination = AppDestination.MAP_DIGITIZE },
                             onOpenSurveyTool = { tool ->
                                 activeSurveyToolId = tool.id
                                 currentDestination = AppDestination.SURVEY_TOOL
@@ -92,6 +95,14 @@ class MainActivity : ComponentActivity() {
                             onOpenPlanning = { plot ->
                                 pendingPlanningPlot = plot
                                 planningReturnTo = AppDestination.AUTO_DAG
+                                currentDestination = AppDestination.PLOT_PLANNING
+                            },
+                        )
+                        AppDestination.MAP_DIGITIZE -> MapDigitizeScreen(
+                            onBackToHub = { currentDestination = AppDestination.HUB },
+                            onOpenPlanning = { plot ->
+                                pendingPlanningPlot = plot
+                                planningReturnTo = AppDestination.MAP_DIGITIZE
                                 currentDestination = AppDestination.PLOT_PLANNING
                             },
                         )

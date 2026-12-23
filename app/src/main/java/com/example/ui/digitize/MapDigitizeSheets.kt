@@ -1,0 +1,563 @@
+package com.example.ui.digitize
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.automirrored.filled.NavigateBefore
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
+import androidx.compose.material.icons.filled.Architecture
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.model.toBengaliDigits
+import com.example.ui.theme.SurveyNavy
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun DigitizeScaleSheet(
+    state: MapDigitizeUiState,
+    onDismiss: () -> Unit,
+    onApplyPreset: (DigitizeScalePreset, Int?) -> Unit,
+    onStartScaleLine: () -> Unit,
+) {
+    var customRfText by remember(state.rfDenominator) { mutableStateOf(state.rfDenominator.toString()) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("নকশার স্কেল নির্বাচন করুন", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = SurveyNavy)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DigitizeScalePreset.entries.filter { it != DigitizeScalePreset.CUSTOM }.forEach { preset ->
+                    FilterChip(
+                        selected = state.scalePreset == preset,
+                        onClick = { onApplyPreset(preset, null) },
+                        label = { Text(preset.labelBn, fontSize = 12.5.sp) },
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = customRfText,
+                onValueChange = { customRfText = it.filter { ch -> ch.isDigit() }.take(6) },
+                label = { Text("নিজের স্কেল ফ্যাক্টর (১ : ____)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onStartScaleLine,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.Straighten, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("স্কেল-দাগ মাপুন", fontSize = 12.5.sp)
+                }
+                Button(
+                    onClick = {
+                        val parsed = customRfText.toIntOrNull()
+                        onApplyPreset(DigitizeScalePreset.CUSTOM, parsed ?: state.rfDenominator)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("সেট করুন", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun DigitizeDisplaySheet(
+    settings: DigitizeDisplaySettings,
+    onDismiss: () -> Unit,
+    onChange: (DigitizeDisplaySettings) -> Unit,
+    onRescanWithSettings: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("রঙ, লেয়ার ও স্ক্যান সেটিং", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = SurveyNavy)
+            Text("ক্যানভাস থিম", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DigitizeThemePalette.entries.forEach { pal ->
+                    FilterChip(
+                        selected = settings.theme == pal,
+                        onClick = { onChange(settings.copy(theme = pal)) },
+                        label = { Text(pal.labelBn, fontSize = 12.sp) },
+                    )
+                }
+            }
+
+            ToggleRow("মূল স্ক্যান নকশা দেখান", settings.showRawScan) {
+                onChange(settings.copy(showRawScan = it))
+            }
+            if (settings.showRawScan) {
+                Text("মূল নকশার স্বচ্ছতা: ${toBengaliDigits((settings.rawScanOpacity * 100).toInt())}%", fontSize = 12.5.sp)
+                Slider(
+                    value = settings.rawScanOpacity,
+                    onValueChange = { onChange(settings.copy(rawScanOpacity = it)) },
+                    valueRange = 0.15f..1f,
+                )
+            }
+            ToggleRow("দাগ নম্বর দেখান", settings.showPlotNumbers) { onChange(settings.copy(showPlotNumbers = it)) }
+            ToggleRow("শতক ক্ষেত্রফল দেখান", settings.showAreaDecimal) { onChange(settings.copy(showAreaDecimal = it)) }
+            ToggleRow("বাহুর মাপ (ফুট) দেখান", settings.showEdgeLengths) { onChange(settings.copy(showEdgeLengths = it)) }
+
+            Text("লাইন পুরুত্ব: ${toBengaliDigits(settings.lineWidthPercent.toInt())}%", fontSize = 12.5.sp)
+            Slider(
+                value = settings.lineWidthPercent,
+                onValueChange = { onChange(settings.copy(lineWidthPercent = it)) },
+                valueRange = 60f..220f,
+            )
+            Text("লেখার সাইজ: ${toBengaliDigits(settings.textSizePercent.toInt())}%", fontSize = 12.5.sp)
+            Slider(
+                value = settings.textSizePercent,
+                onValueChange = { onChange(settings.copy(textSizePercent = it)) },
+                valueRange = 70f..170f,
+            )
+
+            HorizontalDivider()
+            Text("পুনরায় স্ক্যান থ্রেশহোল্ড: ${toBengaliDigits(settings.borderThreshold)}", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Slider(
+                value = settings.borderThreshold.toFloat(),
+                onValueChange = { onChange(settings.copy(borderThreshold = it.toInt())) },
+                valueRange = 60f..210f,
+            )
+            Text("ভাঙা আইল জোড়া দেওয়ার শক্তি", fontSize = 12.5.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "হালকা", 1 to "মাঝারি", 2 to "শক্ত").forEach { (pass, label) ->
+                    FilterChip(
+                        selected = settings.sealGapsStrength == pass,
+                        onClick = { onChange(settings.copy(sealGapsStrength = pass)) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Button(
+                onClick = {
+                    onDismiss()
+                    onRescanWithSettings()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("এই সেটিং দিয়ে পুনরায় স্ক্যান করুন", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DigitizePlotDetailSheet(
+    plot: DigitizePlot,
+    state: MapDigitizeUiState,
+    onDismiss: () -> Unit,
+    onSaveNumber: (String) -> Unit,
+    onExportSinglePdf: () -> Unit,
+    onExportSingleDxf: () -> Unit,
+    onSendToPlanning: () -> Unit,
+    onDeletePlot: () -> Unit,
+) {
+    val fpp = state.feetPerPx
+    var numberInput by remember(plot.id, plot.plotNumber) { mutableStateOf(plot.plotNumber) }
+    val edges = remember(plot, fpp) { plot.edgeLengthsFeet(fpp) }
+    val thumb = state.activeThumbnailBitmap?.takeIf { !it.isRecycled }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "দাগ ${plot.displayNumber}",
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                color = SurveyNavy,
+            )
+
+            if (thumb != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFF1F5F9)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        bitmap = thumb.asImageBitmap(),
+                        contentDescription = "মূল নকশায় এই দাগের অংশ",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().padding(4.dp),
+                    )
+                }
+            }
+
+            MetricRow("ক্ষেত্রফল (শতক)", "${MapDigitizeFormatter.formatDecimal(plot.areaDecimal(fpp))} শতক")
+            MetricRow("একর", MapDigitizeFormatter.formatAcre(plot.areaAcre(fpp)))
+            MetricRow("বর্গফুট", MapDigitizeFormatter.formatSqFt(plot.areaSqFeet(fpp)))
+            MetricRow("পরিসীমা", "${MapDigitizeFormatter.formatFeet(plot.perimeterFeet(fpp))} ফুট")
+
+            if (edges.size <= 16) {
+                HorizontalDivider()
+                edges.forEachIndexed { idx, ft ->
+                    MetricRow("বাহু ${toBengaliDigits(idx + 1)}", "${MapDigitizeFormatter.formatFeet(ft)} ফুট")
+                }
+            }
+
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = numberInput,
+                    onValueChange = { numberInput = it.take(18) },
+                    label = { Text("দাগ নম্বর লিখুন") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("digitize_plot_number_input"),
+                )
+                Button(
+                    onClick = { onSaveNumber(numberInput) },
+                    colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
+                    modifier = Modifier.height(52.dp),
+                ) {
+                    Text("সেভ", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = onExportSinglePdf, modifier = Modifier.weight(1f)) {
+                    Text("PDF প্রিন্ট", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = onExportSingleDxf, modifier = Modifier.weight(1f)) {
+                    Text("DXF সেভ", fontSize = 12.sp)
+                }
+            }
+            Button(
+                onClick = onSendToPlanning,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008F63)),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("এই প্লট ভাগবণ্টন / প্ল্যানিংয়ে নিন", fontWeight = FontWeight.Bold)
+            }
+            TextButton(
+                onClick = onDeletePlot,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("এই প্লট মুছে ফেলুন", color = Color(0xFFDC2626))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DigitizeReviewDialog(
+    queue: List<DigitizePlot>,
+    thumbnail: android.graphics.Bitmap?,
+    onSelectPlot: (DigitizePlot) -> Unit,
+    onSaveAndNext: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (queue.isEmpty()) { onDismiss(); return }
+    var currentId by remember { mutableStateOf(queue.first().id) }
+    val safeIdx = queue.indexOfFirst { it.id == currentId }.let { if (it >= 0) it else 0 }
+    val current = queue[safeIdx]
+    var input by remember(current.id) { mutableStateOf(current.plotNumber) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(color = Color.White, shape = RoundedCornerShape(20.dp)) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "দেখে নিন (${toBengaliDigits(safeIdx + 1)}/${toBengaliDigits(queue.size)})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = SurveyNavy,
+                    )
+                    TextButton(onClick = onDismiss) { Text("বন্ধ") }
+                }
+                if (current.reviewReasonBn.isNotBlank()) {
+                    Text(current.reviewReasonBn, color = Color(0xFFB91C1C), fontSize = 12.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFF1F5F9)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (thumbnail != null && !thumbnail.isRecycled) {
+                        Image(
+                            bitmap = thumbnail.asImageBitmap(),
+                            contentDescription = "মূল দাগ নম্বর ছবি",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth().padding(4.dp),
+                        )
+                    } else {
+                        Text("ছবি লোড হচ্ছে...", fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it.take(18) },
+                    label = { Text("সঠিক দাগ নম্বর বসান") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    OutlinedButton(
+                        enabled = safeIdx > 0,
+                        onClick = {
+                            val prev = queue[(safeIdx - 1).coerceAtLeast(0)]
+                            currentId = prev.id
+                            onSelectPlot(prev)
+                        },
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = null)
+                        Text("আগের")
+                    }
+                    Button(
+                        onClick = {
+                            val remaining = queue.filter { it.id != current.id }
+                            onSaveAndNext(current.id, input)
+                            val nextPlot = remaining.getOrNull(safeIdx.coerceAtMost(remaining.lastIndex))
+                            if (nextPlot != null) {
+                                currentId = nextPlot.id
+                                onSelectPlot(nextPlot)
+                            } else {
+                                onDismiss()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
+                    ) {
+                        Text("বসান")
+                        Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = null)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun DigitizeExportSheet(
+    state: MapDigitizeUiState,
+    onDismiss: () -> Unit,
+    onScopeChange: (DigitizeExportScope) -> Unit,
+    onPaperChange: (DigitizePagePaper) -> Unit,
+    onIncludeAreaChange: (Boolean) -> Unit,
+    onOpenPrintStudio: () -> Unit,
+    onExport: (String) -> Unit,
+) {
+    val hasSelection = state.multiSelectedIds.isNotEmpty() || state.selectedPlot != null
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("প্রিন্ট ও এক্সপোর্ট স্টুডিও", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = SurveyNavy)
+            Text("কতটুকু নেবেন", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.exportScope == DigitizeExportScope.ALL_PLOTS,
+                    onClick = { onScopeChange(DigitizeExportScope.ALL_PLOTS) },
+                    label = { Text("সম্পূর্ণ নকশা (${toBengaliDigits(state.plots.size)})") },
+                )
+                FilterChip(
+                    selected = state.exportScope == DigitizeExportScope.SELECTED_PLOTS,
+                    enabled = hasSelection,
+                    onClick = { onScopeChange(DigitizeExportScope.SELECTED_PLOTS) },
+                    label = { Text("নির্বাচিত দাগ") },
+                )
+            }
+            Text("PDF কাগজের মাপ", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DigitizePagePaper.entries.forEach { paper ->
+                    FilterChip(
+                        selected = state.exportPaper == paper,
+                        onClick = { onPaperChange(paper) },
+                        label = { Text(paper.labelBn, fontSize = 12.sp) },
+                    )
+                }
+            }
+            ToggleRow("দাগের ভেতর শতক লিখুন", state.exportIncludeArea, onIncludeAreaChange)
+            Button(
+                onClick = onOpenPrintStudio,
+                colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("digitize_open_print_studio_from_export"),
+            ) {
+                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Print Studio-তে সাজান (হেডার/স্বাক্ষর/প্রিভিউ)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+            }
+            HorizontalDivider()
+
+            ExportOptionRow(Icons.Filled.Architecture, "DXF এক্সপোর্ট (AutoCAD)", "প্লট লাইন ও দাগ নম্বর সহ CAD ফাইল") { onExport("dxf") }
+            ExportOptionRow(Icons.Filled.PictureAsPdf, "${state.exportPaper.labelBn} PDF রিপোর্ট", "প্রিন্ট উপযোগী ভেক্টর মৌজা নকশা") { onExport("pdf") }
+            ExportOptionRow(Icons.Filled.Image, "PNG ছবি এক্সপোর্ট", "উচ্চ-রেজোলিউশন ডিজিটাল নকশা ছবি") { onExport("png") }
+            ExportOptionRow(Icons.Filled.Architecture, "SVG ভেক্টর ফাইল", "যেকোনো জুম-এ শার্প ভেক্টর আউটপুট") { onExport("svg") }
+            ExportOptionRow(Icons.Filled.TableChart, "কো-অর্ডিনেট ও জমির CSV", "দাগ নম্বর, শতক ও স্থানাঙ্ক তালিকা") { onExport("csv") }
+        }
+    }
+}
+
+@Composable
+private fun ExportOptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = Color(0xFFF8FAFC),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = SurveyNavy, modifier = Modifier.size(22.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Color(0xFF0F172A))
+                Text(subtitle, fontSize = 11.5.sp, color = Color(0xFF64748B))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 13.5.sp, color = Color(0xFF0F172A))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun MetricRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, color = Color(0xFF64748B), fontSize = 13.sp)
+        Text(value, color = Color(0xFF0F172A), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+    }
+}
