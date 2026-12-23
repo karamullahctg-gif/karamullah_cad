@@ -61,7 +61,7 @@ internal class PantographTileController(
         settingsSnapshot: InkSettings,
     ) {
         val cam = state.pantographCamera
-        if (cam.scale < 1.06f) {
+        if (cam.scale < 0.72f) {
             if (state.highResTile != null || state.secondaryHighResTile != null) {
                 uiState.update {
                     it.copy(highResTile = null, secondaryHighResTile = null, isRenderingHdTile = false)
@@ -211,7 +211,7 @@ internal class PantographTileController(
             return
         }
         val cam = active.camera
-        if (cam.scale < 1.06f) {
+        if (cam.scale < 0.72f) {
             if (state.highResTile != null || state.secondaryHighResTile != null) {
                 uiState.update {
                     it.copy(highResTile = null, secondaryHighResTile = null, isRenderingHdTile = false)

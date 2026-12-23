@@ -140,7 +140,11 @@ data class PantographUiState(
         )
 
     val activeMeasureLayer: MapLayer
-        get() = if (step == AppStep.MAP_2) map2 else map1
+        get() = when (step) {
+            AppStep.MAP_2 -> activeTargetLayer
+            AppStep.MAP_1 -> activeAnchorLayer
+            AppStep.PANTOGRAPH -> map1
+        }
 
     val activeMeasureFeetPerBasePx: Float?
         get() = SurveyMeasurementCalculator.computeFeetPerBasePx(

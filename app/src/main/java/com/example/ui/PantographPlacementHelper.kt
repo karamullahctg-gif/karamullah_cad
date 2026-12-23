@@ -265,6 +265,7 @@ internal object PantographPlacementHelper {
         layers.map { layer ->
             when {
                 slotNumber == 1 && layer.slotNumber == 1 -> layer.copy(points = emptyList())
+                slotNumber == 1 && layer.slotNumber == 2 -> layer.copy(anchorPoints = emptyList())
                 slotNumber == 2 && layer.slotNumber == 1 -> layer.copy(points = emptyList())
                 slotNumber == 2 && layer.slotNumber == 2 -> layer.copy(points = emptyList(), anchorPoints = emptyList())
                 layer.slotNumber == slotNumber -> layer.copy(points = emptyList(), anchorPoints = emptyList())

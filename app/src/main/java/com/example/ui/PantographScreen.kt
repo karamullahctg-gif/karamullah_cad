@@ -407,7 +407,7 @@ fun PantographScreen(
                     }
                     val inkFilterActive = state.showInkSheet ||
                         kotlin.math.abs(state.inkSettings.cleanliness - 0.32f) > 0.01f ||
-                        !state.inkSettings.autoCleanBorder ||
+                        state.inkSettings.autoCleanBorder ||
                         state.inkSettings.edgeTrimPercent > 0.001f ||
                         state.inkSettings.boldStroke ||
                         state.inkSettings.showPlotHighlight

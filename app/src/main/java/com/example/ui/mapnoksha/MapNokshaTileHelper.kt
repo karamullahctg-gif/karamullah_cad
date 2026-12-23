@@ -45,7 +45,7 @@ internal object MapNokshaTileHelper {
             MapImageProcessor.extractTintedInkArgb(
                 source = source,
                 targetArgb = style.argb,
-                settings = InkSettings(cleanliness = 0.34f, boldStroke = true),
+                settings = InkSettings(cleanliness = 0.34f, boldStroke = false, autoCleanBorder = false),
                 isTile = false,
                 referencePaperLum = refLum,
             )
@@ -115,7 +115,7 @@ internal object MapNokshaTileHelper {
                 val tinted = MapImageProcessor.extractTintedInkArgb(
                     source = sub.bitmap,
                     targetArgb = inkStyle.argb,
-                    settings = InkSettings(cleanliness = 0.34f, boldStroke = false),
+                    settings = InkSettings(cleanliness = 0.34f, boldStroke = false, autoCleanBorder = false),
                     isTile = true,
                     referencePaperLum = refLum,
                 )

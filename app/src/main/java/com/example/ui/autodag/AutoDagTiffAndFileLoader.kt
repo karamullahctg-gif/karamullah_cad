@@ -144,7 +144,7 @@ object AutoDagFileLoader {
                     val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(bmp)
                     canvas.drawColor(Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                     return DecodedPdf(bmp, count, safeIdx, pageW to pageH)
                 }
             }

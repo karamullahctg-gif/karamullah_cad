@@ -382,6 +382,12 @@ object SurveyReportGenerator {
                 settings = inkSettings,
                 isTile = true,
                 referencePaperLum = layer.referencePaperLum,
+                fullBaseWidthPx = layer.width,
+                fullBaseHeightPx = layer.height,
+                tileBaseLeft = left,
+                tileBaseTop = top,
+                tileBaseRight = right,
+                tileBaseBottom = bottom,
             )
             if (sub.bitmap !== tinted && !sub.bitmap.isRecycled) sub.bitmap.recycle()
             tinted

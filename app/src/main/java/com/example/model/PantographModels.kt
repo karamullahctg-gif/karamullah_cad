@@ -218,7 +218,7 @@ data class InkSettings(
     val boldStroke: Boolean = false,
     val showCrosshair: Boolean = true,
     val showPlotHighlight: Boolean = false,
-    val autoCleanBorder: Boolean = true,
+    val autoCleanBorder: Boolean = false,
     val edgeTrimPercent: Float = 0f,
 )
 

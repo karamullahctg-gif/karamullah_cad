@@ -171,6 +171,7 @@ fun MapCanvasView(
     var liveCamera by remember { mutableStateOf(camera) }
     var isGesturing by remember { mutableStateOf(false) }
     var lastSyncedStep by remember { mutableStateOf(step) }
+    var lastSyncedSlotKey by remember { mutableIntStateOf(if (step == AppStep.MAP_2) map2.slotNumber else map1.slotNumber) }
     var lastCommittedCamera by remember { mutableStateOf<CameraState?>(null) }
     var viewportW by remember { mutableFloatStateOf(0f) }
     var viewportH by remember { mutableFloatStateOf(0f) }
@@ -181,11 +182,11 @@ fun MapCanvasView(
 
     // Pin-pop expanding ripple animation state (read only in Draw phase)
     val activeSlotForPin = when (step) {
-        AppStep.MAP_1 -> 1
-        AppStep.MAP_2 -> 2
+        AppStep.MAP_1 -> map1.slotNumber
+        AppStep.MAP_2 -> map2.slotNumber
         AppStep.PANTOGRAPH -> -1
     }
-    val activePinLayer = if (activeSlotForPin == 2) map2 else map1
+    val activePinLayer = if (step == AppStep.MAP_2) map2 else map1
     var prevPinCount by remember(activeSlotForPin) { mutableIntStateOf(activePinLayer.points.size) }
     var pinPopPoint by remember { mutableStateOf<PointFData?>(null) }
     var pinPopSlot by remember { mutableIntStateOf(-1) }
@@ -327,12 +328,14 @@ fun MapCanvasView(
     }
 
     // Sync external camera changes (step switch, Fit View, auto-match, smart focus)
-    LaunchedEffect(step, camera) {
-        if (step != lastSyncedStep) {
+    val activeSlotKey = if (step == AppStep.MAP_2) map2.slotNumber else map1.slotNumber
+    LaunchedEffect(step, activeSlotKey, camera) {
+        if (step != lastSyncedStep || activeSlotKey != lastSyncedSlotKey) {
             animJob?.cancel()
             activeZoomTarget = null
             isGesturing = false
             lastSyncedStep = step
+            lastSyncedSlotKey = activeSlotKey
             lastCommittedCamera = null
             liveCamera = camera
             cameraBridge?.liveCamera = camera

@@ -567,15 +567,9 @@ object MapNokshaPdfExporter {
             val t = MapImageProcessor.extractTintedInkArgb(
                 source = rawSub,
                 targetArgb = layer.inkStyle.argb,
-                settings = InkSettings(cleanliness = 0.34f, boldStroke = false),
+                settings = InkSettings(cleanliness = 0.34f, boldStroke = false, autoCleanBorder = false),
                 isTile = true,
                 referencePaperLum = layer.refLum,
-                fullBaseWidthPx = baseW,
-                fullBaseHeightPx = baseH,
-                tileBaseLeft = left,
-                tileBaseTop = top,
-                tileBaseRight = right,
-                tileBaseBottom = bottom,
             )
             if (t !== rawSub && !rawSub.isRecycled) rawSub.recycle()
             t
@@ -608,7 +602,7 @@ object MapNokshaPdfExporter {
             MapImageProcessor.extractTintedInkArgb(
                 source = source,
                 targetArgb = style.argb,
-                settings = InkSettings(cleanliness = 0.34f, boldStroke = false),
+                settings = InkSettings(cleanliness = 0.34f, boldStroke = false, autoCleanBorder = false),
                 isTile = false,
                 referencePaperLum = refLum,
             )

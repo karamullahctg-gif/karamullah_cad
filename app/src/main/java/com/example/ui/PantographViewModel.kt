@@ -388,7 +388,13 @@ class PantographViewModel(application: Application) : AndroidViewModel(applicati
                 AppStep.MAP_1 -> if (isChained) {
                     st.layers.map { if (it.slotNumber == targetSlot) it.copy(anchorPoints = emptyList()) else it }
                 } else {
-                    st.layers.map { if (it.slotNumber == 1) it.copy(points = emptyList()) else it }
+                    st.layers.map {
+                        when (it.slotNumber) {
+                            1 -> it.copy(points = emptyList())
+                            2 -> it.copy(anchorPoints = emptyList())
+                            else -> it
+                        }
+                    }
                 }
                 AppStep.MAP_2 -> st.layers.map {
                     if (it.slotNumber == targetSlot) it.copy(points = emptyList()) else it

@@ -110,6 +110,8 @@ internal class PantographLayerProcessor(
                             scaleInchesPerMile = selectedScale,
                             scaleAutoDetected = false,
                         )
+                    } else if (slotNumber == 1 && layer.slotNumber == 2) {
+                        layer.copy(anchorPoints = emptyList())
                     } else layer
                 }
             } else {
@@ -132,11 +134,7 @@ internal class PantographLayerProcessor(
                     scaleAutoDetected = false,
                 )
             }
-            val nextStep = when {
-                slotNumber == 1 -> AppStep.MAP_1
-                slotNumber == 2 -> AppStep.MAP_2
-                else -> state.step
-            }
+            val nextStep = if (slotNumber == 1) AppStep.MAP_1 else AppStep.MAP_2
             val draftState = state.copy(
                 layers = newLayers,
                 step = nextStep,

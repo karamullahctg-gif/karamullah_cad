@@ -485,6 +485,12 @@ object HybridPdfExporter {
                         settings = inkSettings,
                         isTile = true,
                         referencePaperLum = layer.referencePaperLum,
+                        fullBaseWidthPx = layer.width,
+                        fullBaseHeightPx = layer.height,
+                        tileBaseLeft = lLeft,
+                        tileBaseTop = lTop,
+                        tileBaseRight = lRight,
+                        tileBaseBottom = lBottom,
                     )
                     if (tinted !== rawSub.bitmap) rawSub.bitmap.recycle()
                     try {

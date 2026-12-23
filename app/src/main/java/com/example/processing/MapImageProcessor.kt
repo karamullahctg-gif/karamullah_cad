@@ -110,15 +110,15 @@ object MapImageProcessor {
         val memClass = am?.memoryClass ?: 128
         return if (dualLayer) {
             when {
-                memClass >= 256 -> 1152
-                memClass >= 160 -> 1024
-                else -> 896
-            }
-        } else {
-            when {
                 memClass >= 256 -> 1280
                 memClass >= 160 -> 1152
                 else -> 960
+            }
+        } else {
+            when {
+                memClass >= 256 -> 1536
+                memClass >= 160 -> 1280
+                else -> 1024
             }
         }
     }
@@ -202,7 +202,7 @@ object MapImageProcessor {
             val outH = (pageH * scale).roundToInt().coerceAtLeast(1)
             val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             Canvas(bitmap).drawColor(Color.WHITE)
-            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
             val refLum = estimateGlobalPaperLuminance(bitmap)
             LoadedMapSource(
                 bitmap = bitmap,
@@ -272,7 +272,7 @@ object MapImageProcessor {
             val session = getOrOpenPdfSessionLocked(pdfFile, pageIndex)
             val tile = Bitmap.createBitmap(tileW, tileH, Bitmap.Config.ARGB_8888)
             Canvas(tile).drawColor(Color.WHITE)
-            session.page.render(tile, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            session.page.render(tile, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
             SubRegionResult(bitmap = tile, effectiveDpi = effectiveDpi)
         }
     }

@@ -72,7 +72,7 @@ internal object SurveyReportPrintHelper {
                     val h = (maxWidth * (page.height.toFloat() / page.width.toFloat())).roundToInt()
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     bmp.eraseColor(Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                     return bmp
                 }
             }
