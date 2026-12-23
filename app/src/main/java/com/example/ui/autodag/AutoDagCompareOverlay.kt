@@ -174,13 +174,13 @@ internal fun AutoDagCompareDividerOverlay(
                 .background(gold),
         )
 
-        // Side labels
+        // Side labels positioned cleanly at top corners away from bottom zoom/HD pill
         Surface(
             color = SurveyNavy.copy(alpha = 0.86f),
             shape = RoundedCornerShape(50),
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 12.dp, bottom = 58.dp),
+                .align(Alignment.TopStart)
+                .padding(start = 10.dp, top = 10.dp),
         ) {
             Text(
                 text = "মূল স্ক্যান",
@@ -194,8 +194,8 @@ internal fun AutoDagCompareDividerOverlay(
             color = SurveyNavy.copy(alpha = 0.86f),
             shape = RoundedCornerShape(50),
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 58.dp),
+                .align(Alignment.TopEnd)
+                .padding(end = 10.dp, top = 10.dp),
         ) {
             Text(
                 text = "ডিজিটাল নকশা",

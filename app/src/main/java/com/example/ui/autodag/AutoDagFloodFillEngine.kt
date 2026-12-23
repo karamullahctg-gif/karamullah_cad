@@ -55,6 +55,9 @@ object AutoDagFloodFillEngine {
     @Volatile
     private var cachedMask: CachedMask? = null
 
+    @Volatile
+    private var hdCachedMask: CachedMask? = null
+
     private fun getOrBuildMask(
         bitmap: Bitmap,
         threshold: Int,
@@ -62,11 +65,12 @@ object AutoDagFloodFillEngine {
         sealGaps: Boolean,
         dilationPasses: Int = if (sealGaps) 1 else 0,
         allowCache: Boolean = true,
+        isHdTile: Boolean = false,
     ): CachedMask {
         val w = bitmap.width
         val h = bitmap.height
         val genId = bitmap.generationId
-        val cur = cachedMask
+        val cur = if (isHdTile) hdCachedMask else cachedMask
         if (allowCache &&
             cur != null &&
             cur.bmpRef.get() === bitmap &&
@@ -80,7 +84,8 @@ object AutoDagFloodFillEngine {
             return cur
         }
 
-        val scale = min(1f, MAX_WORK_DIM.toFloat() / max(w, h).coerceAtLeast(1))
+        val workLimit = if (isHdTile) 1600 else MAX_WORK_DIM
+        val scale = min(1f, workLimit.toFloat() / max(w, h).coerceAtLeast(1))
         val workBmp = if (scale < 0.99f) {
             Bitmap.createScaledBitmap(bitmap, (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), true)
         } else {
@@ -92,11 +97,13 @@ object AutoDagFloodFillEngine {
         workBmp.getPixels(pixels, 0, ww, 0, 0, ww, wh)
         if (workBmp !== bitmap) workBmp.recycle()
 
-        val rawBorder = BooleanArray(ww * wh) { idx ->
-            val c = pixels[idx]
-            val lum = (77 * ((c ushr 16) and 0xFF) + 150 * ((c ushr 8) and 0xFF) + 29 * (c and 0xFF)) ushr 8
-            if (isInverted) lum > (255 - threshold) else lum < threshold
-        }
+        val rawBorder = AutoDagMaskHelper.buildAdaptiveBorderMask(
+            pixels = pixels,
+            w = ww,
+            h = wh,
+            threshold = threshold,
+            isInverted = isInverted,
+        )
         var active = rawBorder
         repeat(dilationPasses) {
             active = dilateBorderMaskOnce(active, ww, wh)
@@ -117,7 +124,7 @@ object AutoDagFloodFillEngine {
             activeBorder = active,
         )
         if (allowCache) {
-            cachedMask = built
+            if (isHdTile) hdCachedMask = built else cachedMask = built
         }
         return built
     }
@@ -161,12 +168,14 @@ object AutoDagFloodFillEngine {
         isInvertedMode: Boolean = false,
         sealSmallGaps: Boolean = true,
         simplifyEpsilon: Float = 2.4f,
+        isHdTile: Boolean = false,
+        rejectIfTouchesEdgeMargin: Int = 0,
     ): FillResult {
         if (bitmap.isRecycled) return FillResult.Error("নকশা ছবি পাওয়া যায়নি", ErrorReason.NO_BITMAP)
         val baseThresh = borderThreshold.coerceIn(20, 235)
 
         // Primary pass using cached border mask (preserves installed tiled-scan mask even when toggling sealGaps)
-        val existing = cachedMask
+        val existing = if (isHdTile) hdCachedMask else cachedMask
         val canReuseTiled = existing != null &&
             existing.bmpRef.get() === bitmap &&
             existing.bmpW == bitmap.width &&
@@ -191,41 +200,42 @@ object AutoDagFloodFillEngine {
                     scale = existing.scale,
                     rawBorder = existing.rawBorder,
                     activeBorder = active,
-                ).also { cachedMask = it }
+                ).also { if (isHdTile) hdCachedMask = it else cachedMask = it }
             }
         } else {
-            getOrBuildMask(bitmap, baseThresh, isInvertedMode, sealSmallGaps, if (sealSmallGaps) 1 else 0, allowCache = true)
+            getOrBuildMask(bitmap, baseThresh, isInvertedMode, sealSmallGaps, if (sealSmallGaps) 1 else 0, allowCache = true, isHdTile = isHdTile)
         }
 
-        // Try undilated ink borders FIRST so thick plot numbers near narrow side walls
+        // Try undilated adaptive borders FIRST so thick plot numbers near narrow side walls
         // do not fuse across to boundaries during dilation and slice a plot in half.
         val firstAttempt = if (sealSmallGaps) {
-            runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = true)
+            runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = true, rejectIfTouchesEdgeMargin = rejectIfTouchesEdgeMargin)
         } else {
-            runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = false)
+            runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = false, rejectIfTouchesEdgeMargin = rejectIfTouchesEdgeMargin)
         }
         if (firstAttempt is FillResult.Success) return firstAttempt
 
         // Fallback #1: 1px gap-sealing dilation for broken/faded ink boundaries
         val dilatedAttempt = if (sealSmallGaps && firstAttempt is FillResult.Error && firstAttempt.reason == ErrorReason.OPEN_BOUNDARY) {
-            val d1 = runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = true, useRawBorder = false)
+            val d1 = runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = true, useRawBorder = false, rejectIfTouchesEdgeMargin = rejectIfTouchesEdgeMargin)
             if (d1 is FillResult.Success) return d1
             d1
         } else {
             firstAttempt
         }
 
-        // Fallback #2: stronger gap sealing for very faded/broken ink lines (never overwrites primary cache)
-        if (dilatedAttempt is FillResult.Error && dilatedAttempt.reason == ErrorReason.OPEN_BOUNDARY) {
+        // Fallback #2: stronger adaptive gap sealing for very faded/broken ink lines (never overwrites primary cache)
+        if (dilatedAttempt is FillResult.Error && dilatedAttempt.reason == ErrorReason.OPEN_BOUNDARY && !isHdTile) {
             val strongerMask = getOrBuildMask(
                 bitmap = bitmap,
-                threshold = (baseThresh + 18).coerceAtMost(230),
+                threshold = (baseThresh + 24).coerceAtMost(230),
                 isInverted = isInvertedMode,
                 sealGaps = true,
                 dilationPasses = 2,
                 allowCache = false,
+                isHdTile = false,
             )
-            val retryStrong = runSingleFill(strongerMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = true, useRawBorder = false)
+            val retryStrong = runSingleFill(strongerMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = true, useRawBorder = false, rejectIfTouchesEdgeMargin = rejectIfTouchesEdgeMargin)
             if (retryStrong is FillResult.Success) return retryStrong
         }
 
@@ -233,13 +243,14 @@ object AutoDagFloodFillEngine {
         if (firstAttempt is FillResult.Error && firstAttempt.reason == ErrorReason.TOO_SMALL) {
             val rawMask = getOrBuildMask(
                 bitmap = bitmap,
-                threshold = (baseThresh - 10).coerceAtLeast(30),
+                threshold = (baseThresh - 16).coerceAtLeast(25),
                 isInverted = isInvertedMode,
                 sealGaps = false,
                 dilationPasses = 0,
                 allowCache = false,
+                isHdTile = isHdTile,
             )
-            val retryThin = runSingleFill(rawMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = true)
+            val retryThin = runSingleFill(rawMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = true, rejectIfTouchesEdgeMargin = rejectIfTouchesEdgeMargin)
             if (retryThin is FillResult.Success) return retryThin
         }
 
@@ -253,6 +264,7 @@ object AutoDagFloodFillEngine {
         simplifyEpsilon: Float,
         snapBackToRaw: Boolean,
         useRawBorder: Boolean = false,
+        rejectIfTouchesEdgeMargin: Int = 0,
     ): FillResult {
         val ww = mask.ww
         val wh = mask.wh
@@ -344,6 +356,17 @@ object AutoDagFloodFillEngine {
                 ErrorReason.TOO_SMALL,
             )
         }
+        if (rejectIfTouchesEdgeMargin > 0 &&
+            (minX <= rejectIfTouchesEdgeMargin ||
+                minY <= rejectIfTouchesEdgeMargin ||
+                maxX >= ww - 1 - rejectIfTouchesEdgeMargin ||
+                maxY >= wh - 1 - rejectIfTouchesEdgeMargin)
+        ) {
+            return FillResult.Error(
+                "দাগটি স্ক্রিনের প্রান্ত ছাড়িয়ে গেছে",
+                ErrorReason.OPEN_BOUNDARY,
+            )
+        }
         if (touchesEdge && (maxX - minX > ww * 0.72f || maxY - minY > wh * 0.72f)) {
             return FillResult.Error(
                 "দাগের আইল খোলা আছে—থ্রেশহোল্ড বাড়ান বা ‘ডকুমেন্ট স্ক্যান’ ফিল্টার দিন",
@@ -351,7 +374,17 @@ object AutoDagFloodFillEngine {
             )
         }
 
-        val contour = traceOuterContour(visited, ww, wh, minX, minY, maxX, maxY)
+        // Smoothly close small plot-number notches touching walls without rounding real plot corners
+        val plotMinDim = min(maxX - minX + 1, maxY - minY + 1)
+        val closePasses = when {
+            plotMinDim >= 90 -> 3
+            plotMinDim >= 38 -> 2
+            plotMinDim >= 18 -> 1
+            else -> 0
+        }
+        val box = AutoDagMaskHelper.closeVisitedMask(visited, ww, wh, minX, minY, maxX, maxY, closePasses)
+
+        val contour = traceOuterContour(visited, ww, wh, box[0], box[1], box[2], box[3])
         if (contour.size < 3) {
             return FillResult.Error("সীমানা নির্ণয় করা যায়নি—আবার চেষ্টা করুন", ErrorReason.CONTOUR_FAILED)
         }
@@ -364,11 +397,14 @@ object AutoDagFloodFillEngine {
             contour
         }
 
-        val maxVerts = if (snappedContour.size > 500) 72 else 48
-        val simplifiedLocal = douglasPeuckerClosed(snappedContour, simplifyEpsilon, maxVerts)
+        // Adapt epsilon cleanly to plot size so high-DPI HD tiles produce razor-sharp straight edges
+        val adaptiveEps = max(simplifyEpsilon, min(5.4f, plotMinDim * 0.015f))
+        val maxVerts = if (snappedContour.size > 500) 48 else 36
+        val dpLocal = douglasPeuckerClosed(snappedContour, adaptiveEps, maxVerts)
+        val cleanedLocal = AutoDagMaskHelper.cleanPolygonVertices(dpLocal, adaptiveEps)
 
         val invScale = 1f / scale
-        val finalPoly = simplifiedLocal.map { PointFData(it.x * invScale, it.y * invScale) }
+        val finalPoly = cleanedLocal.map { PointFData(it.x * invScale, it.y * invScale) }
         if (finalPoly.size < 3) {
             return FillResult.Error("পলিগন তৈরি করা যায়নি—থ্রেশহোল্ড সামঞ্জস্য করুন", ErrorReason.CONTOUR_FAILED)
         }

@@ -279,12 +279,50 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessingFill = true, errorMessage = null) }
             val result = withContext(Dispatchers.Default) {
-                AutoDagFloodFillEngine.detectPlotPolygon(
+                val isNight = state.filterPreset == AutoDagFilterPreset.NIGHT
+                val tile = state.hdTile
+                val hdResult = if (tile != null &&
+                    !tile.bitmap.isRecycled &&
+                    imageX >= tile.baseLeft && imageX <= tile.baseRight &&
+                    imageY >= tile.baseTop && imageY <= tile.baseBottom &&
+                    (tile.baseRight - tile.baseLeft) > 1f &&
+                    (tile.baseBottom - tile.baseTop) > 1f
+                ) {
+                    val tileBmp = tile.bitmap
+                    val spanX = tile.baseRight - tile.baseLeft
+                    val spanY = tile.baseBottom - tile.baseTop
+                    val tx = ((imageX - tile.baseLeft) / spanX) * tileBmp.width
+                    val ty = ((imageY - tile.baseTop) / spanY) * tileBmp.height
+                    val r = AutoDagFloodFillEngine.detectPlotPolygon(
+                        bitmap = tileBmp,
+                        tapX = tx,
+                        tapY = ty,
+                        borderThreshold = state.borderThreshold,
+                        isInvertedMode = isNight,
+                        sealSmallGaps = state.displaySettings.sealSmallGaps,
+                        isHdTile = true,
+                        rejectIfTouchesEdgeMargin = 4,
+                    )
+                    if (r is AutoDagFloodFillEngine.FillResult.Success) {
+                        val mapped = r.polygon.map { pt ->
+                            PointFData(
+                                x = tile.baseLeft + (pt.x / tileBmp.width) * spanX,
+                                y = tile.baseTop + (pt.y / tileBmp.height) * spanY,
+                            )
+                        }
+                        AutoDagFloodFillEngine.FillResult.Success(mapped)
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+                hdResult ?: AutoDagFloodFillEngine.detectPlotPolygon(
                     bitmap = bmp,
                     tapX = imageX,
                     tapY = imageY,
                     borderThreshold = state.borderThreshold,
-                    isInvertedMode = state.filterPreset == AutoDagFilterPreset.NIGHT,
+                    isInvertedMode = isNight,
                     sealSmallGaps = state.displaySettings.sealSmallGaps,
                 )
             }
