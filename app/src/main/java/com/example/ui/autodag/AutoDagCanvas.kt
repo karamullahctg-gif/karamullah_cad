@@ -59,7 +59,7 @@ class AutoDagCameraController {
 internal fun AutoDagCanvas(
     state: AutoDagUiState,
     cameraController: AutoDagCameraController,
-    onTapImage: (Float, Float) -> Unit,
+    onTapImage: (Float, Float, Boolean) -> Unit,
     onDragVertexStart: () -> Unit,
     onDragVertex: (plotId: String, index: Int, imageX: Float, imageY: Float) -> Unit,
     onDragVertexEnd: () -> Unit,
@@ -128,8 +128,10 @@ internal fun AutoDagCanvas(
         val viewW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val viewH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
+        val sheetKey = if (bmp == null) null else "${state.cachedSourcePath}|${state.pdfPageIndex}|${bmp.width}x${bmp.height}"
+
         fun clampOffsets(rawX: Float, rawY: Float, s: Float): Pair<Float, Float> {
-            val b = bmp ?: return rawX to rawY
+            val b = latestState.filteredBitmap ?: latestState.sourceBitmap ?: return rawX to rawY
             return AutoDagGeometryHelper.clampPanOffset(rawX, rawY, b.width.toFloat(), b.height.toFloat(), s, viewW, viewH)
         }
 
@@ -156,7 +158,7 @@ internal fun AutoDagCanvas(
         }
 
         fun fitSheet(instant: Boolean = false) {
-            val b = bmp ?: return
+            val b = latestState.filteredBitmap ?: latestState.sourceBitmap ?: return
             val fitScale = (min(viewW / b.width.toFloat(), viewH / b.height.toFloat()) * 0.94f).coerceIn(0.06f, 12f)
             fitScaleState = fitScale
             val tx = (viewW - b.width * fitScale) / 2f
@@ -178,8 +180,8 @@ internal fun AutoDagCanvas(
             animateCameraTo(targetScale, viewW * 0.5f - cx * targetScale, viewH * 0.46f - cy * targetScale)
         }
 
-        LaunchedEffect(bmp, state.fitCameraVersion, viewW, viewH) {
-            if (bmp != null) fitSheet(instant = state.fitCameraVersion <= 1)
+        LaunchedEffect(sheetKey, state.fitCameraVersion, viewW, viewH) {
+            if (sheetKey != null) fitSheet(instant = state.fitCameraVersion <= 1)
         }
 
         LaunchedEffect(state.focusPlotVersion) {
@@ -205,7 +207,7 @@ internal fun AutoDagCanvas(
             latestOnRequestHdTile(bL, bT, bR, bB, (bR - bL) * s, (bB - bT) * s, zoomRatio)
         }
 
-        LaunchedEffect(viewW, viewH, bmp) {
+        LaunchedEffect(viewW, viewH, sheetKey) {
             cameraController.zoomAction = { factor ->
                 val oldScale = scale
                 val newScale = (oldScale * factor).coerceIn(0.08f, 20f)
@@ -262,7 +264,7 @@ internal fun AutoDagCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(bmp) {
+                .pointerInput(sheetKey) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         cameraAnimJob?.cancel()
@@ -325,7 +327,7 @@ internal fun AutoDagCanvas(
                                     // Instant quick tap
                                     val ix = (downPos.x - offsetX) / scale
                                     val iy = (downPos.y - offsetY) / scale
-                                    latestOnTap(ix, iy)
+                                    latestOnTap(ix, iy, false)
                                     return@awaitEachGesture
                                 }
                                 if (pressed0.size >= 2) {
@@ -350,7 +352,13 @@ internal fun AutoDagCanvas(
 
                             if (pressed.size >= 2) {
                                 multiTouch = true
-                                dragPlotId = null
+                                if (dragPlotId != null) {
+                                    latestDragEnd()
+                                    dragPlotId = null
+                                    dragVertexIdx = -1
+                                    activeDragPlotId = null
+                                    activeDragVertexIdx = -1
+                                }
                                 loupeHoldMode = false
                                 activeLoupeScreenPos = null
                                 activeLoupeImagePos = null
@@ -415,8 +423,9 @@ internal fun AutoDagCanvas(
                         if (dragPlotId != null) {
                             latestDragEnd()
                         } else if (loupeHoldMode && !multiTouch) {
+                            val wasSnapped = lastSnap != null
                             val pt = lastSnap ?: PointFData(lastLoupeImg.x, lastLoupeImg.y)
-                            latestOnTap(pt.x, pt.y)
+                            latestOnTap(pt.x, pt.y, wasSnapped)
                         } else if (!moved && !multiTouch) {
                             val now = System.currentTimeMillis()
                             val allowDoubleTapZoom = latestState.activeTool == AutoDagToolMode.PAN ||
@@ -444,7 +453,7 @@ internal fun AutoDagCanvas(
                                 lastTapScreenPos = downPos
                                 val ix = (downPos.x - offsetX) / scale
                                 val iy = (downPos.y - offsetY) / scale
-                                latestOnTap(ix, iy)
+                                latestOnTap(ix, iy, false)
                             }
                         }
                     }

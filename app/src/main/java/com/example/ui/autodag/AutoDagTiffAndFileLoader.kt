@@ -47,30 +47,49 @@ object AutoDagFileLoader {
             rawMime == "image/tif" ||
             lowerName.endsWith(".tif") ||
             lowerName.endsWith(".tiff")
+        val isSupportedImage = rawMime.startsWith("image/") ||
+            lowerName.endsWith(".png") ||
+            lowerName.endsWith(".webp") ||
+            lowerName.endsWith(".jpg") ||
+            lowerName.endsWith(".jpeg") ||
+            lowerName.endsWith(".bmp")
+
+        if (!isPdf && !isTiff && !isSupportedImage) {
+            error("এই ফাইল ফরম্যাটটি সমর্থিত নয়। অনুগ্রহ করে PDF, TIFF, JPG, PNG বা WEBP ফাইল নির্বাচন করুন।")
+        }
 
         val ext = when {
             isPdf -> "pdf"
             isTiff -> "tif"
-            lowerName.endsWith(".png") -> "png"
-            lowerName.endsWith(".webp") -> "webp"
+            lowerName.endsWith(".png") || rawMime == "image/png" -> "png"
+            lowerName.endsWith(".webp") || rawMime == "image/webp" -> "webp"
+            lowerName.endsWith(".bmp") || rawMime == "image/bmp" -> "bmp"
             else -> "jpg"
         }
 
         val dir = File(context.filesDir, DIR_NAME).apply { mkdirs() }
         val target = File(dir, "sheet_${UUID.randomUUID().toString().take(10)}.$ext")
 
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(target).use { output -> input.copyTo(output) }
-        } ?: error("ফাইলটি পড়া যায়নি")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output) }
+            } ?: error("ফাইলটি পড়া যায়নি")
 
-        if (!target.exists() || target.length() == 0L) {
-            error("ফাইলটি খালি বা নষ্ট")
+            if (!target.exists() || target.length() == 0L) {
+                error("ফাইলটি খালি বা নষ্ট")
+            }
+        } catch (t: Throwable) {
+            runCatching { target.delete() }
+            throw t
         }
 
         val effectiveMime = when {
             isPdf -> "application/pdf"
             isTiff -> "image/tiff"
             rawMime.isNotBlank() -> rawMime
+            ext == "png" -> "image/png"
+            ext == "webp" -> "image/webp"
+            ext == "bmp" -> "image/bmp"
             else -> "image/jpeg"
         }
 

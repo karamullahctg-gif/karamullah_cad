@@ -18,9 +18,20 @@ import kotlin.math.min
  */
 object AutoDagFloodFillEngine {
 
+    enum class ErrorReason {
+        NO_BITMAP,
+        ON_INK,
+        OPEN_BOUNDARY,
+        TOO_SMALL,
+        CONTOUR_FAILED,
+    }
+
     sealed class FillResult {
         data class Success(val polygon: List<PointFData>) : FillResult()
-        data class Error(val messageBn: String) : FillResult()
+        data class Error(
+            val messageBn: String,
+            val reason: ErrorReason = ErrorReason.CONTOUR_FAILED,
+        ) : FillResult()
     }
 
     private const val MAX_FILL_PIXELS = 450_000
@@ -50,12 +61,13 @@ object AutoDagFloodFillEngine {
         isInverted: Boolean,
         sealGaps: Boolean,
         dilationPasses: Int = if (sealGaps) 1 else 0,
+        allowCache: Boolean = true,
     ): CachedMask {
         val w = bitmap.width
         val h = bitmap.height
         val genId = bitmap.generationId
         val cur = cachedMask
-        if (dilationPasses == (if (sealGaps) 1 else 0) &&
+        if (allowCache &&
             cur != null &&
             cur.bmpRef.get() === bitmap &&
             cur.bmpW == w &&
@@ -104,7 +116,7 @@ object AutoDagFloodFillEngine {
             rawBorder = rawBorder,
             activeBorder = active,
         )
-        if (dilationPasses == (if (sealGaps) 1 else 0)) {
+        if (allowCache) {
             cachedMask = built
         }
         return built
@@ -150,13 +162,42 @@ object AutoDagFloodFillEngine {
         sealSmallGaps: Boolean = true,
         simplifyEpsilon: Float = 2.4f,
     ): FillResult {
-        if (bitmap.isRecycled) return FillResult.Error("নকশা ছবি পাওয়া যায়নি")
+        if (bitmap.isRecycled) return FillResult.Error("নকশা ছবি পাওয়া যায়নি", ErrorReason.NO_BITMAP)
         val baseThresh = borderThreshold.coerceIn(20, 235)
 
-        // Primary pass using cached border mask
-        val primary = getOrBuildMask(bitmap, baseThresh, isInvertedMode, sealSmallGaps, if (sealSmallGaps) 1 else 0)
+        // Primary pass using cached border mask (preserves installed tiled-scan mask even when toggling sealGaps)
+        val existing = cachedMask
+        val canReuseTiled = existing != null &&
+            existing.bmpRef.get() === bitmap &&
+            existing.bmpW == bitmap.width &&
+            existing.bmpH == bitmap.height &&
+            existing.genId == bitmap.generationId &&
+            existing.threshold == baseThresh &&
+            existing.isInverted == isInvertedMode
+        val primary = if (canReuseTiled && existing != null) {
+            if (existing.sealGaps == sealSmallGaps) existing
+            else {
+                val active = if (sealSmallGaps) dilateBorderMaskOnce(existing.rawBorder, existing.ww, existing.wh) else existing.rawBorder
+                CachedMask(
+                    bmpRef = existing.bmpRef,
+                    bmpW = existing.bmpW,
+                    bmpH = existing.bmpH,
+                    genId = existing.genId,
+                    threshold = existing.threshold,
+                    isInverted = existing.isInverted,
+                    sealGaps = sealSmallGaps,
+                    ww = existing.ww,
+                    wh = existing.wh,
+                    scale = existing.scale,
+                    rawBorder = existing.rawBorder,
+                    activeBorder = active,
+                ).also { cachedMask = it }
+            }
+        } else {
+            getOrBuildMask(bitmap, baseThresh, isInvertedMode, sealSmallGaps, if (sealSmallGaps) 1 else 0, allowCache = true)
+        }
 
-        // Try undilated ink borders FIRST so thick plot numbers (e.g. ১৭০৭) near narrow side walls
+        // Try undilated ink borders FIRST so thick plot numbers near narrow side walls
         // do not fuse across to boundaries during dilation and slice a plot in half.
         val firstAttempt = if (sealSmallGaps) {
             runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = true)
@@ -166,7 +207,7 @@ object AutoDagFloodFillEngine {
         if (firstAttempt is FillResult.Success) return firstAttempt
 
         // Fallback #1: 1px gap-sealing dilation for broken/faded ink boundaries
-        val dilatedAttempt = if (sealSmallGaps && firstAttempt is FillResult.Error && firstAttempt.messageBn.contains("খোলা")) {
+        val dilatedAttempt = if (sealSmallGaps && firstAttempt is FillResult.Error && firstAttempt.reason == ErrorReason.OPEN_BOUNDARY) {
             val d1 = runSingleFill(primary, tapX, tapY, simplifyEpsilon, snapBackToRaw = true, useRawBorder = false)
             if (d1 is FillResult.Success) return d1
             d1
@@ -174,22 +215,30 @@ object AutoDagFloodFillEngine {
             firstAttempt
         }
 
-        // Fallback #2: stronger gap sealing for very faded/broken ink lines
-        if (dilatedAttempt is FillResult.Error && dilatedAttempt.messageBn.contains("খোলা")) {
+        // Fallback #2: stronger gap sealing for very faded/broken ink lines (never overwrites primary cache)
+        if (dilatedAttempt is FillResult.Error && dilatedAttempt.reason == ErrorReason.OPEN_BOUNDARY) {
             val strongerMask = getOrBuildMask(
                 bitmap = bitmap,
                 threshold = (baseThresh + 18).coerceAtMost(230),
                 isInverted = isInvertedMode,
                 sealGaps = true,
                 dilationPasses = 2,
+                allowCache = false,
             )
             val retryStrong = runSingleFill(strongerMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = true, useRawBorder = false)
             if (retryStrong is FillResult.Success) return retryStrong
         }
 
-        // Fallback #3: lower-threshold undilated pass for very tiny/narrow plots
-        if (firstAttempt is FillResult.Error && firstAttempt.messageBn.contains("ছোট")) {
-            val rawMask = getOrBuildMask(bitmap, (baseThresh - 10).coerceAtLeast(30), isInvertedMode, sealGaps = false, dilationPasses = 0)
+        // Fallback #3: lower-threshold undilated pass for very tiny/narrow plots (never overwrites primary/tiled cache)
+        if (firstAttempt is FillResult.Error && firstAttempt.reason == ErrorReason.TOO_SMALL) {
+            val rawMask = getOrBuildMask(
+                bitmap = bitmap,
+                threshold = (baseThresh - 10).coerceAtLeast(30),
+                isInverted = isInvertedMode,
+                sealGaps = false,
+                dilationPasses = 0,
+                allowCache = false,
+            )
             val retryThin = runSingleFill(rawMask, tapX, tapY, simplifyEpsilon, snapBackToRaw = false, useRawBorder = true)
             if (retryThin is FillResult.Success) return retryThin
         }
@@ -232,7 +281,10 @@ object AutoDagFloodFillEngine {
                 }
             }
             if (!found) {
-                return FillResult.Error("কালো দাগের ওপর ট্যাপ হয়েছে—দাগের ভেতরের সাদা জায়গায় ট্যাপ করুন")
+                return FillResult.Error(
+                    "কালো দাগের ওপর ট্যাপ হয়েছে—দাগের ভেতরের সাদা জায়গায় ট্যাপ করুন",
+                    ErrorReason.ON_INK,
+                )
             }
         }
 
@@ -255,7 +307,10 @@ object AutoDagFloodFillEngine {
             val idx = queue[head++]
             filledCount++
             if (filledCount >= MAX_FILL_PIXELS) {
-                return FillResult.Error("সীমানা খোলা মনে হচ্ছে—বর্ডার থ্রেশহোল্ড বাড়িয়ে চেষ্টা করুন")
+                return FillResult.Error(
+                    "সীমানা খোলা মনে হচ্ছে—বর্ডার থ্রেশহোল্ড বাড়িয়ে চেষ্টা করুন",
+                    ErrorReason.OPEN_BOUNDARY,
+                )
             }
             val x = idx % ww
             val y = idx / ww
@@ -284,31 +339,38 @@ object AutoDagFloodFillEngine {
         }
 
         if (filledCount < 70) {
-            return FillResult.Error("দাগটি খুব ছোট বা অস্পষ্ট—জুম করে ভেতরে ট্যাপ করুন")
+            return FillResult.Error(
+                "দাগটি খুব ছোট বা অস্পষ্ট—জুম করে ভেতরে ট্যাপ করুন",
+                ErrorReason.TOO_SMALL,
+            )
         }
         if (touchesEdge && (maxX - minX > ww * 0.72f || maxY - minY > wh * 0.72f)) {
-            return FillResult.Error("দাগের আইল খোলা আছে—থ্রেশহোল্ড বাড়ান বা ‘ডকুমেন্ট স্ক্যান’ ফিল্টার দিন")
+            return FillResult.Error(
+                "দাগের আইল খোলা আছে—থ্রেশহোল্ড বাড়ান বা ‘ডকুমেন্ট স্ক্যান’ ফিল্টার দিন",
+                ErrorReason.OPEN_BOUNDARY,
+            )
         }
 
         val contour = traceOuterContour(visited, ww, wh, minX, minY, maxX, maxY)
         if (contour.size < 3) {
-            return FillResult.Error("সীমানা নির্ণয় করা যায়নি—আবার চেষ্টা করুন")
+            return FillResult.Error("সীমানা নির্ণয় করা যায়নি—আবার চেষ্টা করুন", ErrorReason.CONTOUR_FAILED)
         }
 
-        val maxVerts = if (contour.size > 500) 72 else 48
-        val simplifiedLocal = douglasPeuckerClosed(contour, simplifyEpsilon, maxVerts)
-
-        // Snap traced corners back outward onto the true undilated ink center for accurate area
-        val adjusted = if (snapBackToRaw) {
-            simplifiedLocal.map { pt -> snapToNearestRawBorder(mask.rawBorder, ww, wh, pt, radius = 3) }
+        // Snap dense contour points back outward onto the true undilated ink center BEFORE simplification
+        // so corner accuracy improves without jumping across gaps to neighboring plot numbers.
+        val snappedContour = if (snapBackToRaw) {
+            contour.map { pt -> snapToNearestRawBorder(mask.rawBorder, ww, wh, pt, radius = 2) }
         } else {
-            simplifiedLocal
+            contour
         }
+
+        val maxVerts = if (snappedContour.size > 500) 72 else 48
+        val simplifiedLocal = douglasPeuckerClosed(snappedContour, simplifyEpsilon, maxVerts)
 
         val invScale = 1f / scale
-        val finalPoly = adjusted.map { PointFData(it.x * invScale, it.y * invScale) }
+        val finalPoly = simplifiedLocal.map { PointFData(it.x * invScale, it.y * invScale) }
         if (finalPoly.size < 3) {
-            return FillResult.Error("পলিগন তৈরি করা যায়নি—থ্রেশহোল্ড সামঞ্জস্য করুন")
+            return FillResult.Error("পলিগন তৈরি করা যায়নি—থ্রেশহোল্ড সামঞ্জস্য করুন", ErrorReason.CONTOUR_FAILED)
         }
         return FillResult.Success(finalPoly)
     }
@@ -360,23 +422,68 @@ object AutoDagFloodFillEngine {
         if (best != null) return best
         if (bitmap == null || bitmap.isRecycled) return null
 
+        val thresh = borderThreshold.coerceIn(20, 235)
+        // Fast path: query already-cached BooleanArray border mask to avoid slow per-pixel JNI getPixel() calls
+        val curMask = cachedMask
+        if (curMask != null &&
+            curMask.bmpRef.get() === bitmap &&
+            curMask.bmpW == bitmap.width &&
+            curMask.bmpH == bitmap.height &&
+            curMask.genId == bitmap.generationId &&
+            curMask.threshold == thresh &&
+            curMask.isInverted == isInvertedMode
+        ) {
+            val s = curMask.scale
+            val invS = 1f / s
+            val rWork = max(2, (10f * s).toInt())
+            val cx = (candidate.x * s).toInt().coerceIn(0, curMask.ww - 1)
+            val cy = (candidate.y * s).toInt().coerceIn(0, curMask.wh - 1)
+            var bestD = (rWork + 1).toFloat()
+            var bestPt: PointFData? = null
+            for (dy in -rWork..rWork) {
+                val ny = cy + dy
+                if (ny !in 0 until curMask.wh) continue
+                val rowOff = ny * curMask.ww
+                for (dx in -rWork..rWork) {
+                    val nx = cx + dx
+                    if (nx !in 0 until curMask.ww) continue
+                    if (curMask.rawBorder[rowOff + nx]) {
+                        val d = hypot(dx.toFloat(), dy.toFloat())
+                        if (d < bestD) {
+                            bestD = d
+                            bestPt = PointFData(nx * invS, ny * invS)
+                        }
+                    }
+                }
+            }
+            return bestPt
+        }
+
+        // Single batch getPixels call on the tiny 21x21 patch instead of 121 individual getPixel() calls
         val r = 10
-        val cx = candidate.x.toInt().coerceIn(0, bitmap.width - 1)
-        val cy = candidate.y.toInt().coerceIn(0, bitmap.height - 1)
+        val left = (candidate.x.toInt() - r).coerceIn(0, bitmap.width - 1)
+        val top = (candidate.y.toInt() - r).coerceIn(0, bitmap.height - 1)
+        val right = (candidate.x.toInt() + r).coerceIn(left, bitmap.width - 1)
+        val bottom = (candidate.y.toInt() + r).coerceIn(top, bitmap.height - 1)
+        val pw = right - left + 1
+        val ph = bottom - top + 1
+        if (pw <= 0 || ph <= 0) return null
+        val patch = IntArray(pw * ph)
+        bitmap.getPixels(patch, 0, pw, left, top, pw, ph)
+        val cx = candidate.x
+        val cy = candidate.y
         var bestInkDist = r.toFloat() + 1f
         var bestInk: PointFData? = null
-        val thresh = borderThreshold.coerceIn(20, 235)
-        for (dy in -r..r step 2) {
-            val ny = cy + dy
-            if (ny !in 0 until bitmap.height) continue
-            for (dx in -r..r step 2) {
-                val nx = cx + dx
-                if (nx !in 0 until bitmap.width) continue
-                val c = bitmap.getPixel(nx, ny)
+        for (py in 0 until ph) {
+            val ny = top + py
+            val rowOff = py * pw
+            for (px in 0 until pw) {
+                val c = patch[rowOff + px]
                 val lum = (77 * ((c ushr 16) and 0xFF) + 150 * ((c ushr 8) and 0xFF) + 29 * (c and 0xFF)) ushr 8
                 val isLine = if (isInvertedMode) lum > (255 - thresh) else lum < thresh
                 if (isLine) {
-                    val d = hypot(dx.toFloat(), dy.toFloat())
+                    val nx = left + px
+                    val d = hypot(nx - cx, ny - cy)
                     if (d < bestInkDist) {
                         bestInkDist = d
                         bestInk = PointFData(nx.toFloat(), ny.toFloat())

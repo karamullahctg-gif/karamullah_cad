@@ -156,7 +156,7 @@ fun AutoDagScreen(
                     AutoDagCanvas(
                         state = state,
                         cameraController = cameraController,
-                        onTapImage = vm::onCanvasTap,
+                        onTapImage = { x, y, alreadySnapped -> vm.onCanvasTap(x, y, alreadySnapped) },
                         onDragVertexStart = vm::startVertexDrag,
                         onDragVertex = vm::dragVertex,
                         onDragVertexEnd = vm::endVertexDrag,

@@ -75,12 +75,25 @@ internal object AutoDagSplitHelper {
         var h1 = sortedByProj.first()
         var h2 = sortedByProj.last()
         if (sortedByProj.size > 2) {
-            // Choose the adjacent pair straddling the midpoint, else widest pair
-            val straddleIdx = sortedByProj.indexOfFirst { it.lineProj >= midProj }
-            if (straddleIdx > 0) {
-                h1 = sortedByProj[straddleIdx - 1]
-                h2 = sortedByProj[straddleIdx]
-            }
+            val interiorPairs = (0 until sortedByProj.lastIndex)
+                .map { idx -> sortedByProj[idx] to sortedByProj[idx + 1] }
+                .filter { (aHit, bHit) ->
+                    val midX = (aHit.point.x + bHit.point.x) * 0.5f
+                    val midY = (aHit.point.y + bHit.point.y) * 0.5f
+                    AutoDagGeometryHelper.isPointInPolygon(polygon, midX, midY)
+                }
+            if (interiorPairs.isEmpty()) return null
+            val chosen = interiorPairs.minByOrNull { (aHit, bHit) ->
+                val straddlesMid = if (aHit.lineProj <= midProj && bHit.lineProj >= midProj) 0f else 1_000_000f
+                val endpointDist = abs(aHit.lineProj - 0f) + abs(bHit.lineProj - dirLen)
+                straddlesMid + endpointDist
+            } ?: return null
+            h1 = chosen.first
+            h2 = chosen.second
+        } else {
+            val midX = (h1.point.x + h2.point.x) * 0.5f
+            val midY = (h1.point.y + h2.point.y) * 0.5f
+            if (!AutoDagGeometryHelper.isPointInPolygon(polygon, midX, midY)) return null
         }
 
         // Order hits by boundary traversal position

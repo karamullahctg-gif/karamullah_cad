@@ -34,13 +34,14 @@ class AutoDagHistoryRepository(context: Context) {
         return trimmed
     }
 
-    fun delete(entryId: String): List<AutoDagHistoryEntry> {
+    fun delete(entryId: String, activeSourcePath: String? = null): List<AutoDagHistoryEntry> {
         val remaining = loadAll()
         val removed = remaining.firstOrNull { it.id == entryId }
         val updated = remaining.filterNot { it.id == entryId }
-        // Only remove cached sheet file if no other entry references it
+        // Only remove cached sheet file if no other entry AND not the active session references it
         removed?.sourceFilePath?.takeIf { it.isNotBlank() }?.let { path ->
-            if (updated.none { it.sourceFilePath == path }) {
+            val usedByActive = !activeSourcePath.isNullOrBlank() && activeSourcePath == path
+            if (!usedByActive && updated.none { it.sourceFilePath == path }) {
                 runCatching { File(path).delete() }
             }
         }
@@ -83,6 +84,16 @@ class AutoDagHistoryRepository(context: Context) {
                     put("label", p.label)
                     put("colorArgb", p.colorArgb)
                     put("showDiagonals", p.showDiagonals)
+                    put("triangulationStyle", p.triangulationStyle.id)
+                    put("fanCornerIndex", p.fanCornerIndex)
+                    val manualDiagsArr = JSONArray()
+                    p.manualDiagonals.forEach { (a, b) ->
+                        manualDiagsArr.put(JSONObject().apply {
+                            put("a", a)
+                            put("b", b)
+                        })
+                    }
+                    put("manualDiagonals", manualDiagsArr)
                     val ptsArr = JSONArray()
                     p.points.forEach { pt ->
                         ptsArr.put(JSONObject().apply {
@@ -112,14 +123,35 @@ class AutoDagHistoryRepository(context: Context) {
                     }
                 }
                 if (pts.size >= 3) {
+                    val styleId = pObj.optString("triangulationStyle", TriangulationStyle.SHORTEST.id)
+                    val style = TriangulationStyle.entries.firstOrNull { it.id == styleId }
+                        ?: TriangulationStyle.SHORTEST
+                    val fanCorner = pObj.optInt("fanCornerIndex", 0).coerceIn(0, pts.lastIndex)
+                    val manualArr = pObj.optJSONArray("manualDiagonals")
+                    val manualDiags = buildList {
+                        if (manualArr != null) {
+                            for (k in 0 until manualArr.length()) {
+                                val dObj = manualArr.optJSONObject(k) ?: continue
+                                val a = dObj.optInt("a", -1)
+                                val b = dObj.optInt("b", -1)
+                                if (a in pts.indices && b in pts.indices && a != b) {
+                                    add(if (a < b) a to b else b to a)
+                                }
+                            }
+                        }
+                    }.distinct()
                     add(
                         AutoDagPlot(
-                            id = pObj.optString("id"),
+                            id = pObj.optString("id").takeIf { it.isNotBlank() }
+                                ?: java.util.UUID.randomUUID().toString(),
                             number = pObj.optInt("number", 101 + i),
                             label = pObj.optString("label", "দাগ ${101 + i}"),
                             colorArgb = pObj.optInt("colorArgb", AUTO_DAG_PLOT_COLORS.first()),
                             points = pts,
                             showDiagonals = pObj.optBoolean("showDiagonals", false),
+                            triangulationStyle = style,
+                            fanCornerIndex = fanCorner,
+                            manualDiagonals = manualDiags,
                         )
                     )
                 }

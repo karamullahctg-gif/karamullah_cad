@@ -111,7 +111,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshHistory() {
-        _uiState.update { it.copy(historyEntries = historyRepo.loadAll()) }
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { historyRepo.loadAll() }
+            _uiState.update { it.copy(historyEntries = loaded) }
+        }
     }
 
     fun loadFromUri(uri: Uri) {
@@ -123,6 +126,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                 }
             }.onSuccess { loaded ->
                 tileScanJob?.cancel()
+                hdTileController.clear()
                 undoStack.clear()
                 redoStack.clear()
                 val baseTitle = loaded.displayName.substringBeforeLast('.').ifBlank { "নকশা" }
@@ -161,9 +165,18 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         selectedPlotId = null,
                         isAddVertexMode = false,
                         isDeleteVertexMode = false,
+                        isSplitMode = false,
+                        splitFirstPoint = null,
+                        isManualDiagonalMode = false,
+                        manualDiagonalStartVertex = -1,
+                        manualDrawPoints = emptyList(),
+                        showPrintStudio = false,
+                        printPreviewPdfPath = null,
+                        printPreviewPageCount = 0,
                         nextPlotNumber = 101,
                         tapePoints = emptyList(),
                         scaleLinePoints = emptyList(),
+                        pendingScaleLinePx = null,
                         pendingPageSwitchIndex = null,
                         canUndo = false,
                         canRedo = false,
@@ -221,6 +234,8 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             }.onSuccess { loaded ->
+                tileScanJob?.cancel()
+                hdTileController.clear()
                 val computed = if (loaded.pdfPageWidthPt > 1f) {
                     AutoDagScalePreset.computePxPerChain(state.scalePreset, loaded.pdfPageWidthPt, loaded.bitmap.width)
                 } else state.pxPerChain
@@ -240,7 +255,22 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         plots = if (clearPlots) emptyList() else it.plots,
                         selectedPlotId = if (clearPlots) null else it.selectedPlotId,
                         tapePoints = if (clearPlots) emptyList() else it.tapePoints,
+                        manualDrawPoints = if (clearPlots) emptyList() else it.manualDrawPoints,
+                        isAddVertexMode = false,
+                        isDeleteVertexMode = false,
+                        isSplitMode = false,
+                        splitFirstPoint = null,
+                        isManualDiagonalMode = false,
+                        manualDiagonalStartVertex = -1,
                         scaleLinePoints = emptyList(),
+                        pendingScaleLinePx = null,
+                        isTileScanning = false,
+                        scanProgress = 0f,
+                        scanTileRectNorm = null,
+                        showCompareSlider = false,
+                        showPrintStudio = false,
+                        printPreviewPdfPath = null,
+                        printPreviewPageCount = 0,
                         canUndo = if (clearPlots) false else it.canUndo,
                         canRedo = if (clearPlots) false else it.canRedo,
                         isLoading = false,
@@ -272,6 +302,8 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                     Triple(loaded, preset, filtered)
                 }
             }.onSuccess { (loaded, preset, filtered) ->
+                tileScanJob?.cancel()
+                hdTileController.clear()
                 undoStack.clear()
                 redoStack.clear()
                 val nextNum = (entry.plots.maxOfOrNull { it.number } ?: 100) + 1
@@ -306,8 +338,21 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                         nextPlotNumber = nextNum,
                         isAddVertexMode = false,
                         isDeleteVertexMode = false,
+                        isSplitMode = false,
+                        splitFirstPoint = null,
+                        isManualDiagonalMode = false,
+                        manualDiagonalStartVertex = -1,
+                        manualDrawPoints = emptyList(),
+                        showPrintStudio = false,
+                        printPreviewPdfPath = null,
+                        printPreviewPageCount = 0,
+                        isTileScanning = false,
+                        scanProgress = 0f,
+                        scanTileRectNorm = null,
+                        showCompareSlider = false,
                         tapePoints = emptyList(),
                         scaleLinePoints = emptyList(),
+                        pendingScaleLinePx = null,
                         canUndo = false,
                         canRedo = false,
                         isLoading = false,
@@ -324,7 +369,13 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteHistoryEntry(entryId: String) {
-        _uiState.update { it.copy(historyEntries = historyRepo.delete(entryId)) }
+        val activePath = _uiState.value.cachedSourcePath
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                historyRepo.delete(entryId, activeSourcePath = activePath)
+            }
+            _uiState.update { it.copy(historyEntries = updated) }
+        }
     }
 
     fun saveSessionToHistory(title: String, mouzaName: String, ownerName: String) {
@@ -351,34 +402,39 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             totalDecimal = state.totalDecimal,
             plots = state.plots,
         )
-        val updated = historyRepo.upsert(entry)
-        _uiState.update {
-            it.copy(
-                sessionTitle = entry.title,
-                mouzaName = entry.mouzaName,
-                ownerName = entry.ownerName,
-                historyEntries = updated,
-                showSaveDialog = false,
-                statusMessage = "হিস্ট্রিতে ‘${entry.title}’ সংরক্ষিত হয়েছে",
-            )
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) { historyRepo.upsert(entry) }
+            _uiState.update {
+                it.copy(
+                    sessionTitle = entry.title,
+                    mouzaName = entry.mouzaName,
+                    ownerName = entry.ownerName,
+                    historyEntries = updated,
+                    showSaveDialog = false,
+                    statusMessage = "হিস্ট্রিতে ‘${entry.title}’ সংরক্ষিত হয়েছে",
+                )
+            }
         }
     }
 
     fun setToolMode(mode: AutoDagToolMode) {
         _uiState.update {
+            val keepAutoFillModes = mode == AutoDagToolMode.AUTO_FILL
             it.copy(
                 activeTool = mode,
-                isAddVertexMode = if (mode == AutoDagToolMode.AUTO_FILL) it.isAddVertexMode else false,
-                isDeleteVertexMode = if (mode == AutoDagToolMode.AUTO_FILL) it.isDeleteVertexMode else false,
-                isSplitMode = if (mode == AutoDagToolMode.AUTO_FILL) it.isSplitMode else false,
-                splitFirstPoint = if (mode == AutoDagToolMode.AUTO_FILL) it.splitFirstPoint else null,
+                isAddVertexMode = if (keepAutoFillModes) it.isAddVertexMode else false,
+                isDeleteVertexMode = if (keepAutoFillModes) it.isDeleteVertexMode else false,
+                isSplitMode = if (keepAutoFillModes) it.isSplitMode else false,
+                splitFirstPoint = if (keepAutoFillModes) it.splitFirstPoint else null,
+                isManualDiagonalMode = if (keepAutoFillModes) it.isManualDiagonalMode else false,
+                manualDiagonalStartVertex = if (keepAutoFillModes) it.manualDiagonalStartVertex else -1,
                 scaleLinePoints = if (mode == AutoDagToolMode.SCALE_LINE) it.scaleLinePoints else emptyList(),
                 pendingScaleLinePx = if (mode == AutoDagToolMode.SCALE_LINE) it.pendingScaleLinePx else null,
             )
         }
     }
 
-    fun onCanvasTap(imageX: Float, imageY: Float) {
+    fun onCanvasTap(imageX: Float, imageY: Float, alreadySnapped: Boolean = false) {
         val state = _uiState.value
         val bmp = state.filteredBitmap ?: state.sourceBitmap ?: return
         if (imageX < 0f || imageY < 0f || imageX > bmp.width || imageY > bmp.height) return
@@ -390,7 +446,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             }
             AutoDagToolMode.MANUAL_DRAW -> {
                 val raw = PointFData(imageX, imageY)
-                val snapped = if (state.displaySettings.enableMagneticSnap) {
+                val snapped = if (!alreadySnapped && state.displaySettings.enableMagneticSnap) {
                     val others = state.plots.flatMap { it.points } + state.manualDrawPoints
                     AutoDagFloodFillEngine.findMagneticSnapTarget(
                         bitmap = bmp,
@@ -585,6 +641,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 isAddVertexMode = next,
                 isDeleteVertexMode = false,
+                isSplitMode = false,
+                splitFirstPoint = null,
+                isManualDiagonalMode = false,
+                manualDiagonalStartVertex = -1,
                 activeTool = if (next) AutoDagToolMode.AUTO_FILL else it.activeTool,
                 statusMessage = if (next) "দাগের যেকোনো বাহুর কাছে ট্যাপ করে নতুন বিন্দু যোগ করুন" else null,
             )
@@ -597,6 +657,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 isDeleteVertexMode = next,
                 isAddVertexMode = false,
+                isSplitMode = false,
+                splitFirstPoint = null,
+                isManualDiagonalMode = false,
+                manualDiagonalStartVertex = -1,
                 activeTool = if (next) AutoDagToolMode.AUTO_FILL else it.activeTool,
                 statusMessage = if (next) "যে কোণার বিন্দুটি বাদ দিতে চান সেটিতে ট্যাপ করুন" else null,
             )
@@ -691,6 +755,10 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
                 selectedPlotId = if (deletedSelected) null else it.selectedPlotId,
                 isAddVertexMode = if (deletedSelected) false else it.isAddVertexMode,
                 isDeleteVertexMode = if (deletedSelected) false else it.isDeleteVertexMode,
+                isSplitMode = if (deletedSelected) false else it.isSplitMode,
+                splitFirstPoint = if (deletedSelected) null else it.splitFirstPoint,
+                isManualDiagonalMode = if (deletedSelected) false else it.isManualDiagonalMode,
+                manualDiagonalStartVertex = if (deletedSelected) -1 else it.manualDiagonalStartVertex,
             )
         }
     }
@@ -707,8 +775,16 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 plots = emptyList(),
                 selectedPlotId = null,
+                isAddVertexMode = false,
+                isDeleteVertexMode = false,
+                isSplitMode = false,
+                splitFirstPoint = null,
+                isManualDiagonalMode = false,
+                manualDiagonalStartVertex = -1,
+                manualDrawPoints = emptyList(),
                 tapePoints = emptyList(),
                 scaleLinePoints = emptyList(),
+                pendingScaleLinePx = null,
                 nextPlotNumber = 101,
                 showResetConfirm = false,
                 statusMessage = "সব দাগ ও মাপ রিসেট করা হয়েছে",

@@ -282,8 +282,13 @@ internal fun AutoDagScaleSheet(
                             ) {
                                 Icon(Icons.Filled.Remove, contentDescription = "দূরত্ব কমান", tint = SurveyNavy, modifier = Modifier.padding(8.dp).size(18.dp))
                             }
+                            val distLabel = if (calibrationDistance % 1f == 0f) {
+                                AutoDagFormatter.formatNumber(calibrationDistance.toInt())
+                            } else {
+                                AutoDagFormatter.formatPx(calibrationDistance, 1)
+                            }
                             Text(
-                                "${AutoDagFormatter.formatNumber(calibrationDistance.toInt())} ${calibrationUnit.labelBn}",
+                                "$distLabel ${calibrationUnit.labelBn}",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 color = SurveyNavy,
@@ -316,10 +321,11 @@ internal fun AutoDagScaleSheet(
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 7.dp)) {
                                     Text(
-                                        AutoDagFormatter.formatNumber(quickDist.toInt()),
+                                        "${AutoDagFormatter.formatNumber(quickDist.toInt())} ${calibrationUnit.labelBn}",
                                         color = if (active) Color(0xFF92400E) else MutedText,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 12.sp,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
                                     )
                                 }
                             }

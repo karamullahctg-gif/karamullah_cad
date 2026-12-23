@@ -93,6 +93,8 @@ internal object AutoDagTileScanEngine {
         val globalPaperLum = estimateGlobalPaperLum(workBmp, ww, wh, isInverted)
 
         var done = 0
+        // Pass 1: estimate a compact local paper luminance grid for smooth seam-free blending
+        val tileThreshGrid = FloatArray(rows * cols)
         try {
             for (r in 0 until rows) {
                 for (c in 0 until cols) {
@@ -100,13 +102,35 @@ internal object AutoDagTileScanEngine {
                     val coreT = (r * cellH).roundToInt().coerceIn(0, wh - 1)
                     val coreR = if (c == cols - 1) ww else ((c + 1) * cellW).roundToInt().coerceIn(coreL + 1, ww)
                     val coreB = if (r == rows - 1) wh else ((r + 1) * cellH).roundToInt().coerceIn(coreT + 1, wh)
-
                     val tileL = (coreL - padX).coerceAtLeast(0)
                     val tileT = (coreT - padY).coerceAtLeast(0)
                     val tileR = (coreR + padX).coerceAtMost(ww)
                     val tileB = (coreB + padY).coerceAtMost(wh)
                     val tw = (tileR - tileL).coerceAtLeast(1)
                     val th = (tileB - tileT).coerceAtLeast(1)
+                    val samplePixels = IntArray(tw * th)
+                    workBmp.getPixels(samplePixels, 0, tw, tileL, tileT, tw, th)
+                    val localPaperLum = estimateTilePaperLum(samplePixels, isInverted)
+                    val refPaperLum = globalPaperLum * 0.75f + localPaperLum * 0.25f
+                    val paperDelta = (refPaperLum - globalPaperLum).coerceIn(-22f, 22f)
+                    val tVal = if (isInverted) {
+                        (safeThresh - paperDelta * 0.45f).coerceIn(20f, 235f)
+                    } else {
+                        (safeThresh + paperDelta * 0.45f).coerceIn(20f, 235f)
+                    }
+                    tileThreshGrid[r * cols + c] = tVal
+                }
+            }
+
+            // Pass 2: apply bilinearly interpolated threshold per tile core so adjacent tiles never show seams
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val coreL = (c * cellW).roundToInt().coerceIn(0, ww - 1)
+                    val coreT = (r * cellH).roundToInt().coerceIn(0, wh - 1)
+                    val coreR = if (c == cols - 1) ww else ((c + 1) * cellW).roundToInt().coerceIn(coreL + 1, ww)
+                    val coreB = if (r == rows - 1) wh else ((r + 1) * cellH).roundToInt().coerceIn(coreT + 1, wh)
+                    val tw = (coreR - coreL).coerceAtLeast(1)
+                    val th = (coreB - coreT).coerceAtLeast(1)
 
                     onProgress(
                         ScanProgress(
@@ -123,25 +147,25 @@ internal object AutoDagTileScanEngine {
                     )
 
                     val tilePixels = IntArray(tw * th)
-                    workBmp.getPixels(tilePixels, 0, tw, tileL, tileT, tw, th)
+                    workBmp.getPixels(tilePixels, 0, tw, coreL, coreT, tw, th)
 
-                    // Local paper luminance blended tightly (25% local / 75% global) for stain resilience without seams
-                    val localPaperLum = estimateTilePaperLum(tilePixels, isInverted)
-                    val refPaperLum = globalPaperLum * 0.75f + localPaperLum * 0.25f
-                    val paperDelta = (refPaperLum - globalPaperLum).coerceIn(-22f, 22f)
-                    val effectiveThresh = if (isInverted) {
-                        (safeThresh - paperDelta * 0.45f).roundToInt().coerceIn(20, 235)
-                    } else {
-                        (safeThresh + paperDelta * 0.45f).roundToInt().coerceIn(20, 235)
-                    }
-
-                    // Write only the crisp interior core rectangle so overlap seams stay exact and duplicate-free
                     for (y in coreT until coreB) {
-                        val localY = y - tileT
-                        val srcRowOff = localY * tw
+                        val fy = ((y + 0.5f) / cellH - 0.5f).coerceIn(0f, (rows - 1).toFloat())
+                        val r0 = fy.toInt()
+                        val r1 = min(rows - 1, r0 + 1)
+                        val ty = fy - r0
+                        val srcRowOff = (y - coreT) * tw
                         val dstRowOff = y * ww
                         for (x in coreL until coreR) {
-                            val px = tilePixels[srcRowOff + (x - tileL)]
+                            val fx = ((x + 0.5f) / cellW - 0.5f).coerceIn(0f, (cols - 1).toFloat())
+                            val c0 = fx.toInt()
+                            val c1 = min(cols - 1, c0 + 1)
+                            val tx = fx - c0
+                            val topT = tileThreshGrid[r0 * cols + c0] * (1f - tx) + tileThreshGrid[r0 * cols + c1] * tx
+                            val botT = tileThreshGrid[r1 * cols + c0] * (1f - tx) + tileThreshGrid[r1 * cols + c1] * tx
+                            val effectiveThresh = (topT * (1f - ty) + botT * ty).roundToInt().coerceIn(20, 235)
+
+                            val px = tilePixels[srcRowOff + (x - coreL)]
                             val lum = (77 * ((px ushr 16) and 0xFF) +
                                 150 * ((px ushr 8) and 0xFF) +
                                 29 * (px and 0xFF)) ushr 8

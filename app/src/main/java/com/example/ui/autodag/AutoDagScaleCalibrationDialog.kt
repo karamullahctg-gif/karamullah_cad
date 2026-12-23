@@ -69,7 +69,8 @@ internal fun AutoDagScaleCalibrationDialog(
         )
     }
     var selectedUnit by remember(initialUnit) { mutableStateOf(initialUnit) }
-    val parsedDist = distanceText.trim().toFloatOrNull()?.takeIf { it > 0f }
+    val normalizedDistText = normalizeDigitsToAscii(distanceText.trim())
+    val parsedDist = normalizedDistText.toFloatOrNull()?.takeIf { it > 0f }
     val previewFeetPerPx = if (parsedDist != null && measuredPx > 1f) {
         (parsedDist * selectedUnit.feetFactor) / measuredPx
     } else null
@@ -119,7 +120,10 @@ internal fun AutoDagScaleCalibrationDialog(
                 OutlinedTextField(
                     value = distanceText,
                     onValueChange = { s ->
-                        if (s.isEmpty() || s.matches(Regex("^\\d*\\.?\\d*$"))) distanceText = s
+                        val normalized = normalizeDigitsToAscii(s)
+                        if (normalized.isEmpty() || normalized.matches(Regex("^\\d*\\.?\\d*$"))) {
+                            distanceText = s
+                        }
                     },
                     label = { Text("বাস্তব দৈর্ঘ্য") },
                     singleLine = true,
@@ -138,7 +142,7 @@ internal fun AutoDagScaleCalibrationDialog(
                         "330" to "৩৩০ ফুট",
                         "660" to "৬৬০ (৫ জরীপ)",
                     ).forEach { (valStr, label) ->
-                        val active = distanceText == valStr
+                        val active = normalizedDistText == valStr
                         Surface(
                             color = if (active) amberSoft else SoftCanvasTint,
                             shape = RoundedCornerShape(10.dp),
@@ -234,5 +238,16 @@ internal fun AutoDagScaleCalibrationDialog(
                 }
             }
         }
+    }
+}
+
+private fun normalizeDigitsToAscii(raw: String): String = buildString(raw.length) {
+    for (ch in raw) {
+        append(
+            when (ch) {
+                in '০'..'৯' -> ('0' + (ch - '০'))
+                else -> ch
+            }
+        )
     }
 }

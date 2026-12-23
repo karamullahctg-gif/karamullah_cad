@@ -28,6 +28,26 @@ internal object AutoDagGeometryHelper {
         return (abs(sum) * 0.5).toFloat()
     }
 
+    private fun polygonCentroid(pts: List<PointFData>): Pair<Float, Float> {
+        if (pts.isEmpty()) return 0f to 0f
+        var twiceArea = 0.0
+        var cx = 0.0
+        var cy = 0.0
+        for (i in pts.indices) {
+            val j = (i + 1) % pts.size
+            val cross = pts[i].x.toDouble() * pts[j].y.toDouble() -
+                pts[j].x.toDouble() * pts[i].y.toDouble()
+            twiceArea += cross
+            cx += (pts[i].x.toDouble() + pts[j].x.toDouble()) * cross
+            cy += (pts[i].y.toDouble() + pts[j].y.toDouble()) * cross
+        }
+        if (abs(twiceArea) < 1e-4) {
+            return pts.map { it.x }.average().toFloat() to pts.map { it.y }.average().toFloat()
+        }
+        val factor = 1.0 / (3.0 * twiceArea)
+        return (cx * factor).toFloat() to (cy * factor).toFloat()
+    }
+
     fun isPointInPolygon(pts: List<PointFData>, x: Float, y: Float): Boolean {
         if (pts.size < 3) return false
         var inside = false
@@ -64,8 +84,7 @@ internal object AutoDagGeometryHelper {
         val candMinY = candidatePts.minOf { it.y }
         val candMaxY = candidatePts.maxOf { it.y }
         val candArea = polygonAreaPx(candidatePts).coerceAtLeast(1f)
-        val candCx = candidatePts.map { it.x }.average().toFloat()
-        val candCy = candidatePts.map { it.y }.average().toFloat()
+        val (candCx, candCy) = polygonCentroid(candidatePts)
 
         for (plot in existingPlots) {
             if (plot.points.size < 3) continue

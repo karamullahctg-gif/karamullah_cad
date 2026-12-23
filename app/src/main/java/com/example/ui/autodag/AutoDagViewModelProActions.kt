@@ -94,6 +94,8 @@ internal fun AutoDagViewModel.toggleSplitMode() {
             splitFirstPoint = null,
             isAddVertexMode = false,
             isDeleteVertexMode = false,
+            isManualDiagonalMode = false,
+            manualDiagonalStartVertex = -1,
             activeTool = if (next) AutoDagToolMode.AUTO_FILL else it.activeTool,
             statusMessage = if (next) "দাগের ১ম বিন্দুতে ট্যাপ করুন (যেখান থেকে ভাগ করবেন)" else null,
         )
@@ -129,9 +131,11 @@ internal fun AutoDagViewModel.handleSplitTap(plot: AutoDagPlot, rawTap: PointFDa
     val num1 = state.nextPlotNumber
     val num2 = num1 + 1
     val c1 = plot.colorArgb
-    val c2 = AUTO_DAG_PLOT_COLORS[(state.plots.size + 1) % AUTO_DAG_PLOT_COLORS.size]
-    val p1 = AutoDagPlot(number = num1, label = "${plot.label} (বণ্টন ১)", colorArgb = c1, points = split.first)
-    val p2 = AutoDagPlot(number = num2, label = "${plot.label} (বণ্টন ২)", colorArgb = c2, points = split.second)
+    val colorCandidates = AUTO_DAG_PLOT_COLORS.filterNot { it == c1 }
+    val c2 = colorCandidates[(state.plots.size + 1) % colorCandidates.size]
+    val baseLabel = plot.label.replace(Regex("\\s*\\(বণ্টন\\s+[০-৯0-9]+\\)$"), "").trim().ifBlank { plot.label }
+    val p1 = AutoDagPlot(number = num1, label = "$baseLabel (বণ্টন ১)", colorArgb = c1, points = split.first)
+    val p2 = AutoDagPlot(number = num2, label = "$baseLabel (বণ্টন ২)", colorArgb = c2, points = split.second)
     val updatedPlots = state.plots.flatMap { p -> if (p.id == plot.id) listOf(p1, p2) else listOf(p) }
     uiStateMutable.update {
         it.copy(

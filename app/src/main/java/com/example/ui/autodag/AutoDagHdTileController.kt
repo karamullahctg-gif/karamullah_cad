@@ -275,6 +275,7 @@ internal class AutoDagHdTileController(
                     drawColor(Color.WHITE)
                     drawBitmap(region, 0f, 0f, null)
                 }
+                region.recycle()
                 white
             } else region
             // Raster images lack physical page inch dimensions; 0 signals crisp original-resolution HD tile

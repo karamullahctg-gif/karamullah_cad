@@ -112,7 +112,7 @@ object AutoDagExportHelper {
         val subtitle = buildList {
             if (state.mouzaName.isNotBlank()) add("মৌজা: ${state.mouzaName}")
             if (state.ownerName.isNotBlank()) add("মালিক: ${state.ownerName}")
-            add("স্কেল: ${state.scalePreset.labelBn}")
+            add("স্কেল: ১:${AutoDagFormatter.formatNumber(state.effectiveRfDenominator)} (${state.scalePreset.labelBn})")
         }.joinToString("  •  ")
         canvas.drawText(subtitle, 56f, 118f, subPaint)
 
@@ -208,6 +208,9 @@ object AutoDagExportHelper {
             }
 
             if (state.displaySettings.showEdgeLengths) {
+                val c = plot.centroid()
+                val scx = ox + c.x * fitScale
+                val scy = oy + c.y * fitScale
                 val edges = plot.edgeLengthsFeet(fpp)
                 edges.forEachIndexed { i, ft ->
                     val a = plot.points[i]
@@ -216,7 +219,8 @@ object AutoDagExportHelper {
                     val ay = oy + a.y * fitScale
                     val bx = ox + b.x * fitScale
                     val by = oy + b.y * fitScale
-                    if (hypot(bx - ax, by - ay) < 42f) return@forEachIndexed
+                    val len = hypot(bx - ax, by - ay)
+                    if (len < 42f) return@forEachIndexed
                     val txt = AutoDagFormatter.formatLength(ft, lengthUnit)
                     labelPaint.textSize = 20f
                     labelPaint.color = plot.colorArgb
@@ -224,8 +228,16 @@ object AutoDagExportHelper {
                     haloPaint.strokeWidth = 5f
                     val mx = (ax + bx) * 0.5f
                     val my = (ay + by) * 0.5f
-                    canvas.drawText(txt, mx, my, haloPaint)
-                    canvas.drawText(txt, mx, my, labelPaint)
+                    var nx = -(by - ay) / len
+                    var ny = (bx - ax) / len
+                    if ((mx - scx) * nx + (my - scy) * ny < 0f) {
+                        nx = -nx
+                        ny = -ny
+                    }
+                    val lx = mx + nx * 16f
+                    val ly = my + ny * 16f + 6f
+                    canvas.drawText(txt, lx, ly, haloPaint)
+                    canvas.drawText(txt, lx, ly, labelPaint)
                 }
             }
 

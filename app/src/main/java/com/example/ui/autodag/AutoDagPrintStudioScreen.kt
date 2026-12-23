@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,6 +98,7 @@ import com.example.ui.theme.SoftCanvasTint
 import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.SurveyNavy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -130,8 +132,13 @@ internal fun AutoDagPrintStudioScreen(
     var settingsInitialTab by remember { mutableIntStateOf(0) }
     var showQuickHeaderEdit by remember { mutableStateOf(false) }
     var previewPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
-    var previewPdfFile by remember { mutableStateOf<File?>(null) }
     var isRenderingPreview by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            previewPages.forEach { if (!it.isRecycled) it.recycle() }
+        }
+    }
 
     // Regenerate multi-page PDF preview when entering Tab 1 or changing any print/metadata setting
     LaunchedEffect(
@@ -173,15 +180,21 @@ internal fun AutoDagPrintStudioScreen(
         state.displaySettings.lengthUnit,
     ) {
         if (ps.activeTab == 1 && state.sourceBitmap != null) {
+            delay(260L)
             isRenderingPreview = true
             runCatching {
                 val res = AutoDagCadPdfExporter.renderPreviewPdf(context, state)
-                val bitmaps = withContext(Dispatchers.IO) { renderPdfPagesToBitmaps(res.file) }
-                res.file to bitmaps
-            }.onSuccess { (file, bmps) ->
-                previewPdfFile = file
+                withContext(Dispatchers.IO) { renderPdfPagesToBitmaps(res.file) }
+            }.onSuccess { bmps ->
+                val oldPages = previewPages
                 previewPages = bmps
                 isRenderingPreview = false
+                if (oldPages.isNotEmpty()) {
+                    scope.launch {
+                        delay(450L)
+                        oldPages.forEach { old -> if (!old.isRecycled && bmps.none { it === old }) old.recycle() }
+                    }
+                }
             }.onFailure {
                 isRenderingPreview = false
             }
@@ -279,7 +292,7 @@ internal fun AutoDagPrintStudioScreen(
                         .pointerInput(Unit) {
                             detectTransformGestures { _, pan, zoom, _ ->
                                 onUpdatePrintSettings { cur ->
-                                    val newZ = (cur.cropZoom * zoom).coerceIn(1f, 5f)
+                                    val newZ = (cur.cropZoom * zoom).coerceIn(1f, 4.5f)
                                     val sens = 0.0014f / newZ
                                     cur.copy(
                                         cropZoom = newZ,
@@ -402,7 +415,7 @@ internal fun AutoDagPrintStudioScreen(
                     ) {
                         Text("জুম:", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SurveyNavy)
                         Slider(
-                            value = ps.cropZoom,
+                            value = ps.cropZoom.coerceIn(1f, 4.5f),
                             onValueChange = { z -> onUpdatePrintSettings { it.copy(cropZoom = z) } },
                             valueRange = 1f..4.5f,
                             colors = SliderDefaults.colors(thumbColor = MapBlue, activeTrackColor = MapBlue),
@@ -427,9 +440,19 @@ internal fun AutoDagPrintStudioScreen(
                     Button(
                         onClick = {
                             scope.launch {
-                                val file = previewPdfFile ?: AutoDagCadPdfExporter.renderPreviewPdf(context, state).file
-                                previewPdfFile = file
-                                AutoDagCadPdfExporter.printPdfFile(context, file, ps.pageSize, state.sessionTitle)
+                                isRenderingPreview = true
+                                runCatching {
+                                    AutoDagCadPdfExporter.renderPreviewPdf(context, state).file
+                                }.onSuccess { file ->
+                                    AutoDagCadPdfExporter.printPdfFile(context, file, ps.pageSize, state.sessionTitle)
+                                }.onFailure {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "প্রিন্টের জন্য PDF তৈরি করা যায়নি",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                                isRenderingPreview = false
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
@@ -609,7 +632,7 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
 
         val mapL = tbL + 22f * s; val mapT = tbT + tbH + 18f * s; val mapW = tbW - 44f * s
         val legH = if (ps.showLegendTable && ps.showMiniTable && state.plots.isNotEmpty() && !isLand) 220f * s else 0f
-        val sigH = if (ps.showSignatures) 66f * s else 0f
+        val sigH = if (ps.showSignatures && !isLand) 66f * s else 0f
         val footH = 62f * s
         val mapH = (size.height - tbL - footH - sigH - legH - mapT - 16f * s).coerceAtLeast(60f)
 
@@ -721,7 +744,7 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
         }
 
         val footY = size.height - tbL - footH
-        if (ps.showSignatures) {
+        if (ps.showSignatures && !isLand) {
             val lineY = footY - 30f * s
             val sigW = (mapW * 0.28f).coerceAtLeast(40f)
             drawLine(tpl.borderColor, Offset(mapL + 12f * s, lineY), Offset(mapL + 12f * s + sigW, lineY), 1.5f * s)

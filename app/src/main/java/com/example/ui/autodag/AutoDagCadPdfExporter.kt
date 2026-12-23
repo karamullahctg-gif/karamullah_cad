@@ -66,8 +66,8 @@ object AutoDagCadPdfExporter {
             val maxY = allPts.maxOf { it.y }
             val padX = max(80f, (maxX - minX) * 0.35f)
             val padY = max(80f, (maxY - minY) * 0.35f)
-            val cw = ((maxX - minX) + padX * 2f) / ps.cropZoom.coerceIn(0.6f, 4f)
-            val ch = ((maxY - minY) + padY * 2f) / ps.cropZoom.coerceIn(0.6f, 4f)
+            val cw = ((maxX - minX) + padX * 2f) / ps.cropZoom.coerceIn(0.6f, 4.5f)
+            val ch = ((maxY - minY) + padY * 2f) / ps.cropZoom.coerceIn(0.6f, 4.5f)
             val cx = (minX + maxX) * 0.5f + (ps.cropCenterXNorm - 0.5f) * fw * 0.4f
             val cy = (minY + maxY) * 0.5f + (ps.cropCenterYNorm - 0.5f) * fh * 0.4f
             val left = (cx - cw * 0.5f).coerceIn(0f, (fw - cw.coerceAtMost(fw)).coerceAtLeast(0f))
@@ -75,7 +75,7 @@ object AutoDagCadPdfExporter {
             return CropRectPx(left, top, cw.coerceAtMost(fw), ch.coerceAtMost(fh))
         }
 
-        val z = ps.cropZoom.coerceIn(1f, 5f)
+        val z = ps.cropZoom.coerceIn(1f, 4.5f)
         val cw = fw / z
         val ch = fh / z
         val cx = ps.cropCenterXNorm.coerceIn(0f, 1f) * fw
@@ -363,11 +363,24 @@ object AutoDagCadPdfExporter {
             }
 
             if (ps.showEdgeLengths) {
+                val c = plot.centroid()
+                val scx = mapX(c.x)
+                val scy = mapY(c.y)
                 plot.edgeLengthsFeet(fpp).forEachIndexed { idx, ft ->
                     val a = plot.points[idx]; val b = plot.points[(idx + 1) % plot.points.size]
                     val ax = mapX(a.x); val ay = mapY(a.y); val bx = mapX(b.x); val by = mapY(b.y)
-                    if (hypot(bx - ax, by - ay) < 42f) return@forEachIndexed
-                    drawStyledText(canvas, AutoDagFormatter.formatLength(ft, lengthUnit), (ax + bx) * 0.5f, (ay + by) * 0.5f, 19f * textFactor, plot.colorArgb, ps.showHaloOutline, labelPaint, haloPaint)
+                    val len = hypot(bx - ax, by - ay)
+                    if (len < 42f) return@forEachIndexed
+                    val mx = (ax + bx) * 0.5f
+                    val my = (ay + by) * 0.5f
+                    var nx = -(by - ay) / len
+                    var ny = (bx - ax) / len
+                    if ((mx - scx) * nx + (my - scy) * ny < 0f) {
+                        nx = -nx
+                        ny = -ny
+                    }
+                    val offsetPx = 16f * textFactor
+                    drawStyledText(canvas, AutoDagFormatter.formatLength(ft, lengthUnit), mx + nx * offsetPx, my + ny * offsetPx + 5f * textFactor, 19f * textFactor, plot.colorArgb, ps.showHaloOutline, labelPaint, haloPaint)
                 }
             }
 
@@ -525,6 +538,17 @@ object AutoDagCadPdfExporter {
             val rBottom = y - 28f + rowH
             canvas.drawLine(margin + 12f, rBottom, pageW - margin - 12f, rBottom, lineP)
             y = rBottom + 28f
+        }
+
+        // Ensure Totals strip fits on current page above footer/signatures
+        if (y + 64f > bottomLimit) {
+            doc.finishPage(page)
+            pageNum++
+            page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+            canvas = page.canvas
+            addedPages++
+            drawHeader(canvas, pageNum)
+            y = margin + 178f
         }
 
         // Totals strip
