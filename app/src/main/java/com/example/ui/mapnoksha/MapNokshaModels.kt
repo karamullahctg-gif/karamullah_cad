@@ -347,6 +347,7 @@ data class MapNokshaUiState(
     val lastPdfExport: HybridPdfExportResult? = null,
     val historyEntries: List<MapNokshaHistoryEntry> = emptyList(),
     val searchQuery: String = "",
+    val searchSuggestions: List<SearchLocationResult> = emptyList(),
     val isSearching: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,

@@ -12,6 +12,7 @@ import com.example.model.formatMouzaScaleShort
 import com.example.model.toBengaliDigits
 import com.example.processing.MapImageProcessor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,7 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
     private val tileController = MapNokshaTileController(application, viewModelScope, _uiState)
     private val measureController = MapNokshaMeasureController(_uiState, ::saveCurrentToHistory)
     private val overlayAdjuster = MapNokshaOverlayAdjuster(_uiState, ::saveCurrentToHistory, ::showStatusMessage)
+    private var searchJob: Job? = null
 
     // ── Workspace & Tool Mode ──────────────────────────────────────────────
     fun setWorkspaceMode(mode: MapWorkspaceMode) {
@@ -307,10 +309,42 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
     fun showStatusMessage(message: String) { _uiState.update { it.copy(statusMessage = message) } }
 
     fun toggleSearchBarExpanded(expanded: Boolean? = null) {
-        _uiState.update { it.copy(isSearchBarExpanded = expanded ?: !it.isSearchBarExpanded, errorMessage = null) }
+        val next = expanded ?: !_uiState.value.isSearchBarExpanded
+        if (!next) searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isSearchBarExpanded = next,
+                isSearching = if (!next) false else it.isSearching,
+                searchSuggestions = if (!next) emptyList() else it.searchSuggestions,
+                errorMessage = null,
+            )
+        }
     }
 
-    fun updateSearchQuery(query: String) { _uiState.update { it.copy(searchQuery = query) } }
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query, searchSuggestions = emptyList(), errorMessage = null) }
+    }
+
+    fun clearSearchQuery() {
+        searchJob?.cancel()
+        _uiState.update { it.copy(searchQuery = "", searchSuggestions = emptyList(), isSearching = false, errorMessage = null) }
+    }
+
+    fun selectSearchResult(result: SearchLocationResult) {
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isSearching = false,
+                isSearchBarExpanded = false,
+                searchSuggestions = emptyList(),
+                step = MapNokshaStep.MAP,
+                mapCameraTarget = result.point,
+                mapCameraZoom = result.recommendedZoom,
+                mapMoveVersion = it.mapMoveVersion + 1,
+                statusMessage = "গিয়েছেন: ${result.title}",
+            )
+        }
+    }
 
     fun updateCrosshairViewport(center: GeoPoint, zoom: Double, metersPerPx: Float = 0f) {
         _uiState.update { current ->
@@ -327,25 +361,47 @@ class MapNokshaViewModel(application: Application) : AndroidViewModel(applicatio
     fun runSearch() {
         val query = _uiState.value.searchQuery.trim()
         if (query.isEmpty()) return
-        val result = PlaceSearchService.resolveOffline(query)
-        if (result != null) {
-            _uiState.update {
-                it.copy(
-                    isSearching = false,
-                    isSearchBarExpanded = false,
-                    step = MapNokshaStep.MAP,
-                    mapCameraTarget = result.point,
-                    mapCameraZoom = result.recommendedZoom,
-                    mapMoveVersion = it.mapMoveVersion + 1,
-                    statusMessage = "স্থানাঙ্কে যাওয়া হয়েছে: ${result.displayName}",
-                )
+        searchJob?.cancel()
+
+        // 1. Instant 100% offline coordinate/DMS/full-URL parsing
+        val offline = PlaceSearchService.resolveOffline(query)
+        if (offline != null) {
+            selectSearchResult(offline)
+            return
+        }
+
+        // 2. Short Google Maps URL or free place-name search (zero billing, zero API key)
+        val context = getApplication<Application>()
+        _uiState.update { it.copy(isSearching = true, searchSuggestions = emptyList(), errorMessage = null) }
+        searchJob = viewModelScope.launch {
+            val shortUrl = PlaceSearchService.extractShortMapsUrl(query)
+            if (shortUrl != null) {
+                val resolved = PlaceSearchService.resolveShortMapsUrl(shortUrl)
+                if (resolved != null) {
+                    selectSearchResult(resolved)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isSearching = false,
+                            errorMessage = "সংক্ষিপ্ত লিংকটি খোলা যায়নি — ইন্টারনেট দেখুন বা সরাসরি Lat, Lng দিন",
+                        )
+                    }
+                }
+                return@launch
             }
-        } else {
-            _uiState.update {
-                it.copy(
-                    isSearching = false,
-                    errorMessage = "সঠিক Lat, Lng লিখুন বা Google Maps লিংক পেস্ট করুন (যেমন: 22.3569, 91.7832)",
-                )
+
+            val results = PlaceSearchService.searchPlacesFree(context, query)
+            when {
+                results.size == 1 -> selectSearchResult(results.first())
+                results.isNotEmpty() -> _uiState.update {
+                    it.copy(isSearching = false, searchSuggestions = results)
+                }
+                else -> _uiState.update {
+                    it.copy(
+                        isSearching = false,
+                        errorMessage = "কোনো জায়গা পাওয়া যায়নি — বানান ঠিক করুন, ইন্টারনেট দেখুন বা Lat, Lng লিখুন",
+                    )
+                }
             }
         }
     }

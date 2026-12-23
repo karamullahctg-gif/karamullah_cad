@@ -23,12 +23,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Architecture
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,15 +48,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +94,9 @@ internal fun MapTopSearchOverlay(
     onRequestLocationPermission: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    LaunchedEffect(state.isSearchBarExpanded) {
+        if (!state.isSearchBarExpanded) focusManager.clearFocus()
+    }
     if (!state.isSearchBarExpanded) {
         Row(
             modifier = modifier.padding(start = 12.dp, top = 12.dp),
@@ -93,7 +104,7 @@ internal fun MapTopSearchOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
-                color = PureWhite.copy(alpha = 0.94f),
+                color = PureWhite.copy(alpha = 0.95f),
                 shape = RoundedCornerShape(50),
                 shadowElevation = 4.dp,
                 border = BorderStroke(1.dp, SubtleBorder),
@@ -104,23 +115,24 @@ internal fun MapTopSearchOverlay(
                     .testTag("map_search_expand_button"),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Search,
-                        contentDescription = "অফলাইন Lat, Lng খুঁজুন",
+                        contentDescription = "জায়গা, লিংক বা স্থানাঙ্ক খুঁজুন",
                         tint = SurveyNavy,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "Lat, Lng",
+                        text = "খুঁজুন • Lat, Lng",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp,
                         ),
                         color = SurveyNavy,
+                        maxLines = 1,
                     )
                 }
             }
@@ -142,82 +154,193 @@ internal fun MapTopSearchOverlay(
             }
         }
     } else {
-        Surface(
-            color = PureWhite.copy(alpha = 0.97f),
-            shape = RoundedCornerShape(16.dp),
-            shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, SurveyNavy.copy(alpha = 0.35f)),
+        val clipboardManager = LocalClipboardManager.current
+        val focusRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            runCatching { focusRequester.requestFocus() }
+        }
+
+        Column(
             modifier = modifier
                 .padding(start = 12.dp, top = 12.dp, end = 68.dp)
                 .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                modifier = Modifier.padding(start = 10.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                color = PureWhite.copy(alpha = 0.98f),
+                shape = RoundedCornerShape(16.dp),
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.2.dp, SurveyNavy.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                IconButton(
-                    onClick = { focusManager.clearFocus(); vm.toggleSearchBarExpanded(false) },
-                    modifier = Modifier.testTag("map_search_close_button"),
+                Row(
+                    modifier = Modifier.padding(start = 2.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = "বন্ধ করুন", tint = MutedText, modifier = Modifier.size(19.dp))
-                }
-                Box(
-                    modifier = Modifier.weight(1f).padding(vertical = 12.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (state.searchQuery.isEmpty()) {
-                        Text(
-                            text = "22.3569, 91.7832 বা Maps লিংক...",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                            color = MutedText.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    BasicTextField(
-                        value = state.searchQuery,
-                        onValueChange = vm::updateSearchQuery,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = BodyInk, fontSize = 13.5.sp),
-                        cursorBrush = SolidColor(SurveyNavy),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { focusManager.clearFocus(); vm.runSearch() }),
-                        modifier = Modifier.fillMaxWidth().testTag("map_search_input"),
-                    )
-                }
-                IconButton(
-                    onClick = { focusManager.clearFocus(); vm.runSearch() },
-                    modifier = Modifier.testTag("map_search_go_button"),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "স্থানাঙ্কে যান", tint = SurveyNavy, modifier = Modifier.size(20.dp))
-                }
-                Box(modifier = Modifier.width(1.dp).height(24.dp).background(SubtleBorder))
-                IconButton(
-                    onClick = {
-                        focusManager.clearFocus()
-                        vm.toggleSearchBarExpanded(false)
-                        if (state.hasLocationPermission) onCenterOnCurrentLocation()
-                        else onRequestLocationPermission()
-                    },
-                    modifier = Modifier.testTag("map_gps_button"),
-                ) {
-                    if (state.gpsStatus == GpsStatus.SEARCHING && state.userLocation == null) {
-                        CircularProgressIndicator(
-                            color = MapBlue,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    } else {
+                    IconButton(
+                        onClick = { focusManager.clearFocus(); vm.toggleSearchBarExpanded(false) },
+                        modifier = Modifier.testTag("map_search_close_button"),
+                    ) {
                         Icon(
-                            imageVector = Icons.Filled.MyLocation,
-                            contentDescription = stringResource(R.string.cd_my_location),
-                            tint = when (state.gpsStatus) {
-                                GpsStatus.LOCKED -> MapBlue
-                                GpsStatus.DISABLED -> MapRed
-                                else -> MapGreen
-                            },
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "সার্চ বন্ধ করুন",
+                            tint = SurveyNavy,
                             modifier = Modifier.size(20.dp),
                         )
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (state.searchQuery.isEmpty()) {
+                            Text(
+                                text = "জায়গার নাম, Lat-Lng বা Maps লিংক",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
+                                color = MutedText.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = state.searchQuery,
+                            onValueChange = vm::updateSearchQuery,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = BodyInk, fontSize = 13.5.sp),
+                            cursorBrush = SolidColor(SurveyNavy),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { vm.runSearch() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .testTag("map_search_input"),
+                        )
+                    }
+                    if (state.searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = vm::clearSearchQuery,
+                            modifier = Modifier.testTag("map_search_clear_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "লেখা মুছুন",
+                                tint = MutedText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = {
+                                val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
+                                if (pasted.isNotEmpty()) {
+                                    vm.updateSearchQuery(pasted)
+                                    vm.runSearch()
+                                } else {
+                                    vm.showStatusMessage("ক্লিপবোর্ডে কোনো লেখা বা লিংক পাওয়া যায়নি")
+                                }
+                            },
+                            modifier = Modifier.testTag("map_search_paste_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = "ক্লিপবোর্ড থেকে পেস্ট করুন",
+                                tint = SurveyNavy.copy(alpha = 0.82f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.width(1.dp).height(24.dp).background(SubtleBorder))
+                    IconButton(
+                        onClick = {
+                            if (state.searchQuery.isNotBlank()) vm.runSearch()
+                        },
+                        enabled = !state.isSearching,
+                        modifier = Modifier.testTag("map_search_go_button"),
+                    ) {
+                        if (state.isSearching) {
+                            CircularProgressIndicator(
+                                color = SurveyNavy,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "খুঁজুন",
+                                tint = SurveyNavy,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (state.searchSuggestions.isNotEmpty()) {
+                Surface(
+                    color = PureWhite.copy(alpha = 0.99f),
+                    shape = RoundedCornerShape(14.dp),
+                    shadowElevation = 7.dp,
+                    border = BorderStroke(1.dp, SubtleBorder),
+                    modifier = Modifier.fillMaxWidth().testTag("map_search_suggestions_card"),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        state.searchSuggestions.forEachIndexed { idx, result ->
+                            if (idx > 0) HorizontalDivider(color = SubtleBorder.copy(alpha = 0.7f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        vm.selectSearchResult(result)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("map_search_suggestion_$idx"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LocationOn,
+                                    contentDescription = null,
+                                    tint = MapGreen,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = result.title,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                        ),
+                                        color = SurveyNavy,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (result.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = result.subtitle,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                            color = MutedText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = Color(0xFFEAF3FF),
+                                    shape = RoundedCornerShape(50),
+                                ) {
+                                    Text(
+                                        text = result.sourceLabelBn,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = SurveyNavy,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
