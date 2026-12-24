@@ -405,7 +405,7 @@ internal object MapDigitizeTileScanEngine {
                             }
                             // Exclude blue-ink plot numbers using white-balanced chroma so aged yellow/cream paper
                             // casts (e.g. B-RG = -44) are neutralized without turning neutral black walls red.
-                            val isBlueInk = wbChroma > 18 && pLum < (pBg - 20f)
+                            val isBlueInk = wbChroma > 10 && pLum < (pBg - 20f)
                             if (isBlueInk) {
                                 blueInkMask[dstRow + tx] = true
                                 rawBorder[dstRow + tx] = false
@@ -458,6 +458,7 @@ internal object MapDigitizeTileScanEngine {
                 val bmp = Bitmap.createBitmap(ww, wh, Bitmap.Config.ARGB_8888)
                 bmp.setPixels(pxOut, 0, ww, 0, 0, ww, wh)
                 val paperChromaMedian = histogramPercentile(paperChromaHist, paperCount, 0.50)
+                val inkChromaP50 = histogramPercentile(inkChromaHist, inkCount, 0.50)
                 val inkChromaP95 = histogramPercentile(inkChromaHist, inkCount, 0.95)
                 val safeInkMax = if (inkCount > 0L) inkChromaMax else 0
                 DigitizeDebugMask(
@@ -469,6 +470,7 @@ internal object MapDigitizeTileScanEngine {
                     wallPixelCount = wallPixelCount,
                     bluePixelCount = bluePixelCount,
                     paperChromaMedian = paperChromaMedian,
+                    inkChromaP50 = inkChromaP50,
                     inkChromaP95 = inkChromaP95,
                     inkChromaMax = safeInkMax,
                 )

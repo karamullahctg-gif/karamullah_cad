@@ -312,6 +312,7 @@ data class DigitizeDebugMask(
     val wallPixelCount: Int = 0,
     val bluePixelCount: Int = 0,
     val paperChromaMedian: Int = 0,
+    val inkChromaP50: Int = 0,
     val inkChromaP95: Int = 0,
     val inkChromaMax: Int = 0,
 )
