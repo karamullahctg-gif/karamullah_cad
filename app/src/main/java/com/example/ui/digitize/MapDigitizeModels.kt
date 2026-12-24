@@ -16,6 +16,7 @@ import kotlin.math.roundToInt
 enum class DigitizeEditTool(val labelBn: String) {
     SELECT("সিলেক্ট"),
     MULTI_SELECT("একাধিক"),
+    DRAG_SELECT("টেনে বাছাই"),
     MOVE_POINT("পয়েন্ট সরান"),
     ADD_POINT("পয়েন্ট যোগ"),
     DELETE_POINT("পয়েন্ট মুছুন"),
@@ -78,6 +79,8 @@ enum class DigitizeScalePreset(
     val rfDenominator: Int,
     val inchesPerMile: Float?,
 ) {
+    INCH_4("in4", "৪\" = ১ মাইল", 15840, 4f),
+    INCH_8("in8", "৮\" = ১ মাইল", 7920, 8f),
     INCH_16("in16", "১৬\" = ১ মাইল", 3960, 16f),
     INCH_32("in32", "৩২\" = ১ মাইল", 1980, 32f),
     INCH_48("in48", "৪৮\" = ১ মাইল", 1320, 48f),
@@ -94,7 +97,13 @@ enum class DigitizeScalePreset(
             rfDenominator: Int,
             pdfPageWidthPt: Float,
             renderedWidthPx: Int,
+            scanDpi: Int = 0,
         ): Float {
+            if (scanDpi >= 30 && rfDenominator > 0) {
+                // Real-world feet per inch on paper = rfDenominator / 12
+                // Therefore pxPerFoot = (scanDpi * 12) / rfDenominator
+                return ((scanDpi * 12.0) / rfDenominator.toDouble()).toFloat().coerceIn(0.05f, 120f)
+            }
             if (pdfPageWidthPt > 1f && renderedWidthPx > 1 && rfDenominator > 0) {
                 val paperFeetW = (pdfPageWidthPt / 72.0) / 12.0
                 val realFeetW = paperFeetW * rfDenominator.toDouble()
@@ -117,7 +126,12 @@ enum class DigitizeExportScope(val labelBn: String) {
 enum class DigitizePagePaper(val labelBn: String, val widthPt: Int, val heightPt: Int) {
     A4_PORTRAIT("A4 লম্বা", 595, 842),
     A4_LANDSCAPE("A4 আড়াআড়ি", 842, 595),
-    A3_LANDSCAPE("A3 বড় নকশা", 1191, 842),
+    LETTER_PORTRAIT("Letter", 612, 792),
+    LEGAL_PORTRAIT("Legal", 612, 1008),
+    A3_PORTRAIT("A3 লম্বা", 842, 1191),
+    A3_LANDSCAPE("A3 আড়াআড়ি", 1191, 842),
+    A1_LANDSCAPE("A1 বড়", 2384, 1684),
+    A0_LANDSCAPE("A0 বিশাল", 3370, 2384),
 }
 
 enum class DigitizeCalibrationUnit(val labelBn: String, val feetFactor: Float) {
@@ -261,6 +275,7 @@ data class DigitizeDisplaySettings(
     val lineWidthPercent: Float = 100f,
     val textSizePercent: Float = 100f,
     val sealGapsStrength: Int = 1, // 0, 1, or 2 dilation passes
+    val simplifyStrength: Int = 1, // 0 = কম (শার্প), 1 = হালকা, 2 = মাঝারি (অতিরিক্ত সোজা)
     val borderThreshold: Int = 132,
 )
 
@@ -304,14 +319,18 @@ data class MapDigitizeUiState(
     val scanProgress: Float = 0f,
     val scanCompletedTiles: Int = 0,
     val scanTotalTiles: Int = 0,
+    val scanFoundPlots: Int = 0,
     val scanTileRectNorm: RectF? = null,
     val plots: List<DigitizePlot> = emptyList(),
     val selectedPlotId: String? = null,
+    val selectedVertexIdx: Int = -1,
+    val snapEnabled: Boolean = false,
     val multiSelectedIds: Set<String> = emptySet(),
     val activeEditMode: Boolean = false,
     val activeEditTool: DigitizeEditTool = DigitizeEditTool.SELECT,
     val scalePreset: DigitizeScalePreset = DigitizeScalePreset.INCH_16,
     val rfDenominator: Int = 3960,
+    val scanDpi: Int = 0,
     val pxPerFoot: Float = 1.2f,
     val scaleBannerDismissed: Boolean = false,
     val scaleLinePoints: List<PointFData> = emptyList(),

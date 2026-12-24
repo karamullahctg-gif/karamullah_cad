@@ -22,6 +22,9 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -397,6 +400,186 @@ internal object MapDigitizeExportHelper {
             mimeType = "application/pdf",
             formatLabel = "${printSettings.paper.labelBn} PDF",
         )
+    }
+
+    suspend fun exportPointOnlyDxf(
+        context: Context,
+        fileName: String,
+        plots: List<DigitizePlot>,
+        feetPerPx: Double,
+    ): DigitizeExportFeedback = withContext(Dispatchers.IO) {
+        val minX = plots.minOfOrNull { p -> p.points.minOfOrNull { it.x } ?: 0f } ?: 0f
+        val maxY = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
+        val sb = StringBuilder(plots.size * 384)
+        sb.appendLine("0\nSECTION\n2\nHEADER\n9\n\$INSUNITS\n70\n2\n0\nENDSEC")
+        sb.appendLine("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2")
+        sb.appendLine("0\nLAYER\n2\nPOINTS\n70\n0\n62\n1\n6\nCONTINUOUS")
+        sb.appendLine("0\nLAYER\n2\nLABELS\n70\n0\n62\n7\n6\nCONTINUOUS")
+        sb.appendLine("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES")
+        plots.forEach { plot ->
+            plot.points.forEach { pt ->
+                val xFt = (pt.x - minX) * feetPerPx
+                val yFt = (maxY - pt.y) * feetPerPx
+                sb.appendLine(String.format(Locale.US, "0\nPOINT\n8\nPOINTS\n10\n%.3f\n20\n%.3f\n30\n0.0", xFt, yFt))
+            }
+            val c = plot.centroid()
+            val cxFt = (c.x - minX) * feetPerPx
+            val cyFt = (maxY - c.y) * feetPerPx
+            val label = encodeDxfText(toAsciiDigits(plot.displayNumber))
+            val h = max(4.0, (plot.bounds().height() * feetPerPx * 0.14).coerceAtMost(24.0))
+            sb.appendLine(String.format(Locale.US, "0\nTEXT\n8\nLABELS\n10\n%.3f\n20\n%.3f\n30\n0.0\n40\n%.2f\n1\n%s\n72\n1\n11\n%.3f\n21\n%.3f\n31\n0.0", cxFt, cyFt, h, label, cxFt, cyFt))
+        }
+        sb.appendLine("0\nENDSEC\n0\nEOF")
+        saveBytes(context, sb.toString().toByteArray(Charsets.UTF_8), "${baseSlug(fileName)}_points.dxf", "application/dxf", "Point-only DXF")
+    }
+
+    suspend fun exportTransparentPng(
+        context: Context,
+        fileName: String,
+        plots: List<DigitizePlot>,
+        feetPerPx: Double,
+        theme: DigitizeThemePalette,
+        includeAreaLabel: Boolean,
+        annotations: List<DigitizeAnnotation> = emptyList(),
+    ): DigitizeExportFeedback = exportRaster(
+        context, fileName, plots, feetPerPx, theme, includeAreaLabel, annotations,
+        transparent = true, asJpeg = false,
+    )
+
+    suspend fun exportJpg(
+        context: Context,
+        fileName: String,
+        plots: List<DigitizePlot>,
+        feetPerPx: Double,
+        theme: DigitizeThemePalette,
+        includeAreaLabel: Boolean,
+        annotations: List<DigitizeAnnotation> = emptyList(),
+    ): DigitizeExportFeedback = exportRaster(
+        context, fileName, plots, feetPerPx, theme, includeAreaLabel, annotations,
+        transparent = false, asJpeg = true,
+    )
+
+    private suspend fun exportRaster(
+        context: Context,
+        fileName: String,
+        plots: List<DigitizePlot>,
+        feetPerPx: Double,
+        theme: DigitizeThemePalette,
+        includeAreaLabel: Boolean,
+        annotations: List<DigitizeAnnotation>,
+        transparent: Boolean,
+        asJpeg: Boolean,
+    ): DigitizeExportFeedback = withContext(Dispatchers.IO) {
+        val minX = plots.minOfOrNull { p -> p.points.minOfOrNull { it.x } ?: 0f } ?: 0f
+        val minY = plots.minOfOrNull { p -> p.points.minOfOrNull { it.y } ?: 0f } ?: 0f
+        val maxX = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.x } ?: 800f } ?: 800f
+        val maxY = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.y } ?: 800f } ?: 800f
+        val spanW = (maxX - minX).coerceAtLeast(100f)
+        val spanH = (maxY - minY).coerceAtLeast(100f)
+        val s = min(2200f / max(spanW, spanH), 2.5f)
+        val pad = 72f
+        val bmpW = (spanW * s + pad * 2f).toInt().coerceIn(400, 2600)
+        val bmpH = (spanH * s + pad * 2f).toInt().coerceIn(400, 2600)
+
+        val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        if (!transparent) canvas.drawColor(if (asJpeg && theme.isDark) Color.WHITE else theme.canvasBgArgb.toInt())
+
+        val strokeCol = if (transparent || (asJpeg && theme.isDark)) Color.parseColor("#0A2447") else theme.lineArgb.toInt()
+        val textCol = if (transparent || (asJpeg && theme.isDark)) Color.parseColor("#0F172A") else theme.textArgb.toInt()
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = strokeCol; style = Paint.Style.STROKE; strokeWidth = 2.6f; strokeJoin = Paint.Join.ROUND }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = textCol; textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = 20f }
+
+        val path = Path()
+        plots.forEach { plot ->
+            if (plot.points.size < 3) return@forEach
+            path.reset()
+            plot.points.forEachIndexed { i, p ->
+                val x = (p.x - minX) * s + pad
+                val y = (p.y - minY) * s + pad
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            canvas.drawPath(path, strokePaint)
+            val c = plot.centroid()
+            val cx = (c.x - minX) * s + pad
+            val cy = (c.y - minY) * s + pad
+            val boxW = plot.bounds().width() * s
+            if (boxW >= 32f) {
+                textPaint.textSize = (boxW * 0.22f).coerceIn(11f, 22f)
+                canvas.drawText(plot.displayNumber, cx, cy - if (includeAreaLabel) 4f else -5f, textPaint)
+                if (includeAreaLabel && boxW >= 54f) {
+                    textPaint.textSize = (textPaint.textSize * 0.72f).coerceAtLeast(9f)
+                    canvas.drawText("${MapDigitizeFormatter.formatDecimal(plot.areaDecimal(feetPerPx))} শ.", cx, cy + textPaint.textSize + 2f, textPaint)
+                }
+            }
+        }
+        val annStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3.2f }
+        annotations.forEach { a ->
+            annStroke.color = Color.parseColor("#0369A1")
+            val x1 = (a.p1.x - minX) * s + pad; val y1 = (a.p1.y - minY) * s + pad
+            val x2 = (a.p2.x - minX) * s + pad; val y2 = (a.p2.y - minY) * s + pad
+            when (a.type) {
+                DigitizeAnnotationType.LINE -> canvas.drawLine(x1, y1, x2, y2, annStroke)
+                DigitizeAnnotationType.CIRCLE -> canvas.drawCircle(x1, y1, hypot(x2 - x1, y2 - y1).coerceAtLeast(6f), annStroke)
+                DigitizeAnnotationType.TEXT -> canvas.drawText(a.text, x1, y1, textPaint)
+            }
+        }
+
+        val out = ByteArrayOutputStream()
+        if (asJpeg) {
+            bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        } else {
+            bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+        }
+        bmp.recycle()
+        val ext = if (asJpeg) "jpg" else if (transparent) "transparent.png" else "png"
+        val mime = if (asJpeg) "image/jpeg" else "image/png"
+        val lbl = if (asJpeg) "JPG ছবি" else if (transparent) "Transparent PNG" else "PNG ছবি"
+        saveBytes(context, out.toByteArray(), "${baseSlug(fileName)}.$ext", mime, lbl)
+    }
+
+    suspend fun exportKmz(
+        context: Context,
+        fileName: String,
+        plots: List<DigitizePlot>,
+        feetPerPx: Double,
+    ): DigitizeExportFeedback = withContext(Dispatchers.IO) {
+        val originLat = 22.3569
+        val originLng = 91.7832
+        val metersPerDegLat = 111_319.49079327358
+        val cosLat = cos(Math.toRadians(originLat)).coerceAtLeast(0.05)
+        val feetToMeter = 0.3048
+        val minX = plots.minOfOrNull { p -> p.points.minOfOrNull { it.x } ?: 0f } ?: 0f
+        val maxY = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
+
+        val kml = buildString(plots.size * 380) {
+            appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+            appendLine("""<kml xmlns="http://www.opengis.net/kml/2.2"><Document>""")
+            appendLine("""  <name>${escapeXml(fileName.substringBeforeLast('.'))}</name>""")
+            appendLine("""  <Style id="plotStyle"><LineStyle><color>ff00d7ff</color><width>2</width></LineStyle><PolyStyle><color>3300d7ff</color></PolyStyle></Style>""")
+            plots.forEach { plot ->
+                if (plot.points.size < 3) return@forEach
+                val dec = MapDigitizeFormatter.formatDecimal(plot.areaDecimal(feetPerPx))
+                val coords = (plot.points + plot.points.first()).joinToString(" ") { pt ->
+                    val eastM = (pt.x - minX) * feetPerPx * feetToMeter
+                    val northM = (maxY - pt.y) * feetPerPx * feetToMeter
+                    val lat = originLat + northM / metersPerDegLat
+                    val lng = originLng + eastM / (metersPerDegLat * cosLat)
+                    String.format(Locale.US, "%.7f,%.7f,0", lng, lat)
+                }
+                appendLine("""  <Placemark><name>দাগ ${escapeXml(plot.displayNumber)}</name><description>ক্ষেত্রফল: $dec শতক</description><styleUrl>#plotStyle</styleUrl><Polygon><outerBoundaryIs><LinearRing><coordinates>$coords</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>""")
+            }
+            appendLine("""</Document></kml>""")
+        }
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(ZipEntry("doc.kml"))
+            zos.write(kml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        saveBytes(context, baos.toByteArray(), "${baseSlug(fileName)}.kmz", "application/vnd.google-earth.kmz", "KMZ (Google Earth)")
     }
 
     private fun escapeXml(text: String): String = text

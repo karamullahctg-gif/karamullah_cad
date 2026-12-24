@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.TextFields
@@ -56,6 +59,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -350,16 +354,22 @@ fun MapDigitizeScreen(
         if (hasSheet && state.multiSelectedIds.isNotEmpty()) {
             Surface(color = MapBlue, modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = "${toBengaliDigits(state.multiSelectedIds.size)}টি নির্বাচিত",
                         color = PureWhite,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.padding(end = 6.dp),
                     )
+                    TextButton(onClick = vm::openPrintStudioForSelected) {
+                        Text("প্রিন্ট", color = PureWhite, fontWeight = FontWeight.Bold)
+                    }
                     TextButton(onClick = {
                         vm.exportSelectedOrAll("dxf", state.plots.filter { it.id in state.multiSelectedIds })
                     }) { Text("DXF", color = PureWhite, fontWeight = FontWeight.Bold) }
@@ -395,6 +405,8 @@ fun MapDigitizeScreen(
                     onTapImage = vm::handleCanvasTap,
                     onBeginVertexDrag = vm::beginVertexDrag,
                     onMoveVertex = vm::movePlotVertex,
+                    onSelectVertex = vm::selectVertex,
+                    onDragSelectPlots = vm::applyDragSelection,
                     onCompareSplitChange = vm::setCompareSplitFraction,
                     onViewportChanged = vm::updateHdTile,
                 )
@@ -406,10 +418,15 @@ fun MapDigitizeScreen(
                         DigitizeEditTool.DRAW_LINE -> if (state.pendingAnnotationStart == null) "লাইনের শুরুর বিন্দুতে ট্যাপ করুন" else "লাইনের শেষ বিন্দুতে ট্যাপ করুন"
                         DigitizeEditTool.DRAW_CIRCLE -> if (state.pendingAnnotationStart == null) "বৃত্তের কেন্দ্রে ট্যাপ করুন" else "ব্যাসার্ধের বিন্দুতে ট্যাপ করুন"
                         DigitizeEditTool.ADD_TEXT -> "যেখানে নোট বসাতে চান সেখানে ট্যাপ করুন"
-                        DigitizeEditTool.MOVE_POINT -> if (state.selectedPlot == null) "আগে একটি প্লটে ট্যাপ করে নির্বাচন করুন" else "লাল কোণা টেনে সরান (জুম লুপসহ)"
+                        DigitizeEditTool.MOVE_POINT -> when {
+                            state.selectedPlot == null -> "আগে একটি প্লটে ট্যাপ করে নির্বাচন করুন"
+                            state.snapEnabled -> "কোণা টেনে সরান (স্ন্যাপ চালু — পাশের কোণায় বসবে)"
+                            else -> "কোণা টেনে যেখানে খুশি বসান (স্ন্যাপ বন্ধ)"
+                        }
                         DigitizeEditTool.ADD_POINT -> "যে বাহুতে নতুন কোণা যোগ করতে চান ট্যাপ করুন"
                         DigitizeEditTool.DELETE_POINT -> "মুছে ফেলার জন্য নির্দিষ্ট লাল কোণায় ট্যাপ করুন"
                         DigitizeEditTool.MULTI_SELECT -> "একাধিক প্লটে ট্যাপ করে একসাথে বাছাই করুন"
+                        DigitizeEditTool.DRAG_SELECT -> "আঙুল টেনে বক্স এঁকে একসাথে প্লট বাছাই করুন"
                         DigitizeEditTool.SELECT -> null
                     }
                 } else null
@@ -433,47 +450,110 @@ fun MapDigitizeScreen(
                     }
                 }
 
-                // Live overlapping-tile scan progress card with Cancel button
-                if (state.isScanning) {
+                // Quick inline Delete Vertex button when moving a corner (saves switching tools)
+                val activeSelPlot = state.selectedPlot
+                if (state.activeEditMode &&
+                    state.activeEditTool == DigitizeEditTool.MOVE_POINT &&
+                    activeSelPlot != null &&
+                    state.selectedVertexIdx in activeSelPlot.points.indices &&
+                    activeSelPlot.points.size > 3 &&
+                    !state.isScanning
+                ) {
                     Surface(
-                        color = SurveyNavy.copy(alpha = 0.96f),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.2.dp, MapGreen.copy(alpha = 0.7f)),
-                        shadowElevation = 6.dp,
+                        color = MapRed,
+                        shape = RoundedCornerShape(50),
+                        shadowElevation = 5.dp,
+                        border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.45f)),
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(16.dp),
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 12.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = vm::deleteSelectedVertex)
+                            .testTag("digitize_quick_delete_vertex"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            CircularProgressIndicator(
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = "কোণা মুছুন", tint = PureWhite, modifier = Modifier.size(16.dp))
+                            Text("কোণা মুছুন", color = PureWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Live smart tile scan progress card with real-time %, linear bar, tile & plot counters
+                if (state.isScanning) {
+                    val pctInt = (state.scanProgress.coerceIn(0f, 1f) * 100f).toInt()
+                    Surface(
+                        color = SurveyNavy.copy(alpha = 0.96f),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.2.dp, MapGreen.copy(alpha = 0.78f)),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                            .testTag("digitize_scan_progress_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = state.scanStageLabelBn,
+                                        color = PureWhite,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val metaText = when {
+                                        state.scanFoundPlots > 0 ->
+                                            "${toBengaliDigits(state.scanFoundPlots)}টি প্লট পাওয়া গেছে"
+                                        state.scanTotalTiles > 0 ->
+                                            "টাইল ${toBengaliDigits(state.scanCompletedTiles)} / ${toBengaliDigits(state.scanTotalTiles)}"
+                                        else -> "প্রস্তুত হচ্ছে..."
+                                    }
+                                    Text(
+                                        text = metaText,
+                                        color = PureWhite.copy(alpha = 0.78f),
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Text(
+                                    text = "${toBengaliDigits(pctInt)}%",
+                                    color = MapGreen,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 20.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                )
+                                TextButton(
+                                    onClick = vm::cancelScan,
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Text("বাতিল", color = Color(0xFFFFB4B4), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                }
+                            }
+                            LinearProgressIndicator(
                                 progress = { state.scanProgress.coerceIn(0f, 1f) },
                                 color = MapGreen,
                                 trackColor = PureWhite.copy(alpha = 0.22f),
-                                strokeWidth = 3.dp,
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(50)),
                             )
-                            Column {
-                                Text(
-                                    text = "${state.scanStageLabelBn} ${toBengaliDigits((state.scanProgress * 100).toInt())}%",
-                                    color = PureWhite,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                )
-                                if (state.scanTotalTiles > 0) {
-                                    Text(
-                                        text = "টাইল ${toBengaliDigits(state.scanCompletedTiles)}/${toBengaliDigits(state.scanTotalTiles)}",
-                                        color = PureWhite.copy(alpha = 0.72f),
-                                        fontSize = 11.sp,
-                                    )
-                                }
-                            }
-                            TextButton(onClick = vm::cancelScan) {
-                                Text("বাতিল", color = Color(0xFFFFB4B4), fontWeight = FontWeight.Bold)
-                            }
                         }
                     }
                 }
@@ -579,7 +659,16 @@ fun MapDigitizeScreen(
                     state.activeEditMode -> {
                         ToolbarChip(Icons.Filled.TouchApp, "সিলেক্ট", state.activeEditTool == DigitizeEditTool.SELECT) { vm.setEditTool(DigitizeEditTool.SELECT) }
                         ToolbarChip(Icons.Filled.SelectAll, "একাধিক", state.activeEditTool == DigitizeEditTool.MULTI_SELECT) { vm.setEditTool(DigitizeEditTool.MULTI_SELECT) }
+                        ToolbarChip(Icons.Filled.CropFree, "টেনে বাছাই", state.activeEditTool == DigitizeEditTool.DRAG_SELECT) { vm.setEditTool(DigitizeEditTool.DRAG_SELECT) }
                         ToolbarChip(Icons.Filled.OpenWith, "পয়েন্ট সরান", state.activeEditTool == DigitizeEditTool.MOVE_POINT) { vm.setEditTool(DigitizeEditTool.MOVE_POINT) }
+                        ToolbarChip(
+                            icon = Icons.Filled.CenterFocusStrong,
+                            label = if (state.snapEnabled) "স্ন্যাপ: চালু" else "স্ন্যাপ: বন্ধ",
+                            active = state.snapEnabled,
+                            activeBg = MapGreen,
+                            activeBorder = MapGreen,
+                            testTag = "digitize_toggle_snap",
+                        ) { vm.toggleSnapEnabled() }
                         ToolbarChip(Icons.Filled.AddCircleOutline, "পয়েন্ট যোগ", state.activeEditTool == DigitizeEditTool.ADD_POINT) { vm.setEditTool(DigitizeEditTool.ADD_POINT) }
                         ToolbarChip(Icons.Filled.RemoveCircleOutline, "পয়েন্ট মুছুন", state.activeEditTool == DigitizeEditTool.DELETE_POINT) { vm.setEditTool(DigitizeEditTool.DELETE_POINT) }
                         ToolbarChip(Icons.Filled.Timeline, "লাইন", state.activeEditTool == DigitizeEditTool.DRAW_LINE) { vm.setEditTool(DigitizeEditTool.DRAW_LINE) }

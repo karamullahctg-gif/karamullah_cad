@@ -72,10 +72,11 @@ import com.example.ui.theme.SurveyNavy
 internal fun DigitizeScaleSheet(
     state: MapDigitizeUiState,
     onDismiss: () -> Unit,
-    onApplyPreset: (DigitizeScalePreset, Int?) -> Unit,
+    onApplyPreset: (DigitizeScalePreset, Int?, Int) -> Unit,
     onStartScaleLine: () -> Unit,
 ) {
     var customRfText by remember(state.rfDenominator) { mutableStateOf(state.rfDenominator.toString()) }
+    var dpiText by remember(state.scanDpi) { mutableStateOf(if (state.scanDpi > 0) state.scanDpi.toString() else "") }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
         Column(
@@ -94,7 +95,7 @@ internal fun DigitizeScaleSheet(
                 DigitizeScalePreset.entries.filter { it != DigitizeScalePreset.CUSTOM }.forEach { preset ->
                     FilterChip(
                         selected = state.scalePreset == preset,
-                        onClick = { onApplyPreset(preset, null) },
+                        onClick = { onApplyPreset(preset, null, dpiText.toIntOrNull() ?: 0) },
                         label = { Text(preset.labelBn, fontSize = 12.5.sp) },
                     )
                 }
@@ -103,6 +104,24 @@ internal fun DigitizeScaleSheet(
                 value = customRfText,
                 onValueChange = { customRfText = it.filter { ch -> ch.isDigit() }.take(6) },
                 label = { Text("নিজের স্কেল ফ্যাক্টর (১ : ____)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text("স্ক্যান DPI (JPG/PNG ছবির জন্য ঐচ্ছিক)", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = Color(0xFF334155))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(200, 300, 400, 600).forEach { dpi ->
+                    FilterChip(
+                        selected = dpiText.toIntOrNull() == dpi,
+                        onClick = { dpiText = if (dpiText.toIntOrNull() == dpi) "" else dpi.toString() },
+                        label = { Text(toBengaliDigits(dpi), fontSize = 11.5.sp) },
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = dpiText,
+                onValueChange = { dpiText = it.filter { ch -> ch.isDigit() }.take(4) },
+                label = { Text("কাস্টম DPI (যেমন: 300)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -121,8 +140,9 @@ internal fun DigitizeScaleSheet(
                 }
                 Button(
                     onClick = {
-                        val parsed = customRfText.toIntOrNull()
-                        onApplyPreset(DigitizeScalePreset.CUSTOM, parsed ?: state.rfDenominator)
+                        val parsedRf = customRfText.toIntOrNull()
+                        val parsedDpi = dpiText.toIntOrNull() ?: 0
+                        onApplyPreset(DigitizeScalePreset.CUSTOM, parsedRf ?: state.rfDenominator, parsedDpi)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
                     modifier = Modifier.weight(1f),
@@ -204,6 +224,16 @@ internal fun DigitizeDisplaySheet(
                     FilterChip(
                         selected = settings.sealGapsStrength == pass,
                         onClick = { onChange(settings.copy(sealGapsStrength = pass)) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Text("অতিরিক্ত সোজা রেখা (স্মুথনেস)", fontSize = 12.5.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "কম", 1 to "হালকা", 2 to "মাঝারি").forEach { (level, label) ->
+                    FilterChip(
+                        selected = settings.simplifyStrength == level,
+                        onClick = { onChange(settings.copy(simplifyStrength = level)) },
                         label = { Text(label) },
                     )
                 }
@@ -341,9 +371,11 @@ internal fun DigitizePlotDetailSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DigitizeReviewDialog(
     queue: List<DigitizePlot>,
+    allPlots: List<DigitizePlot> = queue,
     thumbnail: android.graphics.Bitmap?,
     onSelectPlot: (DigitizePlot) -> Unit,
     onSaveAndNext: (String, String) -> Unit,
@@ -354,6 +386,9 @@ internal fun DigitizeReviewDialog(
     val safeIdx = queue.indexOfFirst { it.id == currentId }.let { if (it >= 0) it else 0 }
     val current = queue[safeIdx]
     var input by remember(current.id) { mutableStateOf(current.plotNumber) }
+    val suggestions = remember(current.id, allPlots, input) {
+        MapDigitizeGeometryHelper.suggestPlotNumbers(current, allPlots, input)
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(color = Color.White, shape = RoundedCornerShape(20.dp)) {
@@ -394,6 +429,25 @@ internal fun DigitizeReviewDialog(
                         )
                     } else {
                         Text("ছবি লোড হচ্ছে...", fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
+                if (suggestions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = suggestions.first().reasonBn,
+                            fontSize = 11.5.sp,
+                            color = Color(0xFF0369A1),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            suggestions.forEach { sug ->
+                                FilterChip(
+                                    selected = input.trim() == sug.numberText,
+                                    onClick = { input = sug.numberText },
+                                    label = { Text("সম্ভাব্য: ${sug.numberText}", fontSize = 11.5.sp) },
+                                )
+                            }
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -517,8 +571,12 @@ internal fun DigitizeExportSheet(
             HorizontalDivider()
 
             ExportOptionRow(Icons.Filled.Architecture, "DXF এক্সপোর্ট (AutoCAD)", "প্লট লাইন ও দাগ নম্বর সহ CAD ফাইল") { onExport("dxf") }
+            ExportOptionRow(Icons.Filled.Architecture, "Point-only DXF (পয়েন্ট ফাইল)", "শুধু কোণার বিন্দু ও দাগ নম্বরসহ DXF") { onExport("dxf_points") }
             ExportOptionRow(Icons.Filled.PictureAsPdf, "${state.exportPaper.labelBn} PDF রিপোর্ট", "প্রিন্ট উপযোগী ভেক্টর মৌজা নকশা") { onExport("pdf") }
             ExportOptionRow(Icons.Filled.Image, "PNG ছবি এক্সপোর্ট", "উচ্চ-রেজোলিউশন ডিজিটাল নকশা ছবি") { onExport("png") }
+            ExportOptionRow(Icons.Filled.Image, "Transparent PNG (স্বচ্ছ)", "ব্যাকগ্রাউন্ড ছাড়া ভেক্টর ওভারলে ছবি") { onExport("png_transparent") }
+            ExportOptionRow(Icons.Filled.Image, "JPG ছবি এক্সপোর্ট", "ছোট সাইজ ও সহজে শেয়ারযোগ্য ছবি") { onExport("jpg") }
+            ExportOptionRow(Icons.Filled.Architecture, "KMZ ফাইল (Google Earth)", "Google Earth-এ দেখার জন্য প্যাকেজড নকশা") { onExport("kmz") }
             ExportOptionRow(Icons.Filled.Architecture, "SVG ভেক্টর ফাইল", "যেকোনো জুম-এ শার্প ভেক্টর আউটপুট") { onExport("svg") }
             ExportOptionRow(Icons.Filled.TableChart, "কো-অর্ডিনেট ও জমির CSV", "দাগ নম্বর, শতক ও স্থানাঙ্ক তালিকা") { onExport("csv") }
         }

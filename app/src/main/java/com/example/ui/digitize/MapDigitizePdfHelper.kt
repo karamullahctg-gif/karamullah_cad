@@ -36,13 +36,19 @@ internal object MapDigitizePdfHelper {
         val totalDec = plots.sumOf { it.areaDecimal(feetPerPx) }
         val totalAcre = plots.sumOf { it.areaAcre(feetPerPx) }
 
+        val template = DigitizePrintTemplate.fromId(printSettings.templateId)
+        val primaryCol = Color.parseColor(template.primaryHex)
+        val accentCol = Color.parseColor(template.accentHex)
+        val fillCol = Color.parseColor(template.fillHex)
+        val stripeCol = Color.parseColor(template.stripeHex)
+
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0A2447")
+            color = primaryCol
             style = Paint.Style.STROKE
             strokeWidth = 1.4f
         }
         val orgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0A2447")
+            color = primaryCol
             textSize = 13.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
@@ -88,24 +94,40 @@ internal object MapDigitizePdfHelper {
         val bodyW = (bodyR - bodyL).coerceAtLeast(100f)
         val bodyH = (bodyB - bodyT).coerceAtLeast(100f)
 
-        val minX = plots.minOfOrNull { p -> p.points.minOfOrNull { it.x } ?: 0f } ?: 0f
-        val minY = plots.minOfOrNull { p -> p.points.minOfOrNull { it.y } ?: 0f } ?: 0f
-        val maxX = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.x } ?: 100f } ?: 100f
-        val maxY = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.y } ?: 100f } ?: 100f
-        val spanW = (maxX - minX).coerceAtLeast(1f)
-        val spanH = (maxY - minY).coerceAtLeast(1f)
+        val rotDeg = ((printSettings.rotationDegrees % 360) + 360) % 360
+        fun rotPt(x: Float, y: Float, maxX0: Float, maxY0: Float, minX0: Float, minY0: Float): Pair<Float, Float> {
+            val rx = x - minX0
+            val ry = y - minY0
+            val w0 = maxX0 - minX0
+            val h0 = maxY0 - minY0
+            return when (rotDeg) {
+                90 -> (h0 - ry) to rx
+                180 -> (w0 - rx) to (h0 - ry)
+                270 -> ry to (w0 - rx)
+                else -> rx to ry
+            }
+        }
+
+        val rawMinX = plots.minOfOrNull { p -> p.points.minOfOrNull { it.x } ?: 0f } ?: 0f
+        val rawMinY = plots.minOfOrNull { p -> p.points.minOfOrNull { it.y } ?: 0f } ?: 0f
+        val rawMaxX = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.x } ?: 100f } ?: 100f
+        val rawMaxY = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.y } ?: 100f } ?: 100f
+        val rawSpanW = (rawMaxX - rawMinX).coerceAtLeast(1f)
+        val rawSpanH = (rawMaxY - rawMinY).coerceAtLeast(1f)
+        val spanW = if (rotDeg == 90 || rotDeg == 270) rawSpanH else rawSpanW
+        val spanH = if (rotDeg == 90 || rotDeg == 270) rawSpanW else rawSpanH
         val fitScale = min(bodyW / spanW, bodyH / spanH)
         val offX = bodyL + (bodyW - spanW * fitScale) * 0.5f
         val offY = bodyT + (bodyH - spanH * fitScale) * 0.5f
 
         val plotStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0A2447")
+            color = primaryCol
             style = Paint.Style.STROKE
             strokeWidth = 0.85f
             strokeJoin = Paint.Join.ROUND
         }
         val plotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#100284C7")
+            color = fillCol
             style = Paint.Style.FILL
         }
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -123,8 +145,9 @@ internal object MapDigitizePdfHelper {
             if (plot.points.size < 3) return@forEach
             path.reset()
             plot.points.forEachIndexed { idx, p ->
-                val x = offX + (p.x - minX) * fitScale
-                val y = offY + (p.y - minY) * fitScale
+                val (rx, ry) = rotPt(p.x, p.y, rawMaxX, rawMaxY, rawMinX, rawMinY)
+                val x = offX + rx * fitScale
+                val y = offY + ry * fitScale
                 if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close()
@@ -134,8 +157,9 @@ internal object MapDigitizePdfHelper {
             val wPt = plot.bounds().width() * fitScale
             if (wPt >= 14f) {
                 val cen = plot.centroid()
-                val cx = offX + (cen.x - minX) * fitScale
-                val cy = offY + (cen.y - minY) * fitScale
+                val (rcx, rcy) = rotPt(cen.x, cen.y, rawMaxX, rawMaxY, rawMinX, rawMinY)
+                val cx = offX + rcx * fitScale
+                val cy = offY + rcy * fitScale
                 labelPaint.textSize = (wPt * 0.24f).coerceIn(4.5f, 9f)
                 c1.drawText(plot.displayNumber, cx, cy, labelPaint)
                 if (printSettings.showAreaLabel && wPt >= 26f) {
@@ -164,12 +188,14 @@ internal object MapDigitizePdfHelper {
             color = Color.WHITE
         }
         annotations.forEach { a ->
-            val x1 = offX + (a.p1.x - minX) * fitScale
-            val y1 = offY + (a.p1.y - minY) * fitScale
-            val x2 = offX + (a.p2.x - minX) * fitScale
-            val y2 = offY + (a.p2.y - minY) * fitScale
+            val (rx1, ry1) = rotPt(a.p1.x, a.p1.y, rawMaxX, rawMaxY, rawMinX, rawMinY)
+            val (rx2, ry2) = rotPt(a.p2.x, a.p2.y, rawMaxX, rawMaxY, rawMinX, rawMinY)
+            val x1 = offX + rx1 * fitScale
+            val y1 = offY + ry1 * fitScale
+            val x2 = offX + rx2 * fitScale
+            val y2 = offY + ry2 * fitScale
             val printColor = when (a.type) {
-                DigitizeAnnotationType.LINE -> Color.parseColor("#0369A1") // Deep sky blue
+                DigitizeAnnotationType.LINE -> accentCol
                 DigitizeAnnotationType.CIRCLE -> Color.parseColor("#BE185D") // Deep magenta
                 DigitizeAnnotationType.TEXT -> Color.parseColor("#9A3412") // High-contrast burnt amber
             }
@@ -246,13 +272,13 @@ internal object MapDigitizePdfHelper {
                 val cols = floatArrayOf(0f, 0.10f, 0.28f, 0.46f, 0.64f, 0.82f, 1.0f)
                 val headers = listOf("ক্র.", "দাগ নং", "শতক", "একর", "বর্গফুট", "পরিসীমা (ফুট)")
 
-                val headBg = Paint().apply { color = Color.parseColor("#0A2447") }
+                val headBg = Paint().apply { color = primaryCol }
                 val headTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.WHITE; textSize = 9f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 }
                 val cellTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); textSize = 8.6f }
                 val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 0.7f }
-                val stripePaint = Paint().apply { color = Color.parseColor("#F8FAFC") }
+                val stripePaint = Paint().apply { color = stripeCol }
 
                 var y = tableTop
                 c.drawRect(tL, y, tL + tW, y + 22f, headBg)
@@ -281,10 +307,10 @@ internal object MapDigitizePdfHelper {
                 if (pageIdx == chunks.lastIndex) {
                     val totalSqFt = plots.sumOf { it.areaSqFeet(feetPerPx) }
                     val totalPerim = plots.sumOf { it.perimeterFeet(feetPerPx) }
-                    val sumBg = Paint().apply { color = Color.parseColor("#E0F2FE") }
+                    val sumBg = Paint().apply { color = stripeCol }
                     c.drawRect(tL, y, tL + tW, y + 22f, sumBg)
                     val sumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.parseColor("#0A2447"); textSize = 8.6f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        color = primaryCol; textSize = 8.6f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     }
                     c.drawText("মোট (${toBengaliDigits(plots.size)})", tL + 6f, y + 14.5f, sumPaint)
                     c.drawText(MapDigitizeFormatter.formatDecimal(totalDec), tL + cols[2] * tW + 6f, y + 14.5f, sumPaint)

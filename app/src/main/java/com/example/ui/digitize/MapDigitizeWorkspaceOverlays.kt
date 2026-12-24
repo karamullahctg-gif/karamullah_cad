@@ -105,6 +105,7 @@ internal fun MapDigitizeOverlaysAndDialogs(
     if (state.showReviewDialog) {
         DigitizeReviewDialog(
             queue = state.reviewQueuePlots,
+            allPlots = state.plots,
             thumbnail = state.activeThumbnailBitmap,
             onSelectPlot = vm::selectReviewPlot,
             onSaveAndNext = { id, num -> vm.savePlotNumber(id, num, clearReview = true) },
@@ -301,6 +302,8 @@ internal fun MapDigitizeOverlaysAndDialogs(
                                 exported.fileName.endsWith(".svg") -> "image/svg+xml"
                                 exported.fileName.endsWith(".csv") -> "text/csv"
                                 exported.fileName.endsWith(".png") -> "image/png"
+                                exported.fileName.endsWith(".jpg") || exported.fileName.endsWith(".jpeg") -> "image/jpeg"
+                                exported.fileName.endsWith(".kmz") -> "application/vnd.google-earth.kmz"
                                 else -> "application/pdf"
                             }
                             MapDigitizeExportHelper.shareExport(context, exported.shareUriString, mime)

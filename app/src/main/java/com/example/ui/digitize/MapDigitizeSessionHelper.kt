@@ -143,11 +143,23 @@ internal object MapDigitizeSessionHelper {
             "dxf" -> MapDigitizeExportHelper.exportDxf(
                 context, st.fileName, targetPlots, st.feetPerPx, st.exportIncludeArea, st.annotations,
             )
+            "dxf_points" -> MapDigitizeExportHelper.exportPointOnlyDxf(
+                context, st.fileName, targetPlots, st.feetPerPx,
+            )
             "svg" -> MapDigitizeExportHelper.exportSvg(
                 context, st.fileName, targetPlots, st.feetPerPx, st.display.theme, st.exportIncludeArea, st.annotations,
             )
             "png" -> MapDigitizeExportHelper.exportPng(
                 context, st.fileName, targetPlots, st.feetPerPx, st.display.theme, st.exportIncludeArea, st.annotations,
+            )
+            "png_transparent" -> MapDigitizeExportHelper.exportTransparentPng(
+                context, st.fileName, targetPlots, st.feetPerPx, st.display.theme, st.exportIncludeArea, st.annotations,
+            )
+            "jpg" -> MapDigitizeExportHelper.exportJpg(
+                context, st.fileName, targetPlots, st.feetPerPx, st.display.theme, st.exportIncludeArea, st.annotations,
+            )
+            "kmz" -> MapDigitizeExportHelper.exportKmz(
+                context, st.fileName, targetPlots, st.feetPerPx,
             )
             "csv" -> MapDigitizeExportHelper.exportCsv(
                 context, st.fileName, targetPlots, st.feetPerPx,

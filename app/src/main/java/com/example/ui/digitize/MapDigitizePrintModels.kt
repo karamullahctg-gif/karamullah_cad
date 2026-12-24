@@ -3,6 +3,26 @@ package com.example.ui.digitize
 import com.example.model.PointFData
 import java.util.UUID
 
+enum class DigitizePrintTemplate(
+    val id: String,
+    val labelBn: String,
+    val primaryHex: String,
+    val accentHex: String,
+    val fillHex: String,
+    val stripeHex: String,
+) {
+    CLASSIC("classic", "ক্লাসিক নেভি", "#0A2447", "#0284C7", "#100284C7", "#F8FAFC"),
+    EMERALD("emerald", "এমেরাল্ড লিগ্যাল", "#065F46", "#059669", "#12059669", "#ECFDF5"),
+    TEAL("teal", "টিল মডার্ন", "#0F766E", "#0D9488", "#120D9488", "#F0FDFA"),
+    MAROON("maroon", "মেরুন অফিসিয়াল", "#7F1D1D", "#B91C1C", "#12B91C1C", "#FEF2F2"),
+    MINIMAL("minimal", "সাদামাটা মিনিমাল", "#1E293B", "#475569", "#0C334155", "#F8FAFC");
+
+    companion object {
+        fun fromId(id: String): DigitizePrintTemplate =
+            entries.firstOrNull { it.id == id } ?: CLASSIC
+    }
+}
+
 /**
  * Custom Print Studio options for Tool #5 (নকশা ডিজিটালাইজড) PDF reports.
  */
@@ -19,6 +39,8 @@ data class DigitizePrintSettings(
     val showSignatures: Boolean = true,
     val showAreaLabel: Boolean = true,
     val paper: DigitizePagePaper = DigitizePagePaper.A4_LANDSCAPE,
+    val rotationDegrees: Int = 0,
+    val templateId: String = DigitizePrintTemplate.CLASSIC.id,
 )
 
 enum class DigitizeAnnotationType {

@@ -232,10 +232,11 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
             _uiState.update {
                 it.copy(
                     isScanning = true,
-                    scanStageLabelBn = "লাইন খোঁজা হচ্ছে...",
-                    scanProgress = 0.02f,
+                    scanStageLabelBn = "আলো ও কালি বিশ্লেষণ...",
+                    scanProgress = 0f,
                     scanCompletedTiles = 0,
                     scanTotalTiles = 0,
+                    scanFoundPlots = 0,
                     scanTileRectNorm = null,
                     showCompareSlider = false,
                     errorMessage = null,
@@ -246,6 +247,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                     bitmap = bmp,
                     borderThreshold = st.display.borderThreshold,
                     sealGapsPasses = st.display.sealGapsStrength,
+                    simplifyStrength = st.display.simplifyStrength,
                 ) { p ->
                     _uiState.update {
                         it.copy(
@@ -253,6 +255,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                             scanProgress = p.progress,
                             scanCompletedTiles = p.completedTiles,
                             scanTotalTiles = p.totalTiles,
+                            scanFoundPlots = p.foundPlotCount,
                             scanTileRectNorm = p.tileRectNorm,
                         )
                     }
@@ -304,20 +307,23 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     fun dismissScaleBanner() = _uiState.update { it.copy(scaleBannerDismissed = true) }
     fun setShowScaleSheet(show: Boolean) = _uiState.update { it.copy(showScaleSheet = show) }
 
-    fun applyScalePreset(preset: DigitizeScalePreset, customRf: Int? = null) {
+    fun applyScalePreset(preset: DigitizeScalePreset, customRf: Int? = null, customDpi: Int = 0) {
         val st = _uiState.value
         val rf = (customRf ?: preset.rfDenominator).coerceIn(100, 50000)
+        val safeDpi = if (customDpi in 30..2400) customDpi else 0
         val bmpW = st.sourceBitmap?.width ?: 0
-        val newPxPerFoot = DigitizeScalePreset.computePxPerFoot(rf, st.pdfPageWidthPt, bmpW)
+        val newPxPerFoot = DigitizeScalePreset.computePxPerFoot(rf, st.pdfPageWidthPt, bmpW, safeDpi)
+        val dpiLabel = if (safeDpi > 0) " • ${toBengaliDigits(safeDpi)} DPI" else ""
         _uiState.update {
             it.copy(
                 scalePreset = if (customRf != null) DigitizeScalePreset.CUSTOM else preset,
                 rfDenominator = rf,
+                scanDpi = safeDpi,
                 pxPerFoot = newPxPerFoot,
                 showScaleSheet = false,
                 scaleBannerDismissed = true,
                 hasUnsavedChanges = true,
-                statusMessage = "স্কেল সেট হয়েছে: ১ : ${toBengaliDigits(rf)}",
+                statusMessage = "স্কেল সেট হয়েছে: ১ : ${toBengaliDigits(rf)}$dpiLabel",
             )
         }
     }
@@ -390,6 +396,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 activeEditMode = next,
                 activeEditTool = DigitizeEditTool.SELECT,
+                selectedVertexIdx = -1,
                 multiSelectedIds = if (next) it.multiSelectedIds else emptySet(),
                 pendingAnnotationStart = null,
                 pendingTextPoint = null,
@@ -414,10 +421,21 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update {
             it.copy(
                 activeEditTool = tool,
+                selectedVertexIdx = if (tool == DigitizeEditTool.MOVE_POINT) it.selectedVertexIdx else -1,
                 pendingAnnotationStart = null,
                 pendingTextPoint = null,
                 scaleLinePoints = if (tool == DigitizeEditTool.SCALE_LINE) it.scaleLinePoints else emptyList(),
                 pendingScaleLinePx = if (tool == DigitizeEditTool.SCALE_LINE) it.pendingScaleLinePx else null,
+            )
+        }
+    }
+
+    fun toggleSnapEnabled() {
+        _uiState.update {
+            val next = !it.snapEnabled
+            it.copy(
+                snapEnabled = next,
+                statusMessage = if (next) "অটো-স্ন্যাপ চালু হয়েছে (পাশের কোণায় বসবে)" else "অটো-স্ন্যাপ বন্ধ (যেকোনো জায়গায় বসানো যাবে)",
             )
         }
     }
@@ -514,6 +532,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update {
             it.copy(
                 selectedPlotId = hit.id,
+                selectedVertexIdx = -1,
                 showPlotDetailSheet = !it.activeEditMode,
             )
         }
@@ -521,6 +540,36 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun beginVertexDrag() = pushUndo()
+
+    fun selectVertex(plotId: String, vertexIndex: Int) {
+        _uiState.update { it.copy(selectedPlotId = plotId, selectedVertexIdx = vertexIndex) }
+    }
+
+    fun deleteSelectedVertex() {
+        val st = _uiState.value
+        val plot = st.selectedPlot ?: return
+        val idx = st.selectedVertexIdx
+        if (idx !in plot.points.indices || plot.points.size <= 3) {
+            _uiState.update { it.copy(statusMessage = "প্লটে কমপক্ষে ৩টি কোণা থাকতে হবে") }
+            return
+        }
+        pushUndo()
+        val updatedPts = plot.points.toMutableList().apply { removeAt(idx) }
+        replacePlot(plot.copy(points = updatedPts))
+        _uiState.update { it.copy(selectedVertexIdx = -1, statusMessage = "কোণাটি মুছে ফেলা হয়েছে") }
+    }
+
+    fun applyDragSelection(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        _uiState.update {
+            val next = it.multiSelectedIds + ids
+            it.copy(multiSelectedIds = next, statusMessage = "${toBengaliDigits(next.size)}টি প্লট নির্বাচিত")
+        }
+    }
+
+    fun openPrintStudioForSelected() = _uiState.update {
+        it.copy(exportScope = DigitizeExportScope.SELECTED_PLOTS, showPrintStudio = true)
+    }
 
     fun movePlotVertex(plotId: String, vertexIndex: Int, newX: Float, newY: Float) {
         _uiState.update { st ->

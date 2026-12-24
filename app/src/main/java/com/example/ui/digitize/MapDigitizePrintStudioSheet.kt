@@ -184,6 +184,26 @@ internal fun MapDigitizePrintStudioSheet(
                             )
                         }
                     }
+                    Text("নকশা ঘোরানো (Rotation)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0, 90, 180, 270).forEach { deg ->
+                            FilterChip(
+                                selected = settings.rotationDegrees == deg,
+                                onClick = { onSettingsChange(settings.copy(rotationDegrees = deg)) },
+                                label = { Text("${toBengaliDigits(deg)}°", fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                    Text("প্রিন্ট টেমপ্লেট", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DigitizePrintTemplate.entries.forEach { tpl ->
+                            FilterChip(
+                                selected = settings.templateId == tpl.id,
+                                onClick = { onSettingsChange(settings.copy(templateId = tpl.id)) },
+                                label = { Text(tpl.labelBn, fontSize = 12.sp) },
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = settings.organizationName,
                         onValueChange = { onSettingsChange(settings.copy(organizationName = it)) },

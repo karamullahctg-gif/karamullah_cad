@@ -74,6 +74,8 @@ internal fun MapDigitizeCanvas(
     onTapImage: (Float, Float, Float) -> Unit,
     onBeginVertexDrag: () -> Unit,
     onMoveVertex: (String, Int, Float, Float) -> Unit,
+    onSelectVertex: (String, Int) -> Unit = { _, _ -> },
+    onDragSelectPlots: (Set<String>) -> Unit = {},
     onCompareSplitChange: (Float) -> Unit,
     onViewportChanged: (Float, Float, Float, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> },
     modifier: Modifier = Modifier,
@@ -88,13 +90,18 @@ internal fun MapDigitizeCanvas(
     var offsetY by remember { mutableFloatStateOf(0f) }
     var activeDragPlotId by remember { mutableStateOf<String?>(null) }
     var activeDragVertexIdx by remember { mutableIntStateOf(-1) }
+    var activeSnapKind by remember { mutableStateOf(DigitizeSnapKind.NONE) }
     var activeLoupeScreen by remember { mutableStateOf<Offset?>(null) }
     var activeLoupeImage by remember { mutableStateOf<Offset?>(null) }
+    var dragSelectBoxScreen by remember { mutableStateOf<Rect?>(null) }
+    var dragSelectPreviewIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val latestState by rememberUpdatedState(state)
     val latestOnTap by rememberUpdatedState(onTapImage)
     val latestBeginDrag by rememberUpdatedState(onBeginVertexDrag)
     val latestMoveVertex by rememberUpdatedState(onMoveVertex)
+    val latestSelectVertex by rememberUpdatedState(onSelectVertex)
+    val latestDragSelect by rememberUpdatedState(onDragSelectPlots)
 
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -163,10 +170,15 @@ internal fun MapDigitizeCanvas(
                         val startPos = firstDown.position
                         var moved = false
                         var isDraggingVertex = false
+                        var isDraggingBox = false
 
                         val curState = latestState
                         val selPlot = curState.selectedPlot
-                        if (curState.activeEditMode &&
+                        if (curState.activeEditMode && curState.activeEditTool == DigitizeEditTool.DRAG_SELECT) {
+                            isDraggingBox = true
+                            dragSelectBoxScreen = Rect(startPos, startPos)
+                            dragSelectPreviewIds = emptySet()
+                        } else if (curState.activeEditMode &&
                             curState.activeEditTool == DigitizeEditTool.MOVE_POINT &&
                             selPlot != null
                         ) {
@@ -182,21 +194,52 @@ internal fun MapDigitizeCanvas(
                                 isDraggingVertex = true
                                 activeDragPlotId = selPlot.id
                                 activeDragVertexIdx = bestIdx
+                                activeSnapKind = DigitizeSnapKind.NONE
                                 activeLoupeScreen = startPos
                                 val pt = selPlot.points[bestIdx]
                                 activeLoupeImage = Offset(pt.x, pt.y)
+                                latestSelectVertex(selPlot.id, bestIdx)
                             }
                         }
 
                         var maxPointers = 1
                         var dragUndoPushed = false
+                        val snapRadiusPx = with(density) { 16.dp.toPx() }
                         while (true) {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) break
                             if (pressed.size > maxPointers) maxPointers = pressed.size
 
-                            if (isDraggingVertex && pressed.size == 1 && activeDragPlotId != null && activeDragVertexIdx >= 0) {
+                            if (isDraggingBox && pressed.size >= 2) {
+                                isDraggingBox = false
+                                dragSelectBoxScreen = null
+                                dragSelectPreviewIds = emptySet()
+                            }
+
+                            if (isDraggingBox && pressed.size == 1) {
+                                val p = pressed.first()
+                                if (p.positionChanged()) {
+                                    if (hypot(p.position.x - startPos.x, p.position.y - startPos.y) > touchSlopPx) {
+                                        moved = true
+                                    }
+                                    val box = Rect(
+                                        left = min(startPos.x, p.position.x),
+                                        top = min(startPos.y, p.position.y),
+                                        right = maxOf(startPos.x, p.position.x),
+                                        bottom = maxOf(startPos.y, p.position.y),
+                                    )
+                                    dragSelectBoxScreen = box
+                                    val imgRect = android.graphics.RectF(
+                                        (box.left - offsetX) / scale,
+                                        (box.top - offsetY) / scale,
+                                        (box.right - offsetX) / scale,
+                                        (box.bottom - offsetY) / scale,
+                                    )
+                                    dragSelectPreviewIds = MapDigitizeGeometryHelper.findPlotsInRect(latestState.plots, imgRect)
+                                    p.consume()
+                                }
+                            } else if (isDraggingVertex && pressed.size == 1 && activeDragPlotId != null && activeDragVertexIdx >= 0) {
                                 val p = pressed.first()
                                 if (p.positionChanged()) {
                                     if (!dragUndoPushed) {
@@ -204,11 +247,26 @@ internal fun MapDigitizeCanvas(
                                         latestBeginDrag()
                                     }
                                     moved = true
-                                    val ix = ((p.position.x - offsetX) / scale).coerceIn(0f, (bmp.width - 1).toFloat())
-                                    val iy = ((p.position.y - offsetY) / scale).coerceIn(0f, (bmp.height - 1).toFloat())
-                                    latestMoveVertex(activeDragPlotId!!, activeDragVertexIdx, ix, iy)
+                                    val rawIx = ((p.position.x - offsetX) / scale).coerceIn(0f, (bmp.width - 1).toFloat())
+                                    val rawIy = ((p.position.y - offsetY) / scale).coerceIn(0f, (bmp.height - 1).toFloat())
+                                    val targetPoint: com.example.model.PointFData
+                                    if (latestState.snapEnabled) {
+                                        val snap = MapDigitizeGeometryHelper.findSnapTarget(
+                                            plots = latestState.plots,
+                                            excludePlotId = activeDragPlotId!!,
+                                            rawX = rawIx,
+                                            rawY = rawIy,
+                                            snapRadiusPx = snapRadiusPx / scale.coerceAtLeast(0.05f),
+                                        )
+                                        activeSnapKind = snap.kind
+                                        targetPoint = snap.point
+                                    } else {
+                                        activeSnapKind = DigitizeSnapKind.NONE
+                                        targetPoint = com.example.model.PointFData(rawIx, rawIy)
+                                    }
+                                    latestMoveVertex(activeDragPlotId!!, activeDragVertexIdx, targetPoint.x, targetPoint.y)
                                     activeLoupeScreen = p.position
-                                    activeLoupeImage = Offset(ix, iy)
+                                    activeLoupeImage = Offset(targetPoint.x, targetPoint.y)
                                     p.consume()
                                 }
                             } else {
@@ -248,8 +306,14 @@ internal fun MapDigitizeCanvas(
                             }
                         }
 
+                        if (isDraggingBox && moved && dragSelectPreviewIds.isNotEmpty()) {
+                            latestDragSelect(dragSelectPreviewIds)
+                        }
+                        dragSelectBoxScreen = null
+                        dragSelectPreviewIds = emptySet()
                         activeDragPlotId = null
                         activeDragVertexIdx = -1
+                        activeSnapKind = DigitizeSnapKind.NONE
                         activeLoupeScreen = null
                         activeLoupeImage = null
 
@@ -284,10 +348,10 @@ internal fun MapDigitizeCanvas(
                     drawHdTileOverlay(state.hdTile, offsetX, offsetY, scale, 1f)
                 }
                 clipRect(left = splitX, top = 0f, right = size.width, bottom = size.height) {
-                    drawDigitizedContent(state, imageBitmap, dstOffset, dstSize, offsetX, offsetY, scale, labelPaint)
+                    drawDigitizedContent(state, imageBitmap, dstOffset, dstSize, offsetX, offsetY, scale, labelPaint, dragSelectPreviewIds)
                 }
             } else {
-                drawDigitizedContent(state, imageBitmap, dstOffset, dstSize, offsetX, offsetY, scale, labelPaint)
+                drawDigitizedContent(state, imageBitmap, dstOffset, dstSize, offsetX, offsetY, scale, labelPaint, dragSelectPreviewIds)
             }
 
             // Sliding yellow tile-scan box during whole-sheet digitization
@@ -332,11 +396,31 @@ internal fun MapDigitizeCanvas(
                 }
             }
 
-            // Zoomed magnifier loupe during Edit Mode vertex dragging
+            // Drag-select marquee box
+            dragSelectBoxScreen?.let { box ->
+                drawRect(Color(0x2E0284C7), Offset(box.left, box.top), Size(box.width, box.height))
+                drawRect(
+                    Color(0xFF0284C7),
+                    Offset(box.left, box.top),
+                    Size(box.width, box.height),
+                    style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))),
+                )
+            }
+
+            // Zoomed magnifier loupe during Edit Mode vertex dragging with live angle & snap status
             val lScreen = activeLoupeScreen
             val lImg = activeLoupeImage
             if (lScreen != null && lImg != null) {
-                drawEditLoupe(imageBitmap, lScreen, lImg, state, activeDragPlotId)
+                drawEditLoupeWithAngleAndSnap(
+                    imageBitmap = imageBitmap,
+                    fingerPos = lScreen,
+                    imgPos = lImg,
+                    state = state,
+                    dragPlotId = activeDragPlotId,
+                    dragVertexIdx = activeDragVertexIdx,
+                    snapKind = activeSnapKind,
+                    labelPaint = labelPaint,
+                )
             }
         }
 
@@ -405,6 +489,7 @@ private fun DrawScope.drawDigitizedContent(
     offsetY: Float,
     scale: Float,
     labelPaint: Paint,
+    previewMultiIds: Set<String> = emptySet(),
 ) {
     val theme = state.display.theme
     drawRect(Color(theme.canvasBgArgb))
@@ -454,7 +539,7 @@ private fun DrawScope.drawDigitizedContent(
     state.plots.forEach { plot ->
         if (plot.points.size < 3) return@forEach
         val isSel = plot.id == state.selectedPlotId
-        val isMulti = plot.id in state.multiSelectedIds
+        val isMulti = plot.id in state.multiSelectedIds || plot.id in previewMultiIds
         path.reset()
         val p0 = plot.points[0]
         path.moveTo(p0.x * scale + offsetX, p0.y * scale + offsetY)
@@ -490,12 +575,19 @@ private fun DrawScope.drawDigitizedContent(
             style = Stroke(strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
 
-        // Vertex dots in Edit Mode on the selected plot
+        // Vertex dots in Edit Mode on the selected plot (shared corners highlighted emerald!)
         if (state.activeEditMode && isSel) {
-            plot.points.forEach { pt ->
+            val sharedTolPx = (10.dp.toPx() / scale.coerceAtLeast(0.1f)).coerceAtLeast(2f)
+            val sharedSet = MapDigitizeGeometryHelper.findSharedVertexIndices(plot, state.plots, sharedTolPx)
+            plot.points.forEachIndexed { idx, pt ->
                 val c = Offset(pt.x * scale + offsetX, pt.y * scale + offsetY)
-                drawCircle(Color(0xFF0B1120), 6.5.dp.toPx(), c)
-                drawCircle(Color(0xFFEF4444), 5.dp.toPx(), c)
+                val isShared = idx in sharedSet
+                val isActiveVertex = idx == state.selectedVertexIdx
+                if (isActiveVertex) {
+                    drawCircle(Color(0x66F59E0B), 11.dp.toPx(), c)
+                }
+                drawCircle(if (isShared) Color(0xFF065F46) else Color(0xFF0B1120), (if (isActiveVertex) 8.dp else 6.5.dp).toPx(), c)
+                drawCircle(if (isShared) Color(0xFF10B981) else Color(0xFFEF4444), (if (isActiveVertex) 6.dp else 5.dp).toPx(), c)
                 drawCircle(Color.White, 2.dp.toPx(), c)
             }
         }
@@ -642,54 +734,4 @@ private fun DrawScope.drawAnnotations(
         drawCircle(Color(0xFFF59E0B), 8.dp.toPx(), p, style = Stroke(2.4.dp.toPx()))
         drawCircle(Color.White, 3.dp.toPx(), p)
     }
-}
-
-private fun DrawScope.drawEditLoupe(
-    imageBitmap: androidx.compose.ui.graphics.ImageBitmap,
-    fingerPos: Offset,
-    imgPos: Offset,
-    state: MapDigitizeUiState,
-    dragPlotId: String?,
-) {
-    val radius = 58.dp.toPx()
-    val centerY = (fingerPos.y - 108.dp.toPx()).coerceAtLeast(radius + 14.dp.toPx())
-    val centerX = fingerPos.x.coerceIn(radius + 14.dp.toPx(), size.width - radius - 14.dp.toPx())
-    val center = Offset(centerX, centerY)
-    val zoom = 3.2f
-    val circlePath = Path().apply {
-        addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
-    }
-
-    val isDark = state.display.theme.isDark
-    val ringColor = if (isDark) Color(0xFFFACC15) else Color(0xFF0A2447)
-    val lineColor = if (isDark) Color(0xFFFACC15) else Color(0xFFDC2626)
-    drawCircle(Color.Black.copy(alpha = 0.35f), radius + 3.dp.toPx(), center + Offset(0f, 3.dp.toPx()))
-    clipPath(circlePath) {
-        drawRect(Color.White, Offset(center.x - radius, center.y - radius), Size(radius * 2f, radius * 2f))
-        val dx = (center.x - imgPos.x * zoom).roundToInt()
-        val dy = (center.y - imgPos.y * zoom).roundToInt()
-        drawImage(
-            image = imageBitmap,
-            srcOffset = IntOffset.Zero,
-            srcSize = IntSize(imageBitmap.width, imageBitmap.height),
-            dstOffset = IntOffset(dx, dy),
-            dstSize = IntSize((imageBitmap.width * zoom).roundToInt(), (imageBitmap.height * zoom).roundToInt()),
-            filterQuality = FilterQuality.None,
-        )
-        val plot = state.plots.firstOrNull { it.id == dragPlotId }
-        if (plot != null && plot.points.size >= 3) {
-            val path = Path().apply {
-                moveTo(center.x + (plot.points[0].x - imgPos.x) * zoom, center.y + (plot.points[0].y - imgPos.y) * zoom)
-                for (i in 1 until plot.points.size) {
-                    lineTo(center.x + (plot.points[i].x - imgPos.x) * zoom, center.y + (plot.points[i].y - imgPos.y) * zoom)
-                }
-                close()
-            }
-            drawPath(path, lineColor, style = Stroke(2.2.dp.toPx()))
-        }
-        drawLine(Color(0xFF008F63), Offset(center.x - 16.dp.toPx(), center.y), Offset(center.x + 16.dp.toPx(), center.y), 1.6.dp.toPx())
-        drawLine(Color(0xFF008F63), Offset(center.x, center.y - 16.dp.toPx()), Offset(center.x, center.y + 16.dp.toPx()), 1.6.dp.toPx())
-        drawCircle(Color(0xFF008F63), 5.dp.toPx(), center, style = Stroke(1.8.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f))))
-    }
-    drawCircle(ringColor, radius, center, style = Stroke(2.8.dp.toPx()))
 }

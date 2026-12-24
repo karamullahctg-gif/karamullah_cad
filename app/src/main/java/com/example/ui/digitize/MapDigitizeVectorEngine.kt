@@ -3,7 +3,6 @@ package com.example.ui.digitize
 import android.graphics.Bitmap
 import android.graphics.RectF
 import com.example.model.PointFData
-import com.example.ui.common.AutoDagTileScanEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -14,16 +13,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Full-sheet automated Mouza map vectorizer.
+ * Dedicated full-sheet automated Mouza map vectorizer for Map Digitize.
  *
  * Pipeline:
- * 1. Overlapping smart tile adaptive border scan via [AutoDagTileScanEngine]
- *    (reports live sliding-box progress).
- * 2. Optional 4-connected morphological gap closing for faded/broken ink lines.
- * 3. Outer background suppression + linear connected-component labeling (ignores plot-number islands).
- * 4. 8-connected Moore outer contour tracing + adaptive Douglas-Peucker simplification
- *    + snap-back to true raw ink center for high area accuracy.
- * 5. Reading-order sorting + automatic anomaly flagging for the "দেখে নিন" review queue.
+ * 1. Per-pixel Sauvola-inspired overlapping tile scan via [MapDigitizeTileScanEngine]
+ *    (zero seam lines, smooth real-time 0% -> 62% progress from the very first tile).
+ * 2. Morphological closing (dilate + erode) to bridge faded lines without fattening walls.
+ * 3. Outer background suppression + connected-component labeling + per-plot interior closing
+ *    (removes digit-stroke notches touching walls).
+ * 4. 8-connected Moore contour tracing + Douglas-Peucker + spike/collinear pruning.
+ * 5. Shared-corner planar topology snapping so adjacent plots share exact vertices.
  */
 internal object MapDigitizeVectorEngine {
 
@@ -35,6 +34,7 @@ internal object MapDigitizeVectorEngine {
         val completedTiles: Int,
         val totalTiles: Int,
         val tileRectNorm: RectF?,
+        val foundPlotCount: Int = 0,
     )
 
     data class VectorScanOutput(
@@ -47,83 +47,56 @@ internal object MapDigitizeVectorEngine {
         bitmap: Bitmap,
         borderThreshold: Int,
         sealGapsPasses: Int,
+        simplifyStrength: Int = 1,
         onProgress: (VectorScanProgress) -> Unit,
     ): VectorScanOutput = withContext(Dispatchers.Default) {
         if (bitmap.isRecycled || bitmap.width < 16 || bitmap.height < 16) {
             return@withContext VectorScanOutput(emptyList(), 0, 0)
         }
 
-        // Stage 1: Overlapping smart tile scan (0% -> 68% of progress bar)
-        val tileResult = AutoDagTileScanEngine.scanSheetInOverlappingTiles(
+        // Stage 1: Per-pixel Sauvola adaptive overlapping tile scan (0% -> 62%)
+        val tileResult = MapDigitizeTileScanEngine.scanSheet(
             bitmap = bitmap,
             threshold = borderThreshold,
-            isInverted = false,
-            visualPauseMs = 18L,
+            visualPauseMs = 14L,
         ) { p ->
             onProgress(
                 VectorScanProgress(
-                    stageLabelBn = "লাইন খোঁজা হচ্ছে...",
-                    progress = (p.progress * 0.68f).coerceIn(0f, 0.68f),
+                    stageLabelBn = "আলো ও কালি বিশ্লেষণ...",
+                    progress = (p.progress * 0.62f).coerceIn(0f, 0.62f),
                     completedTiles = p.completedTiles,
                     totalTiles = p.totalTiles,
                     tileRectNorm = p.tileRectNorm,
+                    foundPlotCount = 0,
                 )
             )
         } ?: return@withContext VectorScanOutput(emptyList(), 0, 0)
 
-        // Cap RAM usage safely on lower-heap phones before allocating two IntArray buffers
-        val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
-        val safeMaxLabelDim = if (maxHeapMb >= 256L) 2000 else 1500
-        var ww = tileResult.ww
-        var wh = tileResult.wh
-        var rawBorder = tileResult.rawBorder
-        var effectiveScale = tileResult.scale.coerceAtLeast(0.01f)
-        if (max(ww, wh) > safeMaxLabelDim) {
-            val down = safeMaxLabelDim.toFloat() / max(ww, wh).toFloat()
-            val nw = (ww * down).roundToInt().coerceAtLeast(16)
-            val nh = (wh * down).roundToInt().coerceAtLeast(16)
-            val shrunk = BooleanArray(nw * nh)
-            for (ny in 0 until nh) {
-                val sy = (ny / down).toInt().coerceIn(0, wh - 1)
-                for (nx in 0 until nw) {
-                    val sx = (nx / down).toInt().coerceIn(0, ww - 1)
-                    // Preserve thin ink lines with 2-pixel OR sample so boundaries stay closed
-                    val sx2 = (sx + 1).coerceAtMost(ww - 1)
-                    val sy2 = (sy + 1).coerceAtMost(wh - 1)
-                    shrunk[ny * nw + nx] = rawBorder[sy * ww + sx] ||
-                        rawBorder[sy * ww + sx2] ||
-                        rawBorder[sy2 * ww + sx]
-                }
-            }
-            rawBorder = shrunk
-            ww = nw
-            wh = nh
-            effectiveScale *= down
-        }
-        val invScale = 1f / effectiveScale
+        // Single-pass scaling already enforced inside MapDigitizeTileScanEngine (zero asymmetric shift!)
+        val ww = tileResult.ww
+        val wh = tileResult.wh
+        val rawBorder = tileResult.rawBorder
+        val invScale = 1f / tileResult.scale.coerceAtLeast(0.01f)
 
-        // Stage 2: Gap sealing (68% -> 76%)
+        // Stage 2: True Morphological Closing — dilate + erode bridges breaks without shrinking areas (62% -> 68%)
         onProgress(
             VectorScanProgress(
                 stageLabelBn = "ভাঙা আইল জোড়া হচ্ছে...",
-                progress = 0.72f,
+                progress = 0.65f,
                 completedTiles = tileResult.tileCount,
                 totalTiles = tileResult.tileCount,
                 tileRectNorm = null,
             )
         )
-        var activeBorder = rawBorder
         val passes = sealGapsPasses.coerceIn(0, 2)
-        repeat(passes) {
-            activeBorder = dilateOnce(activeBorder, ww, wh)
-            yield()
-        }
+        val activeBorder = MapDigitizeTopologyHelper.closeBorderMask(rawBorder, ww, wh, passes)
+        yield()
 
-        // Stage 3: Connected-component labeling + contour extraction (76% -> 96%)
+        // Stage 3: Connected-component labeling + per-plot closing + contour extraction (68% -> 92%)
         onProgress(
             VectorScanProgress(
                 stageLabelBn = "প্লট সীমানা তৈরি হচ্ছে...",
-                progress = 0.78f,
+                progress = 0.69f,
                 completedTiles = tileResult.tileCount,
                 totalTiles = tileResult.tileCount,
                 tileRectNorm = null,
@@ -133,7 +106,7 @@ internal object MapDigitizeVectorEngine {
         val labels = IntArray(ww * wh) // 0 = unvisited, -1 = background/rejected, >0 = plot id
         val queue = IntArray(ww * wh)
         val totalPixels = ww * wh
-        val minPlotPx = max(140, (totalPixels * 0.00018).roundToInt())
+        val minPlotPx = max(130, (totalPixels * 0.00016).roundToInt())
         val maxPlotPx = (totalPixels * 0.42).roundToInt()
 
         // Flood-fill outer sheet margins starting along edges as label = -1
@@ -199,16 +172,27 @@ internal object MapDigitizeVectorEngine {
                 val fillRatio = areaPx.toFloat() / (bw * bh).coerceAtLeast(1)
                 if (fillRatio < 0.14f && areaPx > minPlotPx * 4) continue
 
-                val contour = traceOuterContour(labels, currentLabel, ww, wh, minX, minY, maxX, maxY)
+                val tight = MapDigitizeTopologyHelper.closePlotRegion(labels, currentLabel, ww, wh, minX, minY, maxX, maxY)
+                val contour = traceOuterContour(labels, currentLabel, ww, wh, tight[0], tight[1], tight[2], tight[3])
                 if (contour.size < 6) continue
 
-                val eps = if (contour.size > 480) 2.8f else 2.1f
-                val maxVerts = if (contour.size > 480) 64 else 42
-                val simplified = douglasPeuckerClosed(contour, eps, maxVerts)
+                val epsScale = when (simplifyStrength.coerceIn(0, 2)) {
+                    0 -> 0.65f
+                    2 -> 1.45f
+                    else -> 1.0f
+                }
+                val eps = (if (contour.size > 480) 2.6f else 1.9f) * epsScale
+                val maxVerts = when (simplifyStrength.coerceIn(0, 2)) {
+                    0 -> if (contour.size > 480) 96 else 64
+                    2 -> if (contour.size > 480) 36 else 24
+                    else -> if (contour.size > 480) 64 else 42
+                }
+                val simplifiedRaw = douglasPeuckerClosed(contour, eps, maxVerts)
+                val simplified = MapDigitizeTopologyHelper.cleanPolygonVertices(simplifiedRaw, eps)
                 if (simplified.size < 3) continue
 
                 val snapped = if (passes > 0) {
-                    simplified.map { snapToRawBorder(rawBorder, ww, wh, it, radius = passes + 2) }
+                    simplified.map { snapToRawBorder(rawBorder, ww, wh, it, radius = passes + 1) }
                 } else {
                     simplified
                 }
@@ -235,29 +219,40 @@ internal object MapDigitizeVectorEngine {
                 if (rawCandidates.size >= MAX_DETECTED_PLOTS) break
             }
             if (rawCandidates.size >= MAX_DETECTED_PLOTS) break
-            if (y % 40 == 0) {
+            if (y % 32 == 0) {
                 yield()
                 val frac = y.toFloat() / wh.toFloat()
                 onProgress(
                     VectorScanProgress(
-                        stageLabelBn = "প্লট বের হচ্ছে... (${rawCandidates.size}টি)",
-                        progress = 0.78f + frac * 0.18f,
+                        stageLabelBn = "প্লট বের হচ্ছে...",
+                        progress = 0.69f + frac * 0.23f,
                         completedTiles = tileResult.tileCount,
                         totalTiles = tileResult.tileCount,
                         tileRectNorm = null,
+                        foundPlotCount = rawCandidates.size,
                     )
                 )
             }
         }
 
-        // Stage 4: Sort plots cleanly top-to-bottom strip order, then left-to-right
+        // Stage 4: Sort plots cleanly + shared-corner planar topology snapping (92% -> 99%)
+        onProgress(
+            VectorScanProgress(
+                stageLabelBn = "কোণা ও জোড়া মেলানো হচ্ছে...",
+                progress = 0.94f,
+                completedTiles = tileResult.tileCount,
+                totalTiles = tileResult.tileCount,
+                tileRectNorm = null,
+                foundPlotCount = rawCandidates.size,
+            )
+        )
         val stripHeight = (bitmap.height / 18f).coerceAtLeast(48f)
         val sorted = rawCandidates.sortedWith(
             compareBy<TempPlotCandidate> { (it.centroidY / stripHeight).toInt() }
                 .thenBy { it.centroidX }
         )
 
-        val plots = sorted.mapIndexed { idx, c ->
+        val initialPlots = sorted.mapIndexed { idx, c ->
             DigitizePlot(
                 autoIndex = idx + 1,
                 plotNumber = "",
@@ -266,6 +261,8 @@ internal object MapDigitizeVectorEngine {
                 reviewReasonBn = c.reasonBn,
             )
         }
+        val snapTolPx = (3.4f * invScale).coerceIn(2.6f, 7.5f)
+        val plots = MapDigitizeTopologyHelper.snapSharedPlotCorners(initialPlots, snapTolPx)
 
         onProgress(
             VectorScanProgress(
@@ -274,6 +271,7 @@ internal object MapDigitizeVectorEngine {
                 completedTiles = tileResult.tileCount,
                 totalTiles = tileResult.tileCount,
                 tileRectNorm = null,
+                foundPlotCount = plots.size,
             )
         )
 
