@@ -625,7 +625,7 @@ fun MapDigitizeScreen(
                                 }
                             }
                             Text(
-                                text = "কাগজ B-RG: ${toBengaliDigits(activeDebug.paperChromaMedian)} | কালি p95: ${toBengaliDigits(activeDebug.inkChromaP95)} | সর্বোচ্চ: ${toBengaliDigits(activeDebug.inkChromaMax)}",
+                                text = "কাগজ B-RG: ${toBengaliDigits(activeDebug.paperChromaMedian)} | WB কালি p95: ${toBengaliDigits(activeDebug.inkChromaP95)} | সর্বোচ্চ: ${toBengaliDigits(activeDebug.inkChromaMax)}",
                                 color = PureWhite.copy(alpha = 0.85f),
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,

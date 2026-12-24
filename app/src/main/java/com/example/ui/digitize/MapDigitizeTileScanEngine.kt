@@ -246,7 +246,9 @@ internal object MapDigitizeTileScanEngine {
                     val pureLum = IntArray(tw * th)
                     val blueChroma = IntArray(tw * th)
 
-                    // Pre-grayscale blue-ink chroma check + cool-ink weighted grayscale
+                    val pureLumHist = IntArray(256)
+
+                    // Pre-grayscale pure luminance + cool-ink weighted grayscale
                     for (ty in 0 until th) {
                         val srcRow = ty * tw
                         val prevRow = ty * iw
@@ -262,6 +264,7 @@ internal object MapDigitizeTileScanEngine {
                             val maxRg = max(red, grn)
                             blueChroma[srcRow + tx] = blu - maxRg
                             pureLum[srcRow + tx] = lum
+                            pureLumHist[lum]++
                             val minCh = min(red, min(grn, blu))
                             val v = (lum * 6 + minCh * 4) / 10
                             rawLum[srcRow + tx] = v
@@ -271,6 +274,39 @@ internal object MapDigitizeTileScanEngine {
                             rawSqInt[curRow + tx + 1] = rawSqInt[prevRow + tx + 1] + rSq
                         }
                     }
+
+                    // Estimate per-tile pure paper RGB from the brightest ~30% of pixels
+                    // so aged yellow/cream paper casts are neutralized before blue-ink separation.
+                    val brightTarget = ((tw * th) * 0.70).toLong().coerceAtLeast(1L)
+                    var lumAcc = 0L
+                    var brightCutoff = 180
+                    for (v in 0..255) {
+                        lumAcc += pureLumHist[v]
+                        if (lumAcc >= brightTarget) {
+                            brightCutoff = v
+                            break
+                        }
+                    }
+                    var pRSum = 0L
+                    var pGSum = 0L
+                    var pBSum = 0L
+                    var pCnt = 0L
+                    for (i in pixels.indices) {
+                        if (pureLum[i] >= brightCutoff) {
+                            val px = pixels[i]
+                            pRSum += (px ushr 16) and 0xFF
+                            pGSum += (px ushr 8) and 0xFF
+                            pBSum += px and 0xFF
+                            pCnt++
+                        }
+                    }
+                    val paperR = if (pCnt > 0L) (pRSum.toFloat() / pCnt).coerceIn(40f, 255f) else 200f
+                    val paperG = if (pCnt > 0L) (pGSum.toFloat() / pCnt).coerceIn(40f, 255f) else 200f
+                    val rawPaperB = if (pCnt > 0L) (pBSum.toFloat() / pCnt).coerceIn(40f, 255f) else 200f
+                    val paperB = max(rawPaperB, max(paperR, paperG) * 0.45f)
+                    val wbScaleR = 200f / paperR
+                    val wbScaleG = 200f / paperG
+                    val wbScaleB = 200f / paperB
 
                     // Bright-biased flat-field normalization:
                     // paperBg = bgMean + 0.52 * bgStd prevents dark lines inside dense plot clusters
@@ -349,23 +385,27 @@ internal object MapDigitizeTileScanEngine {
                             }
 
                             val localIdx = lumRow + tx
-                            val chroma = blueChroma[localIdx]
+                            val px = pixels[localIdx]
+                            val wbR = ((px ushr 16) and 0xFF) * wbScaleR
+                            val wbG = ((px ushr 8) and 0xFF) * wbScaleG
+                            val wbB = (px and 0xFF) * wbScaleB
+                            val wbChroma = (wbB - max(wbR, wbG)).roundToInt().coerceIn(-255, 255)
+                            val rawChroma = blueChroma[localIdx]
                             val pLum = pureLum[localIdx].toFloat()
                             val pBg = paperBgArr[localIdx]
                             if (options.maxDimOverride == null) {
-                                val bin = (chroma + 255).coerceIn(0, 510)
                                 if (pLum >= pBg - 8f) {
-                                    paperChromaHist[bin]++
+                                    paperChromaHist[(rawChroma + 255).coerceIn(0, 510)]++
                                     paperCount++
                                 } else if (pLum < pBg - 20f) {
-                                    inkChromaHist[bin]++
+                                    inkChromaHist[(wbChroma + 255).coerceIn(0, 510)]++
                                     inkCount++
-                                    if (chroma > inkChromaMax) inkChromaMax = chroma
+                                    if (wbChroma > inkChromaMax) inkChromaMax = wbChroma
                                 }
                             }
-                            // Exclude blue-ink plot numbers BEFORE thresholding into rawBorder:
-                            // chroma > 8 catches anti-aliased digit edges touching black walls without catching neutral/black walls.
-                            val isBlueInk = chroma > 8 && pLum < (pBg - 20f)
+                            // Exclude blue-ink plot numbers using white-balanced chroma so aged yellow/cream paper
+                            // casts (e.g. B-RG = -44) are neutralized without turning neutral black walls red.
+                            val isBlueInk = wbChroma > 18 && pLum < (pBg - 20f)
                             if (isBlueInk) {
                                 blueInkMask[dstRow + tx] = true
                                 rawBorder[dstRow + tx] = false
