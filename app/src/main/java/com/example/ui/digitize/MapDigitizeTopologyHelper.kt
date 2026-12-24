@@ -5,18 +5,190 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * Pure-Kotlin GIS morphology & planar topology cleanup helpers exclusively for Map Digitize:
- * 1. Isolated 1px dust/grain speckle removal.
- * 2. Morphological closing (dilate + erode) for full-sheet gap sealing without shrinking plot areas.
- * 3. Bounding-box-scoped plot-interior closing to remove digit-stroke notches touching walls.
- * 4. Spike & near-collinear vertex pruning for razor-crisp CAD walls.
- * 5. Fast spatial-hash shared-corner snapping so adjacent plots share exact vertices (eliminates sliver gaps/overlaps).
+ * Pure-Kotlin GIS morphology, digit-safe directional endpoint bridging, corner gap sealing,
+ * cleaned text-box rejection, and planar topology helpers exclusively for Map Digitize.
  */
 internal object MapDigitizeTopologyHelper {
 
-    /** Clears isolated 1px dust speckles with <= 1 inked 8-neighbor. */
+    /**
+     * Clears ONLY strictly isolated single-pixel 0-neighbor noise dots.
+     * Preserves ALL 1-neighbor broken line tips so endpoint bridging can reconnect faded walls.
+     */
+    fun removeZeroNeighborDots(mask: BooleanArray, w: Int, h: Int) {
+        if (w < 3 || h < 3) return
+        val toClear = ArrayList<Int>(512)
+        for (y in 1 until h - 1) {
+            val row = y * w
+            for (x in 1 until w - 1) {
+                val i = row + x
+                if (!mask[i]) continue
+                if (!mask[i - 1] && !mask[i + 1] && !mask[i - w] && !mask[i + w] &&
+                    !mask[i - w - 1] && !mask[i - w + 1] && !mask[i + w - 1] && !mask[i + w + 1]
+                ) {
+                    toClear.add(i)
+                }
+            }
+        }
+        for (k in 0 until toClear.size) mask[toClear[k]] = false
+    }
+
+    /**
+     * Digit-safe directional endpoint bridging:
+     * 1. Ignores short isolated strokes (like plot number digits inside parcels) by requiring
+     *    endpoint walk continuity >= 4px before casting a bridge.
+     * 2. Connects collinear/near-collinear gaps up to [maxGapPx] along the wall tangent.
+     * 3. Adds a tight 2–3px omnidirectional fallback strictly to wall pixels (>= 2 neighbors)
+     *    so faded 90° plot corners seal cleanly without stitching handwritten digits.
+     */
+    fun bridgeLineEndpoints(mask: BooleanArray, w: Int, h: Int, maxGapPx: Int): BooleanArray {
+        val gap = maxGapPx.coerceIn(0, 9)
+        if (gap < 2 || w < 8 || h < 8) return mask
+        val out = mask.copyOf()
+        val dx8 = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
+        val dy8 = intArrayOf(0, -1, -1, -1, 0, 1, 1, 1)
+
+        var bridgedCount = 0
+        val maxBridges = ((w * h) / 45).coerceIn(600, 32_000)
+
+        for (y in 2 until h - 2) {
+            val row = y * w
+            for (x in 2 until w - 2) {
+                val i = row + x
+                if (!mask[i]) continue
+
+                var nbCount = 0
+                var firstDir = -1
+                var secondDir = -1
+                for (d in 0 until 8) {
+                    val nx = x + dx8[d]
+                    val ny = y + dy8[d]
+                    if (mask[ny * w + nx]) {
+                        nbCount++
+                        if (firstDir < 0) firstDir = d
+                        else if (secondDir < 0) secondDir = d
+                    }
+                }
+                if (nbCount == 0 || nbCount > 2) continue
+                if (nbCount == 2) {
+                    val diff = abs(firstDir - secondDir)
+                    if (diff != 1 && diff != 7) continue
+                }
+
+                val srcInfo = traceEndpointTangent(mask, w, h, x, y, maxSteps = 6) ?: continue
+                if (srcInfo.steps < 3) continue
+                val ux = srcInfo.ux
+                val uy = srcInfo.uy
+
+                var bestTx = -1
+                var bestTy = -1
+                var bestScore = Float.MAX_VALUE
+                for (dy in -gap..gap) {
+                    val ty = y + dy
+                    if (ty !in 1 until h - 1) continue
+                    for (dx in -gap..gap) {
+                        val tx = x + dx
+                        if (tx !in 1 until w - 1) continue
+                        val dist = hypot(dx.toFloat(), dy.toFloat())
+                        if (dist < 1.8f || dist > gap + 0.35f) continue
+                        if (!mask[ty * w + tx]) continue
+
+                        val targetNbs = countNeighbors8(mask, w, tx, ty)
+                        if (targetNbs == 0) continue
+
+                        val dirX = dx / dist
+                        val dirY = dy / dist
+                        val dot = dirX * ux + dirY * uy
+
+                        val midX = (x + tx) / 2
+                        val midY = (y + ty) / 2
+                        if (out[midY * w + midX]) continue
+
+                        val validBridge: Boolean
+                        val anglePenalty: Float
+                        if (targetNbs >= 2) {
+                            val isForwardWall = dot >= 0.72f
+                            val isTightCornerGap = dist <= 3.15f && dot >= -0.25f
+                            validBridge = isForwardWall || isTightCornerGap
+                            anglePenalty = if (isForwardWall) (1.35f - 0.35f * dot) else 1.55f
+                        } else {
+                            // Facing 1-neighbor broken wall tip (----*   *----):
+                            // require BOTH tips to have >= 3px continuity and face each other!
+                            if (dot < 0.70f) continue
+                            val dstInfo = traceEndpointTangent(mask, w, h, tx, ty, maxSteps = 6) ?: continue
+                            if (dstInfo.steps < 3) continue
+                            val dstDot = dirX * dstInfo.ux + dirY * dstInfo.uy
+                            // Target tangent points away from gap (so dot with gap vector is strongly negative)
+                            validBridge = dstDot <= -0.58f
+                            anglePenalty = 1.25f - 0.25f * dot
+                        }
+                        if (!validBridge) continue
+
+                        val score = dist * anglePenalty
+                        if (score < bestScore) {
+                            bestScore = score
+                            bestTx = tx
+                            bestTy = ty
+                        }
+                    }
+                }
+                if (bestTx >= 0) {
+                    drawLineOnMask(out, w, h, x, y, bestTx, bestTy)
+                    bridgedCount++
+                    if (bridgedCount >= maxBridges) return out
+                }
+            }
+        }
+        return out
+    }
+
+    private data class EndpointTangent(val ux: Float, val uy: Float, val steps: Int)
+
+    private fun traceEndpointTangent(
+        mask: BooleanArray,
+        w: Int,
+        h: Int,
+        x: Int,
+        y: Int,
+        maxSteps: Int,
+    ): EndpointTangent? {
+        val dx8 = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
+        val dy8 = intArrayOf(0, -1, -1, -1, 0, 1, 1, 1)
+        var prevX = x
+        var prevY = y
+        var curX = x
+        var curY = y
+        var stepsTaken = 0
+        for (step in 0 until maxSteps) {
+            var nextFound = false
+            for (d in 0 until 8) {
+                val nx = curX + dx8[d]
+                val ny = curY + dy8[d]
+                if (nx !in 1 until w - 1 || ny !in 1 until h - 1) continue
+                if ((nx == prevX && ny == prevY) || (nx == x && ny == y)) continue
+                if (mask[ny * w + nx]) {
+                    prevX = curX
+                    prevY = curY
+                    curX = nx
+                    curY = ny
+                    stepsTaken++
+                    nextFound = true
+                    break
+                }
+            }
+            if (!nextFound) break
+        }
+        if (stepsTaken == 0) return null
+        val bdx = (x - curX).toFloat()
+        val bdy = (y - curY).toFloat()
+        val len = hypot(bdx, bdy)
+        if (len < 0.9f) return null
+        return EndpointTangent(bdx / len, bdy / len, stepsTaken)
+    }
+
+    /** Clears isolated 1px dust speckles with <= 1 inked 8-neighbor. Run AFTER gap bridging. */
     fun removeIsolatedSpecks(mask: BooleanArray, w: Int, h: Int) {
         if (w < 3 || h < 3) return
         val toClear = ArrayList<Int>(512)
@@ -25,45 +197,105 @@ internal object MapDigitizeTopologyHelper {
             for (x in 1 until w - 1) {
                 val i = row + x
                 if (!mask[i]) continue
-                var neighbors = 0
-                if (mask[i - 1]) neighbors++
-                if (mask[i + 1]) neighbors++
-                if (mask[i - w]) neighbors++
-                if (mask[i + w]) neighbors++
-                if (mask[i - w - 1]) neighbors++
-                if (mask[i - w + 1]) neighbors++
-                if (mask[i + w - 1]) neighbors++
-                if (mask[i + w + 1]) neighbors++
-                if (neighbors <= 1) toClear.add(i)
+                if (countNeighbors8(mask, w, x, y) <= 1) toClear.add(i)
             }
         }
         for (k in 0 until toClear.size) mask[toClear[k]] = false
     }
 
     /**
-     * Morphological closing (4-connected cross dilate then erode) on the whole border mask.
-     * Bridges tiny breaks in faded ink lines WITHOUT permanently fattening walls!
+     * Morphological closing:
+     * - passes == 0 -> returns src unchanged (crisp "হালকা" setting with zero extra closing!)
+     * - passes == 1 -> 1x 8-way close (bridges diagonal 2px gaps cleanly)
+     * - passes >= 2 -> 1x 8-way close + (passes - 1) 4-way closes for strong sealing.
      */
     fun closeBorderMask(src: BooleanArray, w: Int, h: Int, passes: Int): BooleanArray {
-        val safePasses = passes.coerceIn(0, 2)
+        val safePasses = passes.coerceIn(0, 3)
         if (safePasses == 0) return src
         var cur = src.copyOf()
         var tmp = BooleanArray(src.size)
-        repeat(safePasses) {
-            dilate4(cur, tmp, w, h)
-            val swap = cur; cur = tmp; tmp = swap
-        }
-        repeat(safePasses) {
-            erode4(cur, tmp, w, h)
-            val swap = cur; cur = tmp; tmp = swap
+        dilate8(cur, tmp, w, h)
+        erode8(tmp, cur, w, h)
+        if (safePasses >= 2) {
+            repeat(safePasses - 1) {
+                dilate4(cur, tmp, w, h)
+                val swap = cur; cur = tmp; tmp = swap
+            }
+            repeat(safePasses - 1) {
+                erode4(cur, tmp, w, h)
+                val swap = cur; cur = tmp; tmp = swap
+            }
         }
         return cur
     }
 
     /**
-     * Smooths out tiny jagged notches caused by hand-drawn plot numbers touching a wall
-     * by applying 1-pass closing ONLY inside the tight bounding box of a single plot label.
+     * Conservative filter for rectangular government certificate / legend text boxes
+     * (runs on a speckle-cleaned mask so grainy paper never falsely drops real plots).
      */
+    fun isLikelyTextOrCertificateBox(
+        cleanedBorder: BooleanArray,
+        w: Int,
+        h: Int,
+        minX: Int,
+        minY: Int,
+        maxX: Int,
+        maxY: Int,
+        areaPx: Int,
+        totalPixels: Int,
+    ): Boolean {
+        val bw = maxX - minX + 1
+        val bh = maxY - minY + 1
+        if (bw < 52 || bh < 30) return false
+        val bboxArea = (bw * bh).coerceAtLeast(1)
+        val rectangularity = areaPx.toFloat() / bboxArea.toFloat()
+        if (rectangularity < 0.72f) return false
+        if (areaPx < max(2400, (totalPixels * 0.0022).roundToInt())) return false
+
+        val padX = (bw * 0.06f).roundToInt().coerceIn(4, 16)
+        val padY = (bh * 0.08f).roundToInt().coerceIn(4, 14)
+        val ix0 = (minX + padX).coerceIn(1, w - 2)
+        val ix1 = (maxX - padX).coerceIn(ix0 + 1, w - 1)
+        val iy0 = (minY + padY).coerceIn(1, h - 2)
+        val iy1 = (maxY - padY).coerceIn(iy0 + 1, h - 1)
+        val iw = (ix1 - ix0).coerceAtLeast(1)
+        val ih = (iy1 - iy0).coerceAtLeast(1)
+
+        var inkPx = 0
+        var textRowBands = 0
+        var inInkRow = false
+        var rowsInCurrentBand = 0
+
+        for (y in iy0 until iy1) {
+            val rowOff = y * w
+            var rowInk = 0
+            var transitions = 0
+            var prev = cleanedBorder[rowOff + ix0]
+            for (x in ix0 until ix1) {
+                val cur = cleanedBorder[rowOff + x]
+                if (cur) rowInk++
+                if (cur != prev) transitions++
+                prev = cur
+            }
+            inkPx += rowInk
+            val isTextLikeRow = rowInk >= (iw * 0.055f) && transitions >= 8
+            if (isTextLikeRow) {
+                rowsInCurrentBand++
+                if (!inInkRow && rowsInCurrentBand >= 2) {
+                    inInkRow = true
+                    textRowBands++
+                }
+            } else {
+                inInkRow = false
+                rowsInCurrentBand = 0
+            }
+        }
+        val inkDensity = inkPx.toFloat() / (iw * ih).toFloat()
+        return (textRowBands >= 3 && inkDensity in 0.04f..0.44f) ||
+            (textRowBands >= 2 && rectangularity >= 0.85f && (bw.toFloat() / bh.toFloat() >= 2.2f) && inkDensity >= 0.055f)
+    }
+
+    /** Smooths out tiny jagged notches caused by hand-drawn plot numbers touching a wall. */
     fun closePlotRegion(
         labels: IntArray,
         targetLabel: Int,
@@ -80,7 +312,7 @@ internal object MapDigitizeTopologyHelper {
         val by1 = (maxY + 2).coerceAtMost(h - 1)
         val bw = bx1 - bx0 + 1
         val bh = by1 - by0 + 1
-        if (bw < 5 || bh < 5 || bw * bh > 260_000) return intArrayOf(minX, minY, maxX, maxY)
+        if (bw < 5 || bh < 5 || bw * bh > 280_000) return intArrayOf(minX, minY, maxX, maxY)
 
         val src = BooleanArray(bw * bh)
         val mid = BooleanArray(bw * bh)
@@ -142,7 +374,7 @@ internal object MapDigitizeTopologyHelper {
                 val d2 = hypot(next.x - curr.x, next.y - curr.y)
                 val chord = hypot(next.x - prev.x, next.y - prev.y)
                 val isSpike = (d1 + d2) > 1e-3f && chord < (d1 + d2) * 0.56f && max(d1, d2) < 38f
-                val isTiny = d1 < max(3.5f, epsilon * 1.25f) && d2 < max(3.5f, epsilon * 1.25f)
+                val isTiny = d1 < max(3.2f, epsilon * 1.15f) && d2 < max(3.2f, epsilon * 1.15f)
                 if (isSpike || isTiny) {
                     pts.removeAt(i)
                     changed = true
@@ -165,7 +397,7 @@ internal object MapDigitizeTopologyHelper {
                 val perp = if (segLen < 1e-3f) 0f else {
                     abs((next.y - prev.y) * curr.x - (next.x - prev.x) * curr.y + next.x * prev.y - next.y * prev.x) / segLen
                 }
-                val tol = max(epsilon * 1.05f, segLen * 0.022f)
+                val tol = max(epsilon * 1.0f, segLen * 0.02f)
                 if (perp <= tol && segLen >= hypot(curr.x - prev.x, curr.y - prev.y) * 0.9f) {
                     pts.removeAt(i)
                     changed = true
@@ -177,10 +409,7 @@ internal object MapDigitizeTopologyHelper {
         return pts
     }
 
-    /**
-     * Spatial-hash planar topology cleanup: snaps neighboring vertices from adjacent plots
-     * within [snapTolPx] to a single shared centroid point so sliver gaps & micro-overlaps disappear.
-     */
+    /** Spatial-hash planar topology cleanup snapping neighboring corners to exact shared vertices. */
     fun snapSharedPlotCorners(plots: List<DigitizePlot>, snapTolPx: Float): List<DigitizePlot> {
         if (plots.size < 2 || snapTolPx <= 0.5f) return plots
         val tolSq = snapTolPx * snapTolPx
@@ -219,7 +448,6 @@ internal object MapDigitizeTopologyHelper {
                     for (j in list) {
                         if (visited[j]) continue
                         val cand = refs[j]
-                        // Only snap across DIFFERENT plots so tiny corners on the same plot never collapse
                         if (cand.plotIdx in seenPlots) continue
                         val ddx = cand.x - seed.x
                         val ddy = cand.y - seed.y
@@ -250,6 +478,39 @@ internal object MapDigitizeTopologyHelper {
         return plots.mapIndexed { idx, plot -> plot.copy(points = outPoints[idx]) }
     }
 
+    private fun countNeighbors8(mask: BooleanArray, w: Int, x: Int, y: Int): Int {
+        val i = y * w + x
+        var c = 0
+        if (mask[i - 1]) c++
+        if (mask[i + 1]) c++
+        if (mask[i - w]) c++
+        if (mask[i + w]) c++
+        if (mask[i - w - 1]) c++
+        if (mask[i - w + 1]) c++
+        if (mask[i + w - 1]) c++
+        if (mask[i + w + 1]) c++
+        return c
+    }
+
+    private fun drawLineOnMask(mask: BooleanArray, w: Int, h: Int, x0: Int, y0: Int, x1: Int, y1: Int) {
+        var cx = x0
+        var cy = y0
+        val dx = abs(x1 - x0)
+        val dy = abs(y1 - y0)
+        val sx = if (x0 < x1) 1 else -1
+        val sy = if (y0 < y1) 1 else -1
+        var err = dx - dy
+        while (true) {
+            if (cx in 0 until w && cy in 0 until h) {
+                mask[cy * w + cx] = true
+            }
+            if (cx == x1 && cy == y1) break
+            val e2 = err * 2
+            if (e2 > -dy) { err -= dy; cx += sx }
+            if (e2 < dx) { err += dx; cy += sy }
+        }
+    }
+
     private fun cellKey(cx: Int, cy: Int): Long =
         (cx.toLong() shl 32) xor (cy.toLong() and 0xFFFFFFFFL)
 
@@ -278,6 +539,52 @@ internal object MapDigitizeTopologyHelper {
                 if (keep && x < w - 1 && !src[i + 1]) keep = false
                 if (keep && y > 0 && !src[i - w]) keep = false
                 if (keep && y < h - 1 && !src[i + w]) keep = false
+                dst[i] = keep
+            }
+        }
+    }
+
+    private fun dilate8(src: BooleanArray, dst: BooleanArray, w: Int, h: Int) {
+        for (y in 0 until h) {
+            val row = y * w
+            val hasUp = y > 0
+            val hasDn = y < h - 1
+            for (x in 0 until w) {
+                val i = row + x
+                var hit = src[i]
+                val hasL = x > 0
+                val hasR = x < w - 1
+                if (!hit && hasL && src[i - 1]) hit = true
+                if (!hit && hasR && src[i + 1]) hit = true
+                if (!hit && hasUp && src[i - w]) hit = true
+                if (!hit && hasDn && src[i + w]) hit = true
+                if (!hit && hasUp && hasL && src[i - w - 1]) hit = true
+                if (!hit && hasUp && hasR && src[i - w + 1]) hit = true
+                if (!hit && hasDn && hasL && src[i + w - 1]) hit = true
+                if (!hit && hasDn && hasR && src[i + w + 1]) hit = true
+                dst[i] = hit
+            }
+        }
+    }
+
+    private fun erode8(src: BooleanArray, dst: BooleanArray, w: Int, h: Int) {
+        for (y in 0 until h) {
+            val row = y * w
+            val hasUp = y > 0
+            val hasDn = y < h - 1
+            for (x in 0 until w) {
+                val i = row + x
+                var keep = src[i]
+                val hasL = x > 0
+                val hasR = x < w - 1
+                if (keep && hasL && !src[i - 1]) keep = false
+                if (keep && hasR && !src[i + 1]) keep = false
+                if (keep && hasUp && !src[i - w]) keep = false
+                if (keep && hasDn && !src[i + w]) keep = false
+                if (keep && hasUp && hasL && !src[i - w - 1]) keep = false
+                if (keep && hasUp && hasR && !src[i - w + 1]) keep = false
+                if (keep && hasDn && hasL && !src[i + w - 1]) keep = false
+                if (keep && hasDn && hasR && !src[i + w + 1]) keep = false
                 dst[i] = keep
             }
         }

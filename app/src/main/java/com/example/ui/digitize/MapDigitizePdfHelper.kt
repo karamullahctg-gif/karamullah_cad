@@ -140,7 +140,7 @@ internal object MapDigitizePdfHelper {
         c1.save()
         c1.clipRect(bodyL, bodyT, bodyR, bodyB)
 
-        val path = Path()
+        val path = Path().apply { fillType = Path.FillType.EVEN_ODD }
         plots.forEach { plot ->
             if (plot.points.size < 3) return@forEach
             path.reset()
@@ -151,6 +151,17 @@ internal object MapDigitizePdfHelper {
                 if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close()
+            plot.holes.forEach { hole ->
+                if (hole.size >= 3) {
+                    hole.forEachIndexed { idx, p ->
+                        val (rx, ry) = rotPt(p.x, p.y, rawMaxX, rawMaxY, rawMinX, rawMinY)
+                        val x = offX + rx * fitScale
+                        val y = offY + ry * fitScale
+                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    path.close()
+                }
+            }
             c1.drawPath(path, plotFill)
             c1.drawPath(path, plotStroke)
 

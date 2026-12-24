@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Tag
@@ -116,11 +117,13 @@ fun MapDigitizeScreen(
     }
 
     val handleBack = {
-        if (state.activeEditMode && hasSheet) {
-            vm.toggleEditMode()
-        } else {
-            vm.flushUnsavedSession()
-            onBackToHub()
+        when {
+            state.showRoiSelector && state.plots.isNotEmpty() -> vm.dismissRoiSelector()
+            state.activeEditMode && hasSheet -> vm.toggleEditMode()
+            else -> {
+                vm.flushUnsavedSession()
+                onBackToHub()
+            }
         }
     }
 
@@ -689,6 +692,14 @@ fun MapDigitizeScreen(
                         ToolbarChip(Icons.AutoMirrored.Filled.Redo, "রিডু", false, enabled = state.canRedo) { vm.redo() }
                     }
                     else -> {
+                        ToolbarChip(
+                            icon = Icons.Filled.Crop,
+                            label = "এরিয়া ক্রপ",
+                            active = state.activeRoiNorm != null,
+                            activeBg = MapGreen,
+                            activeBorder = MapGreen,
+                            testTag = "digitize_open_roi_crop",
+                        ) { vm.openRoiSelector() }
                         ToolbarChip(Icons.Filled.FormatListNumbered, "অটো নম্বর", false) { vm.requestAutoNumberPlots() }
                         val qCount = state.reviewQueuePlots.size
                         ToolbarChip(
@@ -725,4 +736,27 @@ fun MapDigitizeScreen(
         vm = vm,
         onOpenPlanning = onOpenPlanning,
     )
+
+    val roiBmp = state.sourceBitmap
+    if (state.showRoiSelector && roiBmp != null && !roiBmp.isRecycled) {
+        val srcRef = DigitizeSourceRef(
+            cachedSourcePath = state.cachedSourcePath,
+            sourceMimeType = state.sourceMimeType,
+            isPdf = state.isPdfFile,
+            pdfPageIndex = state.pdfPageIndex,
+            pdfPageWidthPt = state.pdfPageWidthPt,
+            pdfPageHeightPt = state.pdfPageHeightPt,
+            baseWidthPx = roiBmp.width,
+            baseHeightPx = roiBmp.height,
+        )
+        MapDigitizeRoiOverlay(
+            bitmap = roiBmp,
+            sourceRef = srcRef,
+            initialRoi = state.activeRoiNorm ?: state.suggestedRoiNorm,
+            hasExistingPlots = state.plots.isNotEmpty(),
+            onScanRoi = vm::scanWithRoi,
+            onScanFullSheet = vm::scanFullSheet,
+            onCancel = vm::dismissRoiSelector,
+        )
+    }
 }

@@ -1,6 +1,7 @@
 package com.example.ui.digitize
 
 import android.content.Context
+import android.graphics.RectF
 import com.example.model.PointFData
 import com.example.model.toBengaliDigits
 import com.example.ui.common.AutoDagFileLoader
@@ -30,6 +31,10 @@ internal object MapDigitizeSessionHelper {
         totalDecimal = st.totalDecimal,
         plots = st.plots,
         annotations = st.annotations,
+        roiLeft = st.activeRoiNorm?.left,
+        roiTop = st.activeRoiNorm?.top,
+        roiRight = st.activeRoiNorm?.right,
+        roiBottom = st.activeRoiNorm?.bottom,
     )
 
     fun applyHistoryEntry(
@@ -39,6 +44,13 @@ internal object MapDigitizeSessionHelper {
     ): MapDigitizeUiState {
         val preset = DigitizeScalePreset.entries.firstOrNull { it.id == entry.scalePresetId }
             ?: DigitizeScalePreset.CUSTOM
+        val restoredRoi = if (
+            entry.roiLeft != null && entry.roiTop != null &&
+            entry.roiRight != null && entry.roiBottom != null &&
+            entry.roiRight > entry.roiLeft + 0.05f && entry.roiBottom > entry.roiTop + 0.05f
+        ) {
+            RectF(entry.roiLeft, entry.roiTop, entry.roiRight, entry.roiBottom)
+        } else null
         return current.copy(
             sessionId = entry.id,
             fileName = entry.fileName,
@@ -68,6 +80,8 @@ internal object MapDigitizeSessionHelper {
             hasUnsavedChanges = false,
             canUndo = false,
             canRedo = false,
+            activeRoiNorm = restoredRoi,
+            suggestedRoiNorm = restoredRoi,
             fitCameraVersion = current.fitCameraVersion + 1,
             statusMessage = "সংরক্ষিত সেশন খোলা হয়েছে (${toBengaliDigits(entry.plots.size)}টি প্লট)",
         )
@@ -142,9 +156,11 @@ internal object MapDigitizeSessionHelper {
         return when (format) {
             "dxf" -> MapDigitizeExportHelper.exportDxf(
                 context, st.fileName, targetPlots, st.feetPerPx, st.exportIncludeArea, st.annotations,
+                rfDenominator = st.rfDenominator, scaleSource = st.scaleSource,
             )
             "dxf_points" -> MapDigitizeExportHelper.exportPointOnlyDxf(
                 context, st.fileName, targetPlots, st.feetPerPx,
+                rfDenominator = st.rfDenominator, scaleSource = st.scaleSource,
             )
             "svg" -> MapDigitizeExportHelper.exportSvg(
                 context, st.fileName, targetPlots, st.feetPerPx, st.display.theme, st.exportIncludeArea, st.annotations,
@@ -160,9 +176,11 @@ internal object MapDigitizeSessionHelper {
             )
             "kmz" -> MapDigitizeExportHelper.exportKmz(
                 context, st.fileName, targetPlots, st.feetPerPx,
+                rfDenominator = st.rfDenominator, scaleSource = st.scaleSource,
             )
             "csv" -> MapDigitizeExportHelper.exportCsv(
                 context, st.fileName, targetPlots, st.feetPerPx,
+                rfDenominator = st.rfDenominator, scaleSource = st.scaleSource,
             )
             else -> MapDigitizeExportHelper.exportPdf(
                 context = context,

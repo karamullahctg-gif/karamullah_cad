@@ -34,7 +34,7 @@ internal data class PlotNumberSuggestion(
 internal object MapDigitizeGeometryHelper {
 
     fun findPlotAt(plots: List<DigitizePlot>, x: Float, y: Float): DigitizePlot? =
-        plots.filter { isPointInPolygon(it.points, x, y) }.minByOrNull { it.areaSqPx() }
+        plots.filter { isPointInPolygon(it.points, x, y) }.minByOrNull { it.grossAreaSqPx() }
 
     fun isPointInPolygon(pts: List<PointFData>, x: Float, y: Float): Boolean {
         if (pts.size < 3) return false

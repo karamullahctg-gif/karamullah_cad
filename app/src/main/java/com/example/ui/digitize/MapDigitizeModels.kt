@@ -118,6 +118,13 @@ enum class DigitizeScalePreset(
     }
 }
 
+enum class DigitizeScaleSource(val labelEn: String, val labelBn: String) {
+    CALIBRATED_2PT("2-Point_Calibrated", "২-পয়েন্ট ক্যালিব্রেটেড"),
+    DPI_BASED("DPI_Metadata", "DPI ভিত্তিক"),
+    PDF_VECTOR("PDF_Page_Dimensions", "PDF মাপ ভিত্তিক"),
+    DEFAULT_FALLBACK("Uncalibrated_Default_Estimate", "ডিফল্ট অনুমান (অ-ক্যালিব্রেটেড)"),
+}
+
 enum class DigitizeExportScope(val labelBn: String) {
     ALL_PLOTS("সম্পূর্ণ নকশা"),
     SELECTED_PLOTS("নির্বাচিত দাগ"),
@@ -158,6 +165,10 @@ data class DigitizeHistoryEntry(
     val totalDecimal: Double,
     val plots: List<DigitizePlot>,
     val annotations: List<DigitizeAnnotation> = emptyList(),
+    val roiLeft: Float? = null,
+    val roiTop: Float? = null,
+    val roiRight: Float? = null,
+    val roiBottom: Float? = null,
 )
 
 data class DigitizePlot(
@@ -165,21 +176,21 @@ data class DigitizePlot(
     val autoIndex: Int,
     val plotNumber: String = "",
     val points: List<PointFData>,
+    val holes: List<List<PointFData>> = emptyList(),
     val needsReview: Boolean = false,
     val reviewReasonBn: String = "",
 ) {
     val displayNumber: String
         get() = plotNumber.trim().ifEmpty { toBengaliDigits(autoIndex) }
 
+    fun grossAreaSqPx(): Double = abs(MapDigitizeStandardsHelper.signedAreaYDown(points))
+
     fun areaSqPx(): Double {
         if (points.size < 3) return 0.0
-        var sum = 0.0
-        for (i in points.indices) {
-            val j = (i + 1) % points.size
-            sum += points[i].x.toDouble() * points[j].y.toDouble() -
-                points[j].x.toDouble() * points[i].y.toDouble()
-        }
-        return abs(sum) * 0.5
+        val outer = grossAreaSqPx()
+        if (holes.isEmpty()) return outer
+        val holeSum = holes.sumOf { abs(MapDigitizeStandardsHelper.signedAreaYDown(it)) }
+        return maxOf(0.0, outer - holeSum)
     }
 
     fun areaSqFeet(feetPerPx: Double): Double = areaSqPx() * feetPerPx * feetPerPx
@@ -321,6 +332,9 @@ data class MapDigitizeUiState(
     val scanTotalTiles: Int = 0,
     val scanFoundPlots: Int = 0,
     val scanTileRectNorm: RectF? = null,
+    val showRoiSelector: Boolean = false,
+    val suggestedRoiNorm: RectF? = null,
+    val activeRoiNorm: RectF? = null,
     val plots: List<DigitizePlot> = emptyList(),
     val selectedPlotId: String? = null,
     val selectedVertexIdx: Int = -1,
@@ -332,6 +346,7 @@ data class MapDigitizeUiState(
     val rfDenominator: Int = 3960,
     val scanDpi: Int = 0,
     val pxPerFoot: Float = 1.2f,
+    val scaleSource: DigitizeScaleSource = DigitizeScaleSource.DEFAULT_FALLBACK,
     val scaleBannerDismissed: Boolean = false,
     val scaleLinePoints: List<PointFData> = emptyList(),
     val pendingScaleLinePx: Float? = null,

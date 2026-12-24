@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -534,7 +535,7 @@ private fun DrawScope.drawDigitizedContent(
     val multiColor = Color(0xFF38BDF8)
     val fillColor = Color(theme.fillArgb)
     val fpp = state.feetPerPx
-    val path = Path()
+    val path = Path().apply { fillType = PathFillType.EvenOdd }
 
     state.plots.forEach { plot ->
         if (plot.points.size < 3) return@forEach
@@ -548,6 +549,16 @@ private fun DrawScope.drawDigitizedContent(
             path.lineTo(pt.x * scale + offsetX, pt.y * scale + offsetY)
         }
         path.close()
+        plot.holes.forEach { hole ->
+            if (hole.size >= 3) {
+                path.moveTo(hole[0].x * scale + offsetX, hole[0].y * scale + offsetY)
+                for (hi in 1 until hole.size) {
+                    val hp = hole[hi]
+                    path.lineTo(hp.x * scale + offsetX, hp.y * scale + offsetY)
+                }
+                path.close()
+            }
+        }
 
         val bounds = plot.bounds()
         val screenW = bounds.width() * scale

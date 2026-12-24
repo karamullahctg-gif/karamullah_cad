@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.example.model.PointFData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -58,23 +59,30 @@ internal object MapDigitizeExportHelper {
         feetPerPx: Double,
         includeAreaLabel: Boolean,
         annotations: List<DigitizeAnnotation> = emptyList(),
+        rfDenominator: Int = 3960,
+        scaleSource: DigitizeScaleSource = DigitizeScaleSource.DEFAULT_FALLBACK,
     ): DigitizeExportFeedback = withContext(Dispatchers.IO) {
         val minX = plots.minOfOrNull { p -> p.points.minOfOrNull { it.x } ?: 0f } ?: 0f
         val maxY = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
 
         val sb = StringBuilder(plots.size * 512)
-        sb.appendLine("0\nSECTION\n2\nHEADER\n9\n\$INSUNITS\n70\n2\n0\nENDSEC")
-        sb.appendLine("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n3")
+        sb.appendLine("999\nUNITS=FEET | SCALE_RF=1:$rfDenominator | CALIBRATION=${scaleSource.labelEn} | GEOREFERENCED=FALSE")
+        sb.appendLine("0\nSECTION\n2\nHEADER\n9\n\$ACADVER\n1\nAC1009\n0\nENDSEC")
+        sb.appendLine("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n4")
         sb.appendLine("0\nLAYER\n2\nPLOTS\n70\n0\n62\n2\n6\nCONTINUOUS")
+        sb.appendLine("0\nLAYER\n2\nHOLES\n70\n0\n62\n4\n6\nCONTINUOUS")
         sb.appendLine("0\nLAYER\n2\nLABELS\n70\n0\n62\n7\n6\nCONTINUOUS")
-        sb.appendLine("0\nLAYER\n2\nANNOTATIONS\n70\n0\n62\n4\n6\nCONTINUOUS")
+        sb.appendLine("0\nLAYER\n2\nANNOTATIONS\n70\n0\n62\n5\n6\nCONTINUOUS")
         sb.appendLine("0\nENDTAB\n0\nENDSEC")
         sb.appendLine("0\nSECTION\n2\nENTITIES")
 
         plots.forEach { plot ->
-            if (plot.points.size < 3) return@forEach
+            val outerRing = MapDigitizeStandardsHelper.ensureCcwYUp(
+                MapDigitizeStandardsHelper.removeDuplicateVertices(plot.points)
+            )
+            if (outerRing.size < 3) return@forEach
             sb.appendLine("0\nPOLYLINE\n8\nPLOTS\n66\n1\n70\n1\n62\n2")
-            plot.points.forEach { pt ->
+            outerRing.forEach { pt ->
                 val xFt = (pt.x - minX) * feetPerPx
                 val yFt = (maxY - pt.y) * feetPerPx // DXF Y-up coordinate space
                 sb.appendLine(
@@ -87,6 +95,28 @@ internal object MapDigitizeExportHelper {
                 )
             }
             sb.appendLine("0\nSEQEND\n8\nPLOTS")
+
+            // Export inner enclave/hole rings with CW winding on dedicated HOLES layer
+            plot.holes.forEach { rawHole ->
+                val holeRing = MapDigitizeStandardsHelper.ensureCwYUp(
+                    MapDigitizeStandardsHelper.removeDuplicateVertices(rawHole)
+                )
+                if (holeRing.size < 3) return@forEach
+                sb.appendLine("0\nPOLYLINE\n8\nHOLES\n66\n1\n70\n1\n62\n4")
+                holeRing.forEach { pt ->
+                    val xFt = (pt.x - minX) * feetPerPx
+                    val yFt = (maxY - pt.y) * feetPerPx
+                    sb.appendLine(
+                        String.format(
+                            Locale.US,
+                            "0\nVERTEX\n8\nHOLES\n10\n%.3f\n20\n%.3f\n30\n0.0",
+                            xFt,
+                            yFt,
+                        )
+                    )
+                }
+                sb.appendLine("0\nSEQEND\n8\nHOLES")
+            }
 
             val c = plot.centroid()
             val cxFt = (c.x - minX) * feetPerPx
@@ -101,7 +131,7 @@ internal object MapDigitizeExportHelper {
             sb.appendLine(
                 String.format(
                     Locale.US,
-                    "0\nTEXT\n8\nLABELS\n10\n%.3f\n20\n%.3f\n30\n0.0\n40\n%.2f\n1\n%s\n72\n1\n11\n%.3f\n21\n%.3f\n31\n0.0",
+                    "0\nTEXT\n8\nLABELS\n10\n%.3f\n20\n%.3f\n30\n0.0\n40\n%.2f\n1\n%s\n72\n1\n11\n%.3f\n21\n%.3f\n31\n0.0\n73\n2",
                     cxFt, cyFt, heightFt, encodeDxfText(labelText), cxFt, cyFt,
                 )
             )
@@ -169,10 +199,30 @@ internal object MapDigitizeExportHelper {
         sb.appendLine("""  <rect width="$w" height="$h" fill="$bgHex"/>""")
         plots.forEach { plot ->
             if (plot.points.size < 3) return@forEach
-            val ptsStr = plot.points.joinToString(" ") { p ->
-                String.format(Locale.US, "%.1f,%.1f", p.x - minX + pad, p.y - minY + pad)
+            if (plot.holes.isEmpty()) {
+                val ptsStr = plot.points.joinToString(" ") { p ->
+                    String.format(Locale.US, "%.1f,%.1f", p.x - minX + pad, p.y - minY + pad)
+                }
+                sb.appendLine("""  <polygon points="$ptsStr" fill="none" stroke="$strokeHex" stroke-width="1.6"/>""")
+            } else {
+                val d = buildString {
+                    plot.points.forEachIndexed { i, p ->
+                        append(if (i == 0) "M " else "L ")
+                        append(String.format(Locale.US, "%.1f %.1f ", p.x - minX + pad, p.y - minY + pad))
+                    }
+                    append("Z ")
+                    plot.holes.forEach { hole ->
+                        if (hole.size >= 3) {
+                            hole.forEachIndexed { i, p ->
+                                append(if (i == 0) "M " else "L ")
+                                append(String.format(Locale.US, "%.1f %.1f ", p.x - minX + pad, p.y - minY + pad))
+                            }
+                            append("Z ")
+                        }
+                    }
+                }
+                sb.appendLine("""  <path d="$d" fill="none" fill-rule="evenodd" stroke="$strokeHex" stroke-width="1.6"/>""")
             }
-            sb.appendLine("""  <polygon points="$ptsStr" fill="none" stroke="$strokeHex" stroke-width="1.6"/>""")
             val c = plot.centroid()
             val label = if (includeAreaLabel) {
                 "${plot.displayNumber} (${MapDigitizeFormatter.formatDecimal(plot.areaDecimal(feetPerPx))})"
@@ -230,34 +280,41 @@ internal object MapDigitizeExportHelper {
         fileName: String,
         plots: List<DigitizePlot>,
         feetPerPx: Double,
+        rfDenominator: Int = 3960,
+        scaleSource: DigitizeScaleSource = DigitizeScaleSource.DEFAULT_FALLBACK,
     ): DigitizeExportFeedback = withContext(Dispatchers.IO) {
         val sb = StringBuilder()
-        sb.appendLine("SL,DagNumber,AreaDecimal,AreaAcre,AreaSqFeet,PerimeterFeet,VertexCount,CentroidX_ft,CentroidY_ft")
+        sb.appendLine("SL,DagNumber,AreaDecimal,AreaAcre,AreaSqFeet,PerimeterFeet,VertexCount,HoleCount,IsValidRing,CentroidX_ft,CentroidY_ft,ScaleRF,ScaleSource")
         val minX = plots.minOfOrNull { p -> p.points.minOfOrNull { it.x } ?: 0f } ?: 0f
         val maxY = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
         plots.forEachIndexed { i, p ->
             val c = p.centroid()
+            val valid = p.points.size >= 3 && !MapDigitizeStandardsHelper.hasSelfIntersection(p.points)
             sb.appendLine(
                 String.format(
                     Locale.US,
-                    "%d,\"%s\",%.2f,%.4f,%.1f,%.1f,%d,%.2f,%.2f",
+                    "%d,%s,%.2f,%.4f,%.1f,%.1f,%d,%d,%s,%.2f,%.2f,1:%d,%s",
                     i + 1,
-                    p.displayNumber.replace("\"", "\"\""),
+                    MapDigitizeStandardsHelper.csvEscapeSafe(p.displayNumber),
                     p.areaDecimal(feetPerPx),
                     p.areaAcre(feetPerPx),
                     p.areaSqFeet(feetPerPx),
                     p.perimeterFeet(feetPerPx),
                     p.points.size,
+                    p.holes.size,
+                    if (valid) "TRUE" else "FALSE",
                     (c.x - minX) * feetPerPx,
                     (maxY - c.y) * feetPerPx,
+                    rfDenominator,
+                    MapDigitizeStandardsHelper.csvEscapeSafe(scaleSource.labelEn),
                 )
             )
         }
         saveBytes(
             context = context,
-            bytes = sb.toString().toByteArray(Charsets.UTF_8),
+            bytes = MapDigitizeStandardsHelper.toUtf8WithBom(sb.toString()),
             outName = "${baseSlug(fileName)}_coords.csv",
-            mimeType = "text/csv",
+            mimeType = "text/csv; charset=UTF-8",
             formatLabel = "CSV বিবরণ",
         )
     }
@@ -304,7 +361,7 @@ internal object MapDigitizeExportHelper {
             textSize = 20f
         }
 
-        val path = Path()
+        val path = Path().apply { fillType = Path.FillType.EVEN_ODD }
         plots.forEach { plot ->
             if (plot.points.size < 3) return@forEach
             path.reset()
@@ -314,6 +371,16 @@ internal object MapDigitizeExportHelper {
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close()
+            plot.holes.forEach { hole ->
+                if (hole.size >= 3) {
+                    hole.forEachIndexed { i, p ->
+                        val x = (p.x - minX) * s + pad
+                        val y = (p.y - minY) * s + pad
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    path.close()
+                }
+            }
             canvas.drawPath(path, fillPaint)
             canvas.drawPath(path, strokePaint)
 
@@ -407,11 +474,14 @@ internal object MapDigitizeExportHelper {
         fileName: String,
         plots: List<DigitizePlot>,
         feetPerPx: Double,
+        rfDenominator: Int = 3960,
+        scaleSource: DigitizeScaleSource = DigitizeScaleSource.DEFAULT_FALLBACK,
     ): DigitizeExportFeedback = withContext(Dispatchers.IO) {
         val minX = plots.minOfOrNull { p -> p.points.minOfOrNull { it.x } ?: 0f } ?: 0f
         val maxY = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
         val sb = StringBuilder(plots.size * 384)
-        sb.appendLine("0\nSECTION\n2\nHEADER\n9\n\$INSUNITS\n70\n2\n0\nENDSEC")
+        sb.appendLine("999\nUNITS=FEET | SCALE_RF=1:$rfDenominator | CALIBRATION=${scaleSource.labelEn} | GEOREFERENCED=FALSE")
+        sb.appendLine("0\nSECTION\n2\nHEADER\n9\n\$ACADVER\n1\nAC1009\n0\nENDSEC")
         sb.appendLine("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2")
         sb.appendLine("0\nLAYER\n2\nPOINTS\n70\n0\n62\n1\n6\nCONTINUOUS")
         sb.appendLine("0\nLAYER\n2\nLABELS\n70\n0\n62\n7\n6\nCONTINUOUS")
@@ -427,7 +497,7 @@ internal object MapDigitizeExportHelper {
             val cyFt = (maxY - c.y) * feetPerPx
             val label = encodeDxfText(toAsciiDigits(plot.displayNumber))
             val h = max(4.0, (plot.bounds().height() * feetPerPx * 0.14).coerceAtMost(24.0))
-            sb.appendLine(String.format(Locale.US, "0\nTEXT\n8\nLABELS\n10\n%.3f\n20\n%.3f\n30\n0.0\n40\n%.2f\n1\n%s\n72\n1\n11\n%.3f\n21\n%.3f\n31\n0.0", cxFt, cyFt, h, label, cxFt, cyFt))
+            sb.appendLine(String.format(Locale.US, "0\nTEXT\n8\nLABELS\n10\n%.3f\n20\n%.3f\n30\n0.0\n40\n%.2f\n1\n%s\n72\n1\n11\n%.3f\n21\n%.3f\n31\n0.0\n73\n2", cxFt, cyFt, h, label, cxFt, cyFt))
         }
         sb.appendLine("0\nENDSEC\n0\nEOF")
         saveBytes(context, sb.toString().toByteArray(Charsets.UTF_8), "${baseSlug(fileName)}_points.dxf", "application/dxf", "Point-only DXF")
@@ -490,7 +560,7 @@ internal object MapDigitizeExportHelper {
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = strokeCol; style = Paint.Style.STROKE; strokeWidth = 2.6f; strokeJoin = Paint.Join.ROUND }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = textCol; textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = 20f }
 
-        val path = Path()
+        val path = Path().apply { fillType = Path.FillType.EVEN_ODD }
         plots.forEach { plot ->
             if (plot.points.size < 3) return@forEach
             path.reset()
@@ -500,6 +570,16 @@ internal object MapDigitizeExportHelper {
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close()
+            plot.holes.forEach { hole ->
+                if (hole.size >= 3) {
+                    hole.forEachIndexed { i, p ->
+                        val x = (p.x - minX) * s + pad
+                        val y = (p.y - minY) * s + pad
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    path.close()
+                }
+            }
             canvas.drawPath(path, strokePaint)
             val c = plot.centroid()
             val cx = (c.x - minX) * s + pad
@@ -544,7 +624,10 @@ internal object MapDigitizeExportHelper {
         fileName: String,
         plots: List<DigitizePlot>,
         feetPerPx: Double,
+        rfDenominator: Int = 3960,
+        scaleSource: DigitizeScaleSource = DigitizeScaleSource.DEFAULT_FALLBACK,
     ): DigitizeExportFeedback = withContext(Dispatchers.IO) {
+        // Local schematic origin (NOT GPS-georeferenced); explicitly documented in KML description & ExtendedData
         val originLat = 22.3569
         val originLng = 91.7832
         val metersPerDegLat = 111_319.49079327358
@@ -553,22 +636,37 @@ internal object MapDigitizeExportHelper {
         val minX = plots.minOfOrNull { p -> p.points.minOfOrNull { it.x } ?: 0f } ?: 0f
         val maxY = plots.maxOfOrNull { p -> p.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
 
-        val kml = buildString(plots.size * 380) {
+        fun ringToKmlCoords(ring: List<PointFData>): String =
+            (ring + ring.first()).joinToString(" ") { pt ->
+                val eastM = (pt.x - minX) * feetPerPx * feetToMeter
+                val northM = (maxY - pt.y) * feetPerPx * feetToMeter
+                val lat = originLat + northM / metersPerDegLat
+                val lng = originLng + eastM / (metersPerDegLat * cosLat)
+                String.format(Locale.US, "%.7f,%.7f,0", lng, lat)
+            }
+
+        val kml = buildString(plots.size * 420) {
             appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
             appendLine("""<kml xmlns="http://www.opengis.net/kml/2.2"><Document>""")
             appendLine("""  <name>${escapeXml(fileName.substringBeforeLast('.'))}</name>""")
+            appendLine("""  <description>সতর্কতা: এটি জিও-রেফারেন্সড নয় — স্থানীয় স্কিম্যাটিক স্থানাঙ্কে (নমুনা মূলবিন্দু) তৈরি। স্কেল: ১:$rfDenominator (${escapeXml(scaleSource.labelBn)})।</description>""")
+            appendLine("""  <ExtendedData><Data name="Georeferenced"><value>false</value></Data><Data name="CoordinateSystem"><value>Local_Schematic_Origin</value></Data><Data name="ScaleRF"><value>1:$rfDenominator</value></Data><Data name="ScaleSource"><value>${escapeXml(scaleSource.labelEn)}</value></Data></ExtendedData>""")
             appendLine("""  <Style id="plotStyle"><LineStyle><color>ff00d7ff</color><width>2</width></LineStyle><PolyStyle><color>3300d7ff</color></PolyStyle></Style>""")
             plots.forEach { plot ->
-                if (plot.points.size < 3) return@forEach
+                val outerCcw = MapDigitizeStandardsHelper.ensureCcwYUp(
+                    MapDigitizeStandardsHelper.removeDuplicateVertices(plot.points)
+                )
+                if (outerCcw.size < 3) return@forEach
                 val dec = MapDigitizeFormatter.formatDecimal(plot.areaDecimal(feetPerPx))
-                val coords = (plot.points + plot.points.first()).joinToString(" ") { pt ->
-                    val eastM = (pt.x - minX) * feetPerPx * feetToMeter
-                    val northM = (maxY - pt.y) * feetPerPx * feetToMeter
-                    val lat = originLat + northM / metersPerDegLat
-                    val lng = originLng + eastM / (metersPerDegLat * cosLat)
-                    String.format(Locale.US, "%.7f,%.7f,0", lng, lat)
-                }
-                appendLine("""  <Placemark><name>দাগ ${escapeXml(plot.displayNumber)}</name><description>ক্ষেত্রফল: $dec শতক</description><styleUrl>#plotStyle</styleUrl><Polygon><outerBoundaryIs><LinearRing><coordinates>$coords</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>""")
+                val coords = ringToKmlCoords(outerCcw)
+                val innerXml = plot.holes.mapNotNull { rawHole ->
+                    val cwHole = MapDigitizeStandardsHelper.ensureCwYUp(
+                        MapDigitizeStandardsHelper.removeDuplicateVertices(rawHole)
+                    )
+                    if (cwHole.size < 3) null
+                    else """<innerBoundaryIs><LinearRing><coordinates>${ringToKmlCoords(cwHole)}</coordinates></LinearRing></innerBoundaryIs>"""
+                }.joinToString("")
+                appendLine("""  <Placemark><name>দাগ ${escapeXml(plot.displayNumber)}</name><description>ক্ষেত্রফল: $dec শতক (স্থানীয় স্কিম্যাটিক নকশা)</description><styleUrl>#plotStyle</styleUrl><Polygon><outerBoundaryIs><LinearRing><coordinates>$coords</coordinates></LinearRing></outerBoundaryIs>$innerXml</Polygon></Placemark>""")
             }
             appendLine("""</Document></kml>""")
         }

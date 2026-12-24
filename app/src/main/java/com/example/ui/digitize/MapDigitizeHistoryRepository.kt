@@ -83,12 +83,28 @@ internal object MapDigitizeHistoryRepository {
                                 k += 2
                             }
                             if (pts.size >= 3) {
+                                val holesArr = po.optJSONArray("holes")
+                                val holes = if (holesArr != null) {
+                                    buildList {
+                                        for (hi in 0 until holesArr.length()) {
+                                            val hArr = holesArr.optJSONArray(hi) ?: continue
+                                            val hPts = ArrayList<PointFData>(hArr.length() / 2)
+                                            var hk = 0
+                                            while (hk + 1 < hArr.length()) {
+                                                hPts.add(PointFData(hArr.optDouble(hk).toFloat(), hArr.optDouble(hk + 1).toFloat()))
+                                                hk += 2
+                                            }
+                                            if (hPts.size >= 3) add(hPts)
+                                        }
+                                    }
+                                } else emptyList()
                                 add(
                                     DigitizePlot(
                                         id = po.optString("id"),
                                         autoIndex = po.optInt("idx", j + 1),
                                         plotNumber = po.optString("num", ""),
                                         points = pts,
+                                        holes = holes,
                                         needsReview = po.optBoolean("rev", false),
                                         reviewReasonBn = po.optString("reason", ""),
                                     )
@@ -135,6 +151,10 @@ internal object MapDigitizeHistoryRepository {
                             totalDecimal = o.optDouble("totalDecimal", 0.0),
                             plots = plots,
                             annotations = annotations,
+                            roiLeft = if (o.has("roiL")) o.optDouble("roiL").toFloat() else null,
+                            roiTop = if (o.has("roiT")) o.optDouble("roiT").toFloat() else null,
+                            roiRight = if (o.has("roiR")) o.optDouble("roiR").toFloat() else null,
+                            roiBottom = if (o.has("roiB")) o.optDouble("roiB").toFloat() else null,
                         )
                     )
                 }
@@ -174,6 +194,18 @@ internal object MapDigitizeHistoryRepository {
                         put("rev", p.needsReview)
                         put("reason", p.reviewReasonBn)
                         put("pts", ptsArr)
+                        if (p.holes.isNotEmpty()) {
+                            val holesArr = JSONArray()
+                            p.holes.forEach { hole ->
+                                val hArr = JSONArray()
+                                hole.forEach { pt ->
+                                    hArr.put(pt.x.toDouble())
+                                    hArr.put(pt.y.toDouble())
+                                }
+                                holesArr.put(hArr)
+                            }
+                            put("holes", holesArr)
+                        }
                     }
                 )
             }
@@ -210,6 +242,12 @@ internal object MapDigitizeHistoryRepository {
                     put("totalDecimal", e.totalDecimal)
                     put("plots", plotsArr)
                     put("annotations", annArr)
+                    if (e.roiLeft != null && e.roiTop != null && e.roiRight != null && e.roiBottom != null) {
+                        put("roiL", e.roiLeft.toDouble())
+                        put("roiT", e.roiTop.toDouble())
+                        put("roiR", e.roiRight.toDouble())
+                        put("roiB", e.roiBottom.toDouble())
+                    }
                 }
             )
         }

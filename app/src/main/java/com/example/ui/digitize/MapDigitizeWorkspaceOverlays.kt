@@ -84,7 +84,14 @@ internal fun MapDigitizeOverlaysAndDialogs(
         DigitizeScaleSheet(state, { vm.setShowScaleSheet(false) }, vm::applyScalePreset, vm::startScaleLineMode)
     }
     if (state.showDisplaySheet) {
-        DigitizeDisplaySheet(state.display, { vm.setShowDisplaySheet(false) }, vm::updateDisplaySettings, vm::startWholeSheetScan)
+        DigitizeDisplaySheet(
+            settings = state.display,
+            hasActiveCrop = state.activeRoiNorm != null,
+            onDismiss = { vm.setShowDisplaySheet(false) },
+            onChange = vm::updateDisplaySettings,
+            onRescanWithSettings = { vm.startWholeSheetScan() },
+            onRescanFullSheet = { vm.scanFullSheet() },
+        )
     }
     if (state.showPlotDetailSheet && state.selectedPlot != null) {
         val plot = state.selectedPlot!!

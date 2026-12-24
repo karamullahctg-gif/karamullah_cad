@@ -1,6 +1,7 @@
 package com.example.ui.digitize
 
 import android.app.Application
+import android.graphics.RectF
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -86,7 +87,10 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 undoStack.clear()
                 redoStack.clear()
                 _uiState.update {
-                    MapDigitizeSessionHelper.applyHistoryEntry(it, entry, loaded).copy(showHistorySheet = false)
+                    MapDigitizeSessionHelper.applyHistoryEntry(it, entry, loaded).copy(
+                        showHistorySheet = false,
+                        showRoiSelector = false,
+                    )
                 }
             } catch (t: Throwable) {
                 _uiState.update {
@@ -204,6 +208,11 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 scalePreset = initialPreset,
                 rfDenominator = initialPreset.rfDenominator,
                 pxPerFoot = pxPerFoot,
+                scaleSource = if (loaded.pdfPageWidthPt > 1f) {
+                    DigitizeScaleSource.PDF_VECTOR
+                } else {
+                    DigitizeScaleSource.DEFAULT_FALLBACK
+                },
                 scaleBannerDismissed = false,
                 scaleLinePoints = emptyList(),
                 pendingScaleLinePx = null,
@@ -220,19 +229,57 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         if (autoStartScan) {
-            startWholeSheetScan()
+            viewModelScope.launch {
+                val suggested = MapDigitizeTileScanEngine.estimateInitialRoi(loaded.bitmap)
+                _uiState.update {
+                    it.copy(
+                        suggestedRoiNorm = suggested,
+                        activeRoiNorm = null,
+                        showRoiSelector = true,
+                    )
+                }
+            }
         }
     }
 
-    fun startWholeSheetScan() {
+    fun openRoiSelector() {
         val st = _uiState.value
         val bmp = st.sourceBitmap ?: return
+        if (st.suggestedRoiNorm != null || st.activeRoiNorm != null) {
+            _uiState.update { it.copy(showRoiSelector = true) }
+        } else {
+            viewModelScope.launch {
+                val suggested = MapDigitizeTileScanEngine.estimateInitialRoi(bmp)
+                _uiState.update { it.copy(suggestedRoiNorm = suggested, showRoiSelector = true) }
+            }
+        }
+    }
+
+    fun dismissRoiSelector() {
+        _uiState.update { it.copy(showRoiSelector = false) }
+    }
+
+    fun scanWithRoi(roi: RectF) {
+        _uiState.update { it.copy(activeRoiNorm = roi, suggestedRoiNorm = roi, showRoiSelector = false) }
+        startWholeSheetScan(overrideRoi = roi)
+    }
+
+    fun scanFullSheet() {
+        _uiState.update { it.copy(activeRoiNorm = null, showRoiSelector = false) }
+        startWholeSheetScan(overrideRoi = null, forceFull = true)
+    }
+
+    fun startWholeSheetScan(overrideRoi: RectF? = null, forceFull: Boolean = false) {
+        val st = _uiState.value
+        val bmp = st.sourceBitmap ?: return
+        val roiToUse = if (forceFull) null else (overrideRoi ?: st.activeRoiNorm)
         cancelScan()
         scanJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isScanning = true,
-                    scanStageLabelBn = "আলো ও কালি বিশ্লেষণ...",
+                    showRoiSelector = false,
+                    scanStageLabelBn = "কাগজ পরিষ্কার ও কালি বিশ্লেষণ...",
                     scanProgress = 0f,
                     scanCompletedTiles = 0,
                     scanTotalTiles = 0,
@@ -243,11 +290,23 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 )
             }
             try {
+                val sourceRef = DigitizeSourceRef(
+                    cachedSourcePath = st.cachedSourcePath,
+                    sourceMimeType = st.sourceMimeType,
+                    isPdf = st.isPdfFile,
+                    pdfPageIndex = st.pdfPageIndex,
+                    pdfPageWidthPt = st.pdfPageWidthPt,
+                    pdfPageHeightPt = st.pdfPageHeightPt,
+                    baseWidthPx = bmp.width,
+                    baseHeightPx = bmp.height,
+                )
                 val result = MapDigitizeVectorEngine.digitizeWholeSheet(
                     bitmap = bmp,
                     borderThreshold = st.display.borderThreshold,
                     sealGapsPasses = st.display.sealGapsStrength,
                     simplifyStrength = st.display.simplifyStrength,
+                    roiRectNorm = roiToUse,
+                    sourceRef = sourceRef,
                 ) { p ->
                     _uiState.update {
                         it.copy(
@@ -263,6 +322,13 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 undoStack.clear()
                 redoStack.clear()
                 _uiState.update {
+                    val splitNote = if (result.recoveredBlobCount > 0) {
+                        " • ${toBengaliDigits(result.recoveredBlobCount)}টি বড় অংশ ভাগ হয়েছে"
+                    } else ""
+                    val flaggedNote = if (result.flaggedCount > 0) {
+                        " (${toBengaliDigits(result.flaggedCount)}টি যাচাইযোগ্য)"
+                    } else ""
+                    val hdNote = if (result.usedFullResCrop && roiToUse != null) " • HD ক্রপ" else ""
                     it.copy(
                         isScanning = false,
                         scanTileRectNorm = null,
@@ -273,10 +339,9 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                         canUndo = false,
                         canRedo = false,
                         statusMessage = if (result.plots.isNotEmpty()) {
-                            "${toBengaliDigits(result.plots.size)}টি প্লট ডিজিটালাইজড হয়েছে" +
-                                if (result.flaggedCount > 0) " (${toBengaliDigits(result.flaggedCount)}টি যাচাইযোগ্য)" else ""
+                            "${toBengaliDigits(result.plots.size)}টি প্লট ডিজিটালাইজড হয়েছে$flaggedNote$splitNote$hdNote"
                         } else {
-                            "কোনো বন্ধ প্লট পাওয়া যায়নি—থ্রেশহোল্ড বাড়িয়ে আবার স্ক্যান করুন"
+                            "কোনো বন্ধ প্লট পাওয়া যায়নি—এরিয়া ক্রপ বা থ্রেশহোল্ড বাড়িয়ে আবার স্ক্যান করুন"
                         },
                         fitCameraVersion = it.fitCameraVersion + 1,
                     )
@@ -320,6 +385,11 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 rfDenominator = rf,
                 scanDpi = safeDpi,
                 pxPerFoot = newPxPerFoot,
+                scaleSource = when {
+                    safeDpi >= 30 -> DigitizeScaleSource.DPI_BASED
+                    st.pdfPageWidthPt > 1f -> DigitizeScaleSource.PDF_VECTOR
+                    else -> DigitizeScaleSource.DEFAULT_FALLBACK
+                },
                 showScaleSheet = false,
                 scaleBannerDismissed = true,
                 hasUnsavedChanges = true,
@@ -354,6 +424,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 pxPerFoot = newPxPerFoot,
                 rfDenominator = estRf,
                 scalePreset = DigitizeScalePreset.CUSTOM,
+                scaleSource = DigitizeScaleSource.CALIBRATED_2PT,
                 scaleBannerDismissed = true,
                 hasUnsavedChanges = true,
                 scaleLinePoints = emptyList(),
@@ -577,7 +648,20 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 if (p.id == plotId && vertexIndex in p.points.indices) {
                     val pts = p.points.toMutableList()
                     pts[vertexIndex] = PointFData(newX, newY)
-                    p.copy(points = pts)
+                    // Check self-intersection without reversing indices mid-drag so active vertex handle stays locked
+                    val selfCross = MapDigitizeStandardsHelper.hasSelfIntersection(pts)
+                    val clearedCross = !selfCross && p.reviewReasonBn.startsWith("সীমানা নিজেকে ক্রস")
+                    p.copy(
+                        points = pts,
+                        needsReview = if (selfCross) true else if (clearedCross) false else p.needsReview,
+                        reviewReasonBn = if (selfCross) {
+                            "সীমানা নিজেকে ক্রস করেছে — যাচাই করুন"
+                        } else if (clearedCross) {
+                            ""
+                        } else {
+                            p.reviewReasonBn
+                        },
+                    )
                 } else p
             }
             st.copy(plots = updated)
@@ -761,8 +845,9 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun replacePlot(updatedPlot: DigitizePlot) {
+        val validPlot = MapDigitizeStandardsHelper.revalidateEditedPlot(updatedPlot)
         _uiState.update { st ->
-            st.copy(plots = st.plots.map { if (it.id == updatedPlot.id) updatedPlot else it }, hasUnsavedChanges = true)
+            st.copy(plots = st.plots.map { if (it.id == validPlot.id) validPlot else it }, hasUnsavedChanges = true)
         }
     }
 

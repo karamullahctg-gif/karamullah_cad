@@ -158,9 +158,11 @@ internal fun DigitizeScaleSheet(
 @Composable
 internal fun DigitizeDisplaySheet(
     settings: DigitizeDisplaySettings,
+    hasActiveCrop: Boolean = false,
     onDismiss: () -> Unit,
     onChange: (DigitizeDisplaySettings) -> Unit,
     onRescanWithSettings: () -> Unit,
+    onRescanFullSheet: () -> Unit = onRescanWithSettings,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
         Column(
@@ -238,6 +240,36 @@ internal fun DigitizeDisplaySheet(
                     )
                 }
             }
+            if (hasActiveCrop) {
+                Surface(
+                    color = Color(0xFFECFDF5),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "এখন শুধু ক্রপ করা অংশে স্ক্যান হচ্ছে",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF065F46),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                onDismiss()
+                                onRescanFullSheet()
+                            },
+                        ) {
+                            Text("পুরো পাতা", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SurveyNavy)
+                        }
+                    }
+                }
+            }
             Button(
                 onClick = {
                     onDismiss()
@@ -248,7 +280,10 @@ internal fun DigitizeDisplaySheet(
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("এই সেটিং দিয়ে পুনরায় স্ক্যান করুন", fontWeight = FontWeight.Bold)
+                Text(
+                    if (hasActiveCrop) "ক্রপ অংশ পুনরায় স্ক্যান করুন" else "এই সেটিং দিয়ে পুনরায় স্ক্যান করুন",
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }

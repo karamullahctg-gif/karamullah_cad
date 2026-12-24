@@ -12,15 +12,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Dedicated GIS-grade overlapping tile scanner exclusively for Map Digitize.
+ * Dedicated 100% offline GIS-grade overlapping tile scanner for Map Digitize.
  *
- * Uses per-pixel Sauvola-inspired local adaptive thresholding (via tile-local
- * summed-area mean + variance integral images) with generous overlap margins so:
- * - Shaded phone photos, creases, and aged/yellowed sheets keep crisp boundaries.
- * - Flat paper grain never spawns false ink blotches (variance gate).
- * - Zero seam lines occur across tile borders.
- * - Single-pass scaling avoids double-downscale boundary shifting.
- * - Real-time progress reports smoothly from 0% to 100% from the very first tile.
+ * Improvements from deep audit:
+ * 1. Decodes ROI crops & Pass-2 leak regions directly from the full-resolution cached PDF/raster
+ *    file via [MapDigitizeRegionDecoder] so cropping recovers TRUE native detail.
+ * 2. Uses a bright-biased paper background estimate (bgMean + 0.52 * bgStd) so dense plot clusters
+ *    never wash out thin interior walls.
+ * 3. Supports BOTH 1px and 2px-wide anti-aliased diagonal walls inside the 4-orientation ridge detector.
  */
 internal object MapDigitizeTileScanEngine {
 
@@ -34,9 +33,28 @@ internal object MapDigitizeTileScanEngine {
     data class TiledScanResult(
         val ww: Int,
         val wh: Int,
-        val scale: Float,
+        val cropOffsetX: Float,
+        val cropOffsetY: Float,
+        val cropWidthPx: Float,
+        val cropHeightPx: Float,
+        val toSourceScaleX: Float,
+        val toSourceScaleY: Float,
         val rawBorder: BooleanArray,
         val tileCount: Int,
+        val usedFullResDisk: Boolean,
+    ) {
+        val avgScaleToSource: Float
+            get() = (toSourceScaleX + toSourceScaleY) * 0.5f
+    }
+
+    data class ScanOptions(
+        val roiRectNorm: RectF? = null,
+        val sourceRef: DigitizeSourceRef? = null,
+        val maxDimOverride: Int? = null,
+        val sensitivityBoost: Int = 0,
+        val aggressiveRidge: Boolean = false,
+        val safeMarginFraction: Float = 0.012f,
+        val visualPauseMs: Long = 10L,
     )
 
     fun computeGridSize(width: Int, height: Int): Pair<Int, Int> {
@@ -53,49 +71,128 @@ internal object MapDigitizeTileScanEngine {
         return cols.coerceIn(3, 7) to rows.coerceIn(3, 7)
     }
 
+    /**
+     * Suggests a generous initial crop rectangle centered around the main inked map content.
+     */
+    suspend fun estimateInitialRoi(bitmap: Bitmap): RectF = withContext(Dispatchers.Default) {
+        val defaultRect = RectF(0.04f, 0.04f, 0.96f, 0.96f)
+        if (bitmap.isRecycled || bitmap.width < 64 || bitmap.height < 64) return@withContext defaultRect
+
+        val sampleW = 160
+        val sampleH = ((bitmap.height.toFloat() / bitmap.width.toFloat()) * sampleW).roundToInt().coerceIn(80, 240)
+        val thumb = runCatching {
+            Bitmap.createScaledBitmap(bitmap, sampleW, sampleH, true)
+        }.getOrNull() ?: return@withContext defaultRect
+
+        try {
+            val px = IntArray(sampleW * sampleH)
+            thumb.getPixels(px, 0, sampleW, 0, 0, sampleW, sampleH)
+            val lum = IntArray(sampleW * sampleH)
+            var sumLum = 0L
+            for (i in px.indices) {
+                val c = px[i]
+                val v = (77 * ((c ushr 16) and 0xFF) + 150 * ((c ushr 8) and 0xFF) + 29 * (c and 0xFF)) ushr 8
+                lum[i] = v
+                sumLum += v
+            }
+            val avg = (sumLum / px.size.coerceAtLeast(1)).toFloat()
+            val edgeDrop = 20f
+
+            val gridX = 16
+            val gridY = 16
+            val cellCounts = IntArray(gridX * gridY)
+            for (y in 2 until sampleH - 2) {
+                val gy = ((y * gridY) / sampleH).coerceIn(0, gridY - 1)
+                val row = y * sampleW
+                for (x in 2 until sampleW - 2) {
+                    val v = lum[row + x]
+                    val dx = kotlin.math.abs(v - lum[row + x - 1]) + kotlin.math.abs(v - lum[row + x + 1])
+                    val dy = kotlin.math.abs(v - lum[row + x - sampleW]) + kotlin.math.abs(v - lum[row + x + sampleW])
+                    if (v < avg - edgeDrop * 0.6f && (dx + dy) >= 24) {
+                        val gx = ((x * gridX) / sampleW).coerceIn(0, gridX - 1)
+                        cellCounts[gy * gridX + gx]++
+                    }
+                }
+            }
+            var maxCell = 0
+            for (cnt in cellCounts) if (cnt > maxCell) maxCell = cnt
+            if (maxCell < 8) return@withContext defaultRect
+
+            val thresh = max(5, (maxCell * 0.14f).roundToInt())
+            var minGx = gridX
+            var maxGx = -1
+            var minGy = gridY
+            var maxGy = -1
+            for (gy in 0 until gridY) {
+                for (gx in 0 until gridX) {
+                    if (cellCounts[gy * gridX + gx] >= thresh) {
+                        if (gx < minGx) minGx = gx
+                        if (gx > maxGx) maxGx = gx
+                        if (gy < minGy) minGy = gy
+                        if (gy > maxGy) maxGy = gy
+                    }
+                }
+            }
+            if (maxGx < minGx || maxGy < minGy) return@withContext defaultRect
+
+            val padX = 0.045f
+            val padY = 0.045f
+            val l = (minGx.toFloat() / gridX - padX).coerceIn(0f, 0.85f)
+            val t = (minGy.toFloat() / gridY - padY).coerceIn(0f, 0.85f)
+            val r = ((maxGx + 1).toFloat() / gridX + padX).coerceIn(l + 0.12f, 1f)
+            val b = ((maxGy + 1).toFloat() / gridY + padY).coerceIn(t + 0.12f, 1f)
+            RectF(l, t, r, b)
+        } finally {
+            if (thumb !== bitmap && !thumb.isRecycled) thumb.recycle()
+        }
+    }
+
     suspend fun scanSheet(
         bitmap: Bitmap,
         threshold: Int,
-        visualPauseMs: Long = 14L,
+        options: ScanOptions = ScanOptions(),
         onProgress: (ScanProgress) -> Unit,
     ): TiledScanResult? = withContext(Dispatchers.Default) {
         if (bitmap.isRecycled || bitmap.width < 16 || bitmap.height < 16) return@withContext null
 
-        // Single-pass memory-safe resolution ceiling (eliminates asymmetric 2nd downscale)
         val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
-        val maxWorkDim = if (maxHeapMb >= 256L) 2100 else 1600
-        val srcW = bitmap.width
-        val srcH = bitmap.height
-        val scale = min(1f, maxWorkDim.toFloat() / max(srcW, srcH).coerceAtLeast(1))
-        val workBmp = if (scale < 0.995f) {
-            Bitmap.createScaledBitmap(
-                bitmap,
-                (srcW * scale).roundToInt().coerceAtLeast(16),
-                (srcH * scale).roundToInt().coerceAtLeast(16),
-                true,
-            )
-        } else {
-            bitmap
-        }
+        val defaultMaxDim = if (maxHeapMb >= 256L) 2200 else 1600
+        val maxWorkDim = (options.maxDimOverride ?: defaultMaxDim).coerceIn(320, 2400)
 
+        // True full-resolution disk crop when sourceRef is available
+        val decoded = MapDigitizeRegionDecoder.decodeRegion(
+            fallbackBitmap = bitmap,
+            sourceRef = options.sourceRef,
+            roiRectNorm = options.roiRectNorm,
+            maxWorkDim = maxWorkDim,
+            safeMarginFraction = options.safeMarginFraction,
+        )
+
+        val workBmp = decoded.bitmap
+        val srcW = bitmap.width.toFloat().coerceAtLeast(1f)
+        val srcH = bitmap.height.toFloat().coerceAtLeast(1f)
         val ww = workBmp.width
         val wh = workBmp.height
         val rawBorder = BooleanArray(ww * wh)
-        val safeThresh = threshold.coerceIn(35, 225)
+        val safeThresh = (threshold + options.sensitivityBoost).coerceIn(40, 235)
 
         val (cols, rows) = computeGridSize(ww, wh)
         val totalTiles = cols * rows
         val cellW = ww.toFloat() / cols
         val cellH = wh.toFloat() / rows
 
-        // Local adaptive window radius & Sauvola parameters derived smoothly from user slider
-        val winRadius = max(11, min(25, min(ww, wh) / 48))
-        val overlapPad = winRadius + 4
-        // Higher slider threshold -> detects fainter lines (smaller contrast drop & higher ink floor)
-        val minContrastDrop = ((238 - safeThresh) * 0.22f).coerceIn(9f, 40f)
-        val sauvolaK = (0.14f + (210 - safeThresh) * 0.0012f).coerceIn(0.10f, 0.34f)
-        val hardInkFloor = (safeThresh * 0.42f).toInt().coerceIn(24, 108)
-        val minVarianceToTrust = 22f // flat-paper grain suppression floor (variance of lum)
+        val bgRadius = max(20, min(38, min(ww, wh) / 26))
+        val winRadius = max(9, min(19, min(ww, wh) / 56))
+        val overlapPad = bgRadius + 6
+
+        val minContrastDrop = ((238 - safeThresh) * 0.145f).coerceIn(5.5f, 30f)
+        val sauvolaK = (0.095f + (215 - safeThresh) * 0.00085f).coerceIn(0.06f, 0.24f)
+        val ridgeMinDiff = ((236 - safeThresh) * 0.092f).coerceIn(
+            if (options.aggressiveRidge) 3.8f else 4.8f,
+            17f,
+        )
+        val hardNormInkFloor = (safeThresh * 0.88f).coerceIn(72f, 178f)
+        val minStdToBoost = 3.2f
 
         var done = 0
         try {
@@ -106,14 +203,16 @@ internal object MapDigitizeTileScanEngine {
                     val coreR = if (c == cols - 1) ww else ((c + 1) * cellW).roundToInt().coerceIn(coreL + 1, ww)
                     val coreB = if (r == rows - 1) wh else ((r + 1) * cellH).roundToInt().coerceIn(coreT + 1, wh)
 
+                    val normRect = RectF(
+                        (decoded.baseOffsetX + coreL * decoded.toSourceScaleX) / srcW,
+                        (decoded.baseOffsetY + coreT * decoded.toSourceScaleY) / srcH,
+                        (decoded.baseOffsetX + coreR * decoded.toSourceScaleX) / srcW,
+                        (decoded.baseOffsetY + coreB * decoded.toSourceScaleY) / srcH,
+                    )
+
                     onProgress(
                         ScanProgress(
-                            tileRectNorm = RectF(
-                                coreL.toFloat() / ww,
-                                coreT.toFloat() / wh,
-                                coreR.toFloat() / ww,
-                                coreB.toFloat() / wh,
-                            ),
+                            tileRectNorm = normRect,
                             completedTiles = done,
                             totalTiles = totalTiles,
                             progress = done.toFloat() / totalTiles.toFloat(),
@@ -131,10 +230,11 @@ internal object MapDigitizeTileScanEngine {
                     workBmp.getPixels(pixels, 0, tw, tileL, tileT, tw, th)
 
                     val iw = tw + 1
-                    val sumInt = IntArray(iw * (th + 1))
-                    val sqInt = LongArray(iw * (th + 1))
-                    val lum = IntArray(tw * th)
+                    val rawSumInt = IntArray(iw * (th + 1))
+                    val rawSqInt = LongArray(iw * (th + 1))
+                    val rawLum = IntArray(tw * th)
 
+                    // Cool-ink weighted grayscale suppresses warm aged-paper tint
                     for (ty in 0 until th) {
                         val srcRow = ty * tw
                         val prevRow = ty * iw
@@ -143,18 +243,61 @@ internal object MapDigitizeTileScanEngine {
                         var rSq = 0L
                         for (tx in 0 until tw) {
                             val px = pixels[srcRow + tx]
-                            val v = (77 * ((px ushr 16) and 0xFF) +
-                                150 * ((px ushr 8) and 0xFF) +
-                                29 * (px and 0xFF)) ushr 8
-                            lum[srcRow + tx] = v
+                            val red = (px ushr 16) and 0xFF
+                            val grn = (px ushr 8) and 0xFF
+                            val blu = px and 0xFF
+                            val lum = (77 * red + 150 * grn + 29 * blu) ushr 8
+                            val minCh = min(red, min(grn, blu))
+                            val v = (lum * 6 + minCh * 4) / 10
+                            rawLum[srcRow + tx] = v
                             rSum += v
                             rSq += (v * v).toLong()
-                            sumInt[curRow + tx + 1] = sumInt[prevRow + tx + 1] + rSum
-                            sqInt[curRow + tx + 1] = sqInt[prevRow + tx + 1] + rSq
+                            rawSumInt[curRow + tx + 1] = rawSumInt[prevRow + tx + 1] + rSum
+                            rawSqInt[curRow + tx + 1] = rawSqInt[prevRow + tx + 1] + rSq
                         }
                     }
 
-                    // Write ONLY core pixels (overlap margin guarantees zero tile seam!)
+                    // Bright-biased flat-field normalization:
+                    // paperBg = bgMean + 0.52 * bgStd prevents dark lines inside dense plot clusters
+                    // from dragging down the estimated paper brightness!
+                    val normLum = IntArray(tw * th)
+                    val normSumInt = IntArray(iw * (th + 1))
+                    val normSqInt = LongArray(iw * (th + 1))
+
+                    for (ty in 0 until th) {
+                        val by0 = max(0, ty - bgRadius)
+                        val by1 = min(th - 1, ty + bgRadius)
+                        val br0 = by0 * iw
+                        val br1 = (by1 + 1) * iw
+                        val rowOff = ty * tw
+                        val prevRow = ty * iw
+                        val curRow = (ty + 1) * iw
+                        var rSum = 0
+                        var rSq = 0L
+                        for (tx in 0 until tw) {
+                            val bx0 = max(0, tx - bgRadius)
+                            val bx1 = min(tw - 1, tx + bgRadius)
+                            val bArea = (bx1 - bx0 + 1) * (by1 - by0 + 1)
+                            val bs = rawSumInt[br1 + bx1 + 1] - rawSumInt[br0 + bx1 + 1] -
+                                rawSumInt[br1 + bx0] + rawSumInt[br0 + bx0]
+                            val bsq = rawSqInt[br1 + bx1 + 1] - rawSqInt[br0 + bx1 + 1] -
+                                rawSqInt[br1 + bx0] + rawSqInt[br0 + bx0]
+                            val bMean = bs.toFloat() / bArea.toFloat()
+                            val bVar = ((bsq.toDouble() / bArea.toDouble()) - (bMean * bMean)).coerceAtLeast(0.0).toFloat()
+                            val bStd = sqrt(bVar).coerceAtMost(38f)
+                            val paperBg = (bMean + bStd * 0.52f).coerceIn(48f, 250f)
+
+                            val vRaw = rawLum[rowOff + tx]
+                            val vNorm = ((vRaw * 220f) / paperBg).roundToInt().coerceIn(0, 255)
+                            normLum[rowOff + tx] = vNorm
+                            rSum += vNorm
+                            rSq += (vNorm * vNorm).toLong()
+                            normSumInt[curRow + tx + 1] = normSumInt[prevRow + tx + 1] + rSum
+                            normSqInt[curRow + tx + 1] = normSqInt[prevRow + tx + 1] + rSq
+                        }
+                    }
+
+                    // Soft Sauvola + 4-orientation thin/2px dark-line ridge detector
                     val localCoreL = coreL - tileL
                     val localCoreT = coreT - tileT
                     val localCoreR = coreR - tileL
@@ -167,59 +310,102 @@ internal object MapDigitizeTileScanEngine {
                         val r1 = (y1 + 1) * iw
                         val lumRow = ty * tw
                         val dstRow = (tileT + ty) * ww + tileL
+                        val canRidgeY = ty in 2 until (th - 2)
                         for (tx in localCoreL until localCoreR) {
                             val x0 = max(0, tx - winRadius)
                             val x1 = min(tw - 1, tx + winRadius)
                             val area = (x1 - x0 + 1) * (y1 - y0 + 1)
-                            val s = sumInt[r1 + x1 + 1] - sumInt[r0 + x1 + 1] - sumInt[r1 + x0] + sumInt[r0 + x0]
-                            val sq = sqInt[r1 + x1 + 1] - sqInt[r0 + x1 + 1] - sqInt[r1 + x0] + sqInt[r0 + x0]
+                            val s = normSumInt[r1 + x1 + 1] - normSumInt[r0 + x1 + 1] -
+                                normSumInt[r1 + x0] + normSumInt[r0 + x0]
+                            val sq = normSqInt[r1 + x1 + 1] - normSqInt[r0 + x1 + 1] -
+                                normSqInt[r1 + x0] + normSqInt[r0 + x0]
                             val mean = s.toFloat() / area.toFloat()
                             val variance = ((sq.toDouble() / area.toDouble()) - (mean * mean)).coerceAtLeast(0.0).toFloat()
                             val std = sqrt(variance)
-                            val v = lum[lumRow + tx]
+                            val v = normLum[lumRow + tx]
 
-                            // Sauvola dynamic threshold blended safely with minimum contrast drop & hard dark-ink floor
-                            val sauvolaDrop = mean * sauvolaK * (1f - (std / 128f)).coerceIn(-0.15f, 0.85f)
-                            val neededDrop = if (variance < minVarianceToTrust) {
-                                max(minContrastDrop * 1.15f, sauvolaDrop)
+                            val sauvolaDrop = mean * sauvolaK * (1f - (std / 128f)).coerceIn(-0.10f, 0.78f)
+                            val neededDrop = if (std < minStdToBoost) {
+                                max(minContrastDrop * 0.85f, sauvolaDrop)
                             } else {
-                                max(minContrastDrop * 0.72f, min(minContrastDrop * 1.45f, sauvolaDrop))
+                                max(minContrastDrop * 0.62f, min(minContrastDrop * 1.45f, sauvolaDrop))
                             }
-                            rawBorder[dstRow + tx] = v < hardInkFloor || (mean - v) >= neededDrop
+
+                            var isInk = v < hardNormInkFloor || (mean - v) >= neededDrop
+
+                            if (!isInk && canRidgeY && tx in 2 until (tw - 2) && v < mean - 2.8f) {
+                                val idx = lumRow + tx
+                                if (isDarkRidge4Dir(normLum, idx, tw, ridgeMinDiff)) {
+                                    isInk = true
+                                }
+                            }
+                            rawBorder[dstRow + tx] = isInk
                         }
                     }
 
                     done++
                     onProgress(
                         ScanProgress(
-                            tileRectNorm = RectF(
-                                coreL.toFloat() / ww,
-                                coreT.toFloat() / wh,
-                                coreR.toFloat() / ww,
-                                coreB.toFloat() / wh,
-                            ),
+                            tileRectNorm = normRect,
                             completedTiles = done,
                             totalTiles = totalTiles,
                             progress = done.toFloat() / totalTiles.toFloat(),
                         )
                     )
                     yield()
-                    if (visualPauseMs > 0L) delay(visualPauseMs)
+                    if (options.visualPauseMs > 0L) delay(options.visualPauseMs)
                 }
             }
         } finally {
-            if (workBmp !== bitmap && !workBmp.isRecycled) workBmp.recycle()
+            if (decoded.ownsBitmap && !workBmp.isRecycled) workBmp.recycle()
         }
-
-        // Remove isolated 1px dust speckles for crisp, clean contours
-        MapDigitizeTopologyHelper.removeIsolatedSpecks(rawBorder, ww, wh)
 
         TiledScanResult(
             ww = ww,
             wh = wh,
-            scale = scale,
+            cropOffsetX = decoded.baseOffsetX,
+            cropOffsetY = decoded.baseOffsetY,
+            cropWidthPx = decoded.baseCropW,
+            cropHeightPx = decoded.baseCropH,
+            toSourceScaleX = decoded.toSourceScaleX,
+            toSourceScaleY = decoded.toSourceScaleY,
             rawBorder = rawBorder,
             tileCount = totalTiles,
+            usedFullResDisk = decoded.usedFullResDisk,
         )
+    }
+
+    /**
+     * Checks 4 line orientations (H, V, +45°, -45°) with BOTH 1px and 2px perpendicular flank offsets
+     * so faint thin AND anti-aliased 2px-wide diagonal walls trigger reliably.
+     */
+    private fun isDarkRidge4Dir(lum: IntArray, idx: Int, w: Int, minDiff: Float): Boolean {
+        val c = lum[idx].toFloat()
+
+        // Horizontal (flanks at ±1 and ±2 vertically)
+        val hAlong = (lum[idx - 1] + lum[idx + 1]) * 0.5f
+        val hTop = max(lum[idx - w], lum[idx - 2 * w]).toFloat()
+        val hBot = max(lum[idx + w], lum[idx + 2 * w]).toFloat()
+        if (hTop - c >= minDiff && hBot - c >= minDiff && hAlong <= c + minDiff * 0.85f) return true
+
+        // Vertical (flanks at ±1 and ±2 horizontally)
+        val vAlong = (lum[idx - w] + lum[idx + w]) * 0.5f
+        val vL = max(lum[idx - 1], lum[idx - 2]).toFloat()
+        val vR = max(lum[idx + 1], lum[idx + 2]).toFloat()
+        if (vL - c >= minDiff && vR - c >= minDiff && vAlong <= c + minDiff * 0.85f) return true
+
+        // +45° diagonal (checks ±1 and ±2 perpendicular offsets so 2px anti-aliased walls register)
+        val d1Along = (lum[idx - w + 1] + lum[idx + w - 1]) * 0.5f
+        val d1A = max(lum[idx - w - 1], lum[idx - 2 * w - 2]).toFloat()
+        val d1B = max(lum[idx + w + 1], lum[idx + 2 * w + 2]).toFloat()
+        if (d1A - c >= minDiff && d1B - c >= minDiff && d1Along <= c + minDiff * 0.85f) return true
+
+        // -45° diagonal
+        val d2Along = (lum[idx - w - 1] + lum[idx + w + 1]) * 0.5f
+        val d2A = max(lum[idx - w + 1], lum[idx - 2 * w + 2]).toFloat()
+        val d2B = max(lum[idx + w - 1], lum[idx + 2 * w - 2]).toFloat()
+        if (d2A - c >= minDiff && d2B - c >= minDiff && d2Along <= c + minDiff * 0.85f) return true
+
+        return false
     }
 }
