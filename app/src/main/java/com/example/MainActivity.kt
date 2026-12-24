@@ -85,11 +85,20 @@ class MainActivity : ComponentActivity() {
                                 currentDestination = AppDestination.PLOT_PLANNING
                             },
                         )
-                        AppDestination.PLOT_PLANNING -> PlotPlanningScreen(
-                            importedPlot = pendingPlanningPlot,
-                            onConsumeImportedPlot = { pendingPlanningPlot = null },
-                            onBack = { currentDestination = planningReturnTo },
-                        )
+                        AppDestination.PLOT_PLANNING -> {
+                            val returnLabel = when (planningReturnTo) {
+                                AppDestination.AUTO_DAG -> "অটো দাগে ফিরুন"
+                                AppDestination.MAP_DIGITIZE -> "ডিজিটালাইজডে ফিরুন"
+                                AppDestination.MAP_NOKSHA -> "নকশায় ফিরুন"
+                                else -> null
+                            }
+                            PlotPlanningScreen(
+                                importedPlot = pendingPlanningPlot,
+                                onConsumeImportedPlot = { pendingPlanningPlot = null },
+                                returnLabelBn = returnLabel,
+                                onBack = { currentDestination = planningReturnTo },
+                            )
+                        }
                         AppDestination.AUTO_DAG -> AutoDagScreen(
                             onBackToHub = { currentDestination = AppDestination.HUB },
                             onOpenPlanning = { plot ->

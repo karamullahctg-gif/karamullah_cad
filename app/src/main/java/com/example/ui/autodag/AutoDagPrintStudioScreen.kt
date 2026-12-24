@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -171,6 +172,7 @@ internal fun AutoDagPrintStudioScreen(
         ps.cropZoom,
         ps.cropCenterXNorm,
         ps.cropCenterYNorm,
+        ps.mapRotationDeg,
         state.sessionTitle,
         state.mouzaName,
         state.ownerName,
@@ -637,19 +639,41 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
         val mapH = (size.height - tbL - footH - sigH - legH - mapT - 16f * s).coerceAtLeast(60f)
 
         if (bmp != null && imageBitmap != null) {
+            val rotDeg = ((ps.mapRotationDeg % 360) + 360) % 360
+            val swapAxes = rotDeg == 90 || rotDeg == 270
             val crop = AutoDagCadPdfExporter.computeCropRect(state, bmp.width, bmp.height)
-            val fit = min(mapW / crop.width, mapH / crop.height)
-            val dw = crop.width * fit; val dh = crop.height * fit
+            val effW = if (swapAxes) crop.height else crop.width
+            val effH = if (swapAxes) crop.width else crop.height
+            val fit = min(mapW / effW, mapH / effH)
+            val dw = effW * fit; val dh = effH * fit
             val ox = mapL + (mapW - dw) * 0.5f; val oy = mapT + (mapH - dh) * 0.5f
+            val boxCx = ox + dw * 0.5f
+            val boxCy = oy + dh * 0.5f
+            val cropCx = crop.left + crop.width * 0.5f
+            val cropCy = crop.top + crop.height * 0.5f
+            val mapPt: (Float, Float) -> Offset = { ix, iy ->
+                val dx = (ix - cropCx) * fit
+                val dy = (iy - cropCy) * fit
+                when (rotDeg) {
+                    90 -> Offset(boxCx - dy, boxCy + dx)
+                    180 -> Offset(boxCx - dx, boxCy - dy)
+                    270 -> Offset(boxCx + dy, boxCy - dx)
+                    else -> Offset(boxCx + dx, boxCy + dy)
+                }
+            }
             drawRect(Color(0xFFCBD5E1), Offset(ox - 1f, oy - 1f), Size(dw + 2f, dh + 2f), style = Stroke(2f * s))
             clipRect(ox, oy, ox + dw, oy + dh) {
-                drawImage(
-                    image = imageBitmap,
-                    srcOffset = IntOffset(crop.left.toInt().coerceIn(0, bmp.width - 1), crop.top.toInt().coerceIn(0, bmp.height - 1)),
-                    srcSize = IntSize(crop.width.toInt().coerceIn(1, bmp.width), crop.height.toInt().coerceIn(1, bmp.height)),
-                    dstOffset = IntOffset(ox.roundToInt(), oy.roundToInt()),
-                    dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)),
-                )
+                val unrotW = crop.width * fit
+                val unrotH = crop.height * fit
+                rotate(degrees = rotDeg.toFloat(), pivot = Offset(boxCx, boxCy)) {
+                    drawImage(
+                        image = imageBitmap,
+                        srcOffset = IntOffset(crop.left.toInt().coerceIn(0, bmp.width - 1), crop.top.toInt().coerceIn(0, bmp.height - 1)),
+                        srcSize = IntSize(crop.width.toInt().coerceIn(1, bmp.width), crop.height.toInt().coerceIn(1, bmp.height)),
+                        dstOffset = IntOffset((boxCx - unrotW * 0.5f).roundToInt(), (boxCy - unrotH * 0.5f).roundToInt()),
+                        dstSize = IntSize(unrotW.roundToInt().coerceAtLeast(1), unrotH.roundToInt().coerceAtLeast(1)),
+                    )
+                }
                 if (ps.showScaleGrid) {
                     val step = (100f * s).coerceAtLeast(16f)
                     var gx = ox + step; while (gx < ox + dw) { drawLine(tpl.accentColor.copy(alpha = 0.25f), Offset(gx, oy), Offset(gx, oy + dh), 1f); gx += step }
@@ -667,8 +691,12 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
                 state.plots.forEach { plot ->
                     if (plot.points.size < 3) return@forEach
                     val p = Path().apply {
-                        moveTo(ox + (plot.points[0].x - crop.left) * fit, oy + (plot.points[0].y - crop.top) * fit)
-                        for (i in 1 until plot.points.size) lineTo(ox + (plot.points[i].x - crop.left) * fit, oy + (plot.points[i].y - crop.top) * fit)
+                        val p0 = mapPt(plot.points[0].x, plot.points[0].y)
+                        moveTo(p0.x, p0.y)
+                        for (i in 1 until plot.points.size) {
+                            val pt = mapPt(plot.points[i].x, plot.points[i].y)
+                            lineTo(pt.x, pt.y)
+                        }
                         close()
                     }
                     val col = Color(plot.colorArgb)
@@ -677,7 +705,7 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
                     if (ps.showDiagonals || plot.showDiagonals) {
                         plot.triangulationIndices().forEach { (i1, i2) ->
                             val a = plot.points[i1]; val b = plot.points[i2]
-                            drawLine(tpl.accentColor, Offset(ox + (a.x - crop.left) * fit, oy + (a.y - crop.top) * fit), Offset(ox + (b.x - crop.left) * fit, oy + (b.y - crop.top) * fit), 2.2f * s * lineFactor, pathEffect = dash)
+                            drawLine(tpl.accentColor, mapPt(a.x, a.y), mapPt(b.x, b.y), 2.2f * s * lineFactor, pathEffect = dash)
                         }
                     }
                     if (ps.showEdgeLengths && dw > 110f) {
@@ -686,8 +714,9 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
                         haloPaint.textSize = labelPaint.textSize
                         for (i in plot.points.indices) {
                             val a = plot.points[i]; val b = plot.points[(i + 1) % plot.points.size]
-                            val mx = ox + ((a.x + b.x) * 0.5f - crop.left) * fit
-                            val my = oy + ((a.y + b.y) * 0.5f - crop.top) * fit
+                            val ap = mapPt(a.x, a.y); val bp = mapPt(b.x, b.y)
+                            val mx = (ap.x + bp.x) * 0.5f
+                            val my = (ap.y + bp.y) * 0.5f
                             val eTxt = AutoDagFormatter.formatLength(edgeLens.getOrElse(i) { 0.0 }, state.displaySettings.lengthUnit)
                             if (ps.showHaloOutline) drawContext.canvas.nativeCanvas.drawText(eTxt, mx, my, haloPaint)
                             labelPaint.color = plot.colorArgb
@@ -696,28 +725,26 @@ private fun CadSheetPreviewCanvas(state: AutoDagUiState) {
                     }
                     if (ps.showCornerDots) {
                         plot.points.forEach { pt ->
-                            val cx = ox + (pt.x - crop.left) * fit
-                            val cy = oy + (pt.y - crop.top) * fit
-                            drawCircle(col, radius = (5.5f * s * lineFactor).coerceAtLeast(2f), center = Offset(cx, cy))
-                            drawCircle(Color.White, radius = (2.6f * s * lineFactor).coerceAtLeast(1f), center = Offset(cx, cy))
+                            val cp = mapPt(pt.x, pt.y)
+                            drawCircle(col, radius = (5.5f * s * lineFactor).coerceAtLeast(2f), center = cp)
+                            drawCircle(Color.White, radius = (2.6f * s * lineFactor).coerceAtLeast(1f), center = cp)
                         }
                     }
                     if (ps.showPlotLabels) {
                         val c = plot.centroid()
-                        val cx = ox + (c.x - crop.left) * fit
-                        val cy = oy + (c.y - crop.top) * fit
+                        val cp = mapPt(c.x, c.y)
                         labelPaint.textSize = (21f * s * textFactor).coerceAtLeast(6f)
                         haloPaint.textSize = labelPaint.textSize
-                        if (ps.showHaloOutline) drawContext.canvas.nativeCanvas.drawText(plot.label, cx, cy, haloPaint)
+                        if (ps.showHaloOutline) drawContext.canvas.nativeCanvas.drawText(plot.label, cp.x, cp.y, haloPaint)
                         labelPaint.color = plot.colorArgb
-                        drawContext.canvas.nativeCanvas.drawText(plot.label, cx, cy, labelPaint)
+                        drawContext.canvas.nativeCanvas.drawText(plot.label, cp.x, cp.y, labelPaint)
                         if (dw > 90f) {
                             val areaTxt = AutoDagFormatter.formatArea(plot.areaSqFeet(fpp), state.displaySettings.areaUnit)
                             labelPaint.textSize = (18f * s * textFactor).coerceAtLeast(5f)
                             haloPaint.textSize = labelPaint.textSize
-                            if (ps.showHaloOutline) drawContext.canvas.nativeCanvas.drawText(areaTxt, cx, cy + 20f * s, haloPaint)
+                            if (ps.showHaloOutline) drawContext.canvas.nativeCanvas.drawText(areaTxt, cp.x, cp.y + 20f * s, haloPaint)
                             labelPaint.color = tpl.primaryInt
-                            drawContext.canvas.nativeCanvas.drawText(areaTxt, cx, cy + 20f * s, labelPaint)
+                            drawContext.canvas.nativeCanvas.drawText(areaTxt, cp.x, cp.y + 20f * s, labelPaint)
                         }
                     }
                 }

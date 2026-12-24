@@ -161,6 +161,46 @@ enum class AutoDagPageSize(
         dimLabelBn = "৮.৫\" × ১৪\"",
         widthPx = 1700,
         heightPx = 2800,
+    ),
+    LETTER_PORTRAIT(
+        id = "letter_portrait",
+        labelBn = "লেটার সাইজ",
+        shortLabelBn = "লেটার",
+        dimLabelBn = "৮.৫\" × ১১\"",
+        widthPx = 1700,
+        heightPx = 2200,
+    ),
+    A3_PORTRAIT(
+        id = "a3_portrait",
+        labelBn = "A3 পোর্ট্রেট",
+        shortLabelBn = "A3 খাড়া",
+        dimLabelBn = "২৯৭ × ৪২০ মিমি",
+        widthPx = 1984,
+        heightPx = 2806,
+    ),
+    A3_LANDSCAPE(
+        id = "a3_landscape",
+        labelBn = "A3 ল্যান্ডস্কেপ",
+        shortLabelBn = "A3 আড়াআড়ি",
+        dimLabelBn = "৪২০ × ২৯৭ মিমি",
+        widthPx = 2806,
+        heightPx = 1984,
+    ),
+    A1_LANDSCAPE(
+        id = "a1_landscape",
+        labelBn = "A1 ল্যান্ডস্কেপ",
+        shortLabelBn = "A1 বড়",
+        dimLabelBn = "৮৪১ × ৫৯৪ মিমি",
+        widthPx = 2800,
+        heightPx = 1978,
+    ),
+    A0_LANDSCAPE(
+        id = "a0_landscape",
+        labelBn = "A0 ল্যান্ডস্কেপ",
+        shortLabelBn = "A0 প্লটার",
+        dimLabelBn = "১১৮৯ × ৮৪১ মিমি",
+        widthPx = 2800,
+        heightPx = 1980,
     );
 
     val aspectRatio: Float get() = widthPx.toFloat() / heightPx.toFloat()

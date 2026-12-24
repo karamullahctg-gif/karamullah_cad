@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Tune
@@ -82,6 +83,7 @@ internal fun AutoDagTopHeader(
     onSave: () -> Unit,
     onOpenGuide: () -> Unit,
     onReset: () -> Unit,
+    onToggleSnap: () -> Unit = {},
 ) {
     val hasSheet = state.sourceBitmap != null
     Surface(
@@ -313,6 +315,46 @@ internal fun AutoDagTopHeader(
                     enabled = hasSheet,
                     onSelect = onSelectTool,
                 )
+
+                val snapOn = state.displaySettings.enableMagneticSnap
+                Surface(
+                    color = if (snapOn) MapGreen else SoftCanvasTint,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, if (snapOn) MapGreen else SubtleBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = hasSheet, onClick = onToggleSnap)
+                        .testTag("autodag_snap_toggle"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.NearMe,
+                            contentDescription = null,
+                            tint = when {
+                                snapOn -> PureWhite
+                                hasSheet -> MutedText
+                                else -> MutedText.copy(alpha = 0.45f)
+                            },
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = if (snapOn) "স্ন্যাপ: চালু" else "স্ন্যাপ: বন্ধ",
+                            color = when {
+                                snapOn -> PureWhite
+                                hasSheet -> BodyInk
+                                else -> MutedText.copy(alpha = 0.5f)
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             HorizontalDivider(color = SubtleBorder.copy(alpha = 0.7f))
         }

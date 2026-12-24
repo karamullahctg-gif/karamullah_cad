@@ -175,13 +175,28 @@ internal fun DrawScope.drawAutoDagPlots(
         }
 
         if (ds.showCornerDots && (isSelected || maxScreenDim >= 44.dp.toPx())) {
-            val outerColor = if (isSelected && state.isDeleteVertexMode) Color(0xFFDC2626) else baseColor
             val outerR = if (isSelected) 7.dp.toPx() else 3.8.dp.toPx()
             val innerR = if (isSelected) 4.2.dp.toPx() else 2.2.dp.toPx()
-            plot.points.forEach { pt ->
+            val sharedColor = Color(0xFF10B981)
+            plot.points.forEachIndexed { vIdx, pt ->
+                val isShared = state.plots.any { other ->
+                    other.id != plot.id && other.points.any { opt ->
+                        hypot(opt.x - pt.x, opt.y - pt.y) <= 2.5f
+                    }
+                }
+                val isDeleteMode = isSelected && state.isDeleteVertexMode
+                val isActiveVertex = isSelected && vIdx == state.activeVertexIndex
+                val outerColor = when {
+                    isDeleteMode -> Color(0xFFDC2626)
+                    isShared -> sharedColor
+                    else -> baseColor
+                }
                 val sx = pt.x * scale + offsetX
                 val sy = pt.y * scale + offsetY
-                drawCircle(outerColor, radius = outerR, center = Offset(sx, sy))
+                if (isActiveVertex) {
+                    drawCircle(Color(0xFFF59E0B).copy(alpha = 0.35f), radius = outerR + 5.dp.toPx(), center = Offset(sx, sy))
+                }
+                drawCircle(outerColor, radius = if (isShared && !isSelected) outerR + 1.2.dp.toPx() else outerR, center = Offset(sx, sy))
                 drawCircle(Color.White, radius = innerR, center = Offset(sx, sy))
             }
         }

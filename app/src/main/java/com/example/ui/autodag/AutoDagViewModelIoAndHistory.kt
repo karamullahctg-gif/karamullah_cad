@@ -1,8 +1,8 @@
 package com.example.ui.autodag
 
-import com.example.ui.common.AutoDagTileScanEngine
 import com.example.ui.common.AutoDagFileLoader
 import android.net.Uri
+import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.viewModelScope
 import com.example.model.toBengaliDigits
 import kotlinx.coroutines.Dispatchers
@@ -341,7 +341,14 @@ internal fun AutoDagViewModel.startOverlappingTileScanImpl() {
     val bmp = state.filteredBitmap ?: state.sourceBitmap ?: return
     if (state.isTileScanning) {
         cancelTileScanInternal()
-        uiStateMutable.update { it.copy(isTileScanning = false, scanProgress = 0f, scanTileRectNorm = null) }
+        uiStateMutable.update {
+            it.copy(
+                isTileScanning = false,
+                scanProgress = 0f,
+                scanTileRectNorm = null,
+                statusMessage = "স্মার্ট টাইল স্ক্যান বাতিল করা হয়েছে",
+            )
+        }
         return
     }
     val thresh = state.borderThreshold
@@ -357,10 +364,11 @@ internal fun AutoDagViewModel.startOverlappingTileScanImpl() {
                 scanCompletedTiles = 0,
                 scanTotalTiles = 0,
                 scanTileRectNorm = null,
+                scanStageLabelBn = "নকশা প্রস্তুত হচ্ছে...",
             )
         }
-        val result = runCatching {
-            AutoDagTileScanEngine.scanSheetInOverlappingTiles(
+        try {
+            val result = AutoDagAdaptiveTileScanner.scanSheet(
                 bitmap = bmp,
                 threshold = thresh,
                 isInverted = isNight,
@@ -371,23 +379,43 @@ internal fun AutoDagViewModel.startOverlappingTileScanImpl() {
                             scanCompletedTiles = p.completedTiles,
                             scanTotalTiles = p.totalTiles,
                             scanTileRectNorm = p.tileRectNorm,
+                            scanStageLabelBn = p.stageLabelBn,
                         )
                     }
                 },
             )
-        }.getOrNull()
 
-        if (result != null) {
-            AutoDagFloodFillEngine.installTiledScanResult(result, sealGaps)
+            if (result != null) {
+                AutoDagFloodFillEngine.installTiledScanResult(result, sealGaps)
+                uiStateMutable.update {
+                    it.copy(
+                        isTileScanning = false,
+                        scanProgress = 1f,
+                        scanTileRectNorm = null,
+                        scanStageLabelBn = "স্ক্যান সম্পন্ন!",
+                        statusMessage = "স্মার্ট টাইল স্ক্যান সম্পন্ন (${toBengaliDigits(result.tileCount)}টি ওভারল্যাপিং ভাগ) — এখন দাগের ভেতরে ট্যাপ করুন",
+                    )
+                }
+            } else {
+                uiStateMutable.update {
+                    it.copy(
+                        isTileScanning = false,
+                        scanProgress = 0f,
+                        scanTileRectNorm = null,
+                        errorMessage = "টাইল স্ক্যান সম্পন্ন করা যায়নি",
+                    )
+                }
+            }
+        } catch (_: CancellationException) {
             uiStateMutable.update {
                 it.copy(
                     isTileScanning = false,
-                    scanProgress = 1f,
+                    scanProgress = 0f,
                     scanTileRectNorm = null,
-                    statusMessage = "স্মার্ট টাইল স্ক্যান সম্পন্ন (${toBengaliDigits(result.tileCount)}টি ওভারল্যাপিং ভাগ) — এখন দাগের ভেতরে ট্যাপ করুন",
+                    statusMessage = "স্মার্ট টাইল স্ক্যান বাতিল করা হয়েছে",
                 )
             }
-        } else {
+        } catch (_: Exception) {
             uiStateMutable.update {
                 it.copy(
                     isTileScanning = false,

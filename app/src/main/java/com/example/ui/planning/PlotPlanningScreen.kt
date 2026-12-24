@@ -116,6 +116,7 @@ import kotlin.math.sin
 fun PlotPlanningScreen(
     importedPlot: MeasuredPlot? = null,
     onConsumeImportedPlot: () -> Unit = {},
+    returnLabelBn: String? = null,
     onBack: () -> Unit,
     vm: PlotPlanningViewModel = viewModel(),
 ) {
@@ -234,6 +235,46 @@ fun PlotPlanningScreen(
                                     leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = MapRed) },
                                     onClick = { vm.setShowConfirmClearDialog(true) },
                                 )
+                            }
+                        }
+                    }
+
+                    if (!returnLabelBn.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                color = MapGreen.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(1.dp, MapGreen.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(onClick = onBack)
+                                    .testTag("planning_return_to_source_pill"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = returnLabelBn,
+                                        tint = MapGreen,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = returnLabelBn,
+                                        color = MapGreen,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }

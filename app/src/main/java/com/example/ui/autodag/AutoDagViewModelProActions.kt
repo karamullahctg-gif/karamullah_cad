@@ -296,3 +296,20 @@ internal fun AutoDagViewModel.handleManualDiagonalTap(plot: AutoDagPlot, tap: Po
     }
 }
 
+internal fun AutoDagViewModel.triggerExportFormat(format: AutoDagExportFormat) {
+    val state = uiStateMutable.value
+    if (state.plots.isEmpty() && format != AutoDagExportFormat.PNG && format != AutoDagExportFormat.JPG) {
+        uiStateMutable.update { it.copy(statusMessage = "${format.labelBn} তৈরি করতে অন্তত ১টি দাগ চিহ্নিত করুন") }
+        return
+    }
+    viewModelScope.launch {
+        uiStateMutable.update { it.copy(statusMessage = "${format.labelBn} তৈরি হচ্ছে...") }
+        runCatching {
+            AutoDagCadExportHelper.exportAndShare(getApplication(), state, format)
+        }.onSuccess { fileName ->
+            uiStateMutable.update { it.copy(statusMessage = "সংরক্ষিত ও শেয়ার প্রস্তুত: $fileName") }
+        }.onFailure { err ->
+            uiStateMutable.update { it.copy(errorMessage = "${format.labelBn} তৈরি করা যায়নি: ${err.message ?: ""}") }
+        }
+    }
+}

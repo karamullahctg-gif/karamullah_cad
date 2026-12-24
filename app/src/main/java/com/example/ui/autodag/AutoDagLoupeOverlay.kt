@@ -20,6 +20,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.model.PointFData
+import com.example.model.toBengaliDigits
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -202,6 +207,45 @@ internal fun DrawScope.drawAutoDagLoupe(
             drawCircle(Color(0xFF00A66C), radius = 10.dp.toPx(), center = loupeCenter, style = Stroke(2.2.dp.toPx()))
         }
 
+        // Live corner angle arc inside the loupe when dragging a plot corner vertex
+        if (activeDragPlotId != null && activeDragVertexIdx >= 0) {
+            val dragPlot = state.plots.firstOrNull { it.id == activeDragPlotId }
+            if (dragPlot != null && activeDragVertexIdx in dragPlot.points.indices && dragPlot.points.size >= 3) {
+                val n = dragPlot.points.size
+                val prevPt = dragPlot.points[(activeDragVertexIdx - 1 + n) % n]
+                val curPt = dragPlot.points[activeDragVertexIdx]
+                val nextPt = dragPlot.points[(activeDragVertexIdx + 1) % n]
+                val cLp = toLoupe(curPt)
+                val pLp = toLoupe(prevPt)
+                val nLp = toLoupe(nextPt)
+                val a1 = atan2((pLp.y - cLp.y).toDouble(), (pLp.x - cLp.x).toDouble()) * 180.0 / PI
+                val a2 = atan2((nLp.y - cLp.y).toDouble(), (nLp.x - cLp.x).toDouble()) * 180.0 / PI
+                var sweep = ((a2 - a1 + 540.0) % 360.0) - 180.0
+                if (abs(sweep) in 2.0..179.0) {
+                    val arcR = 20.dp.toPx()
+                    val isNear90 = abs(abs(sweep) - 90.0) <= 3.0
+                    val arcColor = if (isNear90) Color(0xFF10B981) else Color(0xFFF59E0B)
+                    drawArc(
+                        color = arcColor.copy(alpha = 0.22f),
+                        startAngle = a1.toFloat(),
+                        sweepAngle = sweep.toFloat(),
+                        useCenter = true,
+                        topLeft = Offset(cLp.x - arcR, cLp.y - arcR),
+                        size = Size(arcR * 2f, arcR * 2f),
+                    )
+                    drawArc(
+                        color = arcColor,
+                        startAngle = a1.toFloat(),
+                        sweepAngle = sweep.toFloat(),
+                        useCenter = false,
+                        topLeft = Offset(cLp.x - arcR, cLp.y - arcR),
+                        size = Size(arcR * 2f, arcR * 2f),
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+            }
+        }
+
         // Precision crosshair lines
         val chCol = if (isSnapped) Color(0xFF00A66C) else Color(0xFFF50036)
         val gap = 4.dp.toPx()
@@ -237,11 +281,24 @@ internal fun DrawScope.drawAutoDagLoupe(
             if (dragPlot != null && activeDragVertexIdx in dragPlot.points.indices && dragPlot.points.size >= 3) {
                 val prevIdx = if (activeDragVertexIdx == 0) dragPlot.points.lastIndex else activeDragVertexIdx - 1
                 val nextIdx = (activeDragVertexIdx + 1) % dragPlot.points.size
+                val prevPt = dragPlot.points[prevIdx]
                 val curPt = dragPlot.points[activeDragVertexIdx]
-                val prevFt = hypot((curPt.x - dragPlot.points[prevIdx].x).toDouble(), (curPt.y - dragPlot.points[prevIdx].y).toDouble()) * fpp
-                val nextFt = hypot((curPt.x - dragPlot.points[nextIdx].x).toDouble(), (curPt.y - dragPlot.points[nextIdx].y).toDouble()) * fpp
+                val nextPt = dragPlot.points[nextIdx]
+                val v1x = (prevPt.x - curPt.x).toDouble()
+                val v1y = (prevPt.y - curPt.y).toDouble()
+                val v2x = (nextPt.x - curPt.x).toDouble()
+                val v2y = (nextPt.y - curPt.y).toDouble()
+                val len1 = hypot(v1x, v1y)
+                val len2 = hypot(v2x, v2y)
+                val angleDeg = if (len1 > 1e-3 && len2 > 1e-3) {
+                    val cosA = ((v1x * v2x + v1y * v2y) / (len1 * len2)).coerceIn(-1.0, 1.0)
+                    (acos(cosA) * 180.0 / PI).roundToInt()
+                } else null
+                val prevFt = len1 * fpp
+                val nextFt = len2 * fpp
                 val snapPrefix = if (snappedTarget != null) "স্ন্যাপ • " else ""
-                "${snapPrefix}আগের: ${AutoDagFormatter.formatLength(prevFt, ds.lengthUnit)} | পরের: ${AutoDagFormatter.formatLength(nextFt, ds.lengthUnit)}"
+                val anglePart = if (angleDeg != null) "কোণ ${toBengaliDigits(angleDeg)}° • " else ""
+                "$snapPrefix$anglePart${AutoDagFormatter.formatLength(prevFt, ds.lengthUnit)} | ${AutoDagFormatter.formatLength(nextFt, ds.lengthUnit)}"
             } else null
         }
         state.activeTool == AutoDagToolMode.MANUAL_DRAW && state.manualDrawPoints.isNotEmpty() -> {

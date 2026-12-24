@@ -76,6 +76,8 @@ internal fun AutoDagCanvas(
     ) -> Unit = { _, _, _, _, _, _, _ -> },
     onCompareSplitChange: (Float) -> Unit = {},
     onZoomPercentChange: (Int) -> Unit = {},
+    onSelectActiveVertex: (Int) -> Unit = {},
+    onCancelTileScan: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val bmp = state.filteredBitmap ?: state.sourceBitmap
@@ -114,6 +116,7 @@ internal fun AutoDagCanvas(
     val latestDragEnd by rememberUpdatedState(onDragVertexEnd)
     val latestOnRequestHdTile by rememberUpdatedState(onRequestHdTile)
     val latestOnZoomPercentChange by rememberUpdatedState(onZoomPercentChange)
+    val latestOnSelectActiveVertex by rememberUpdatedState(onSelectActiveVertex)
 
     LaunchedEffect(state.plots.size) {
         if (state.plots.size > prevPlotCount) {
@@ -310,6 +313,7 @@ internal fun AutoDagCanvas(
                         if (dragPlotId != null && dragVertexIdx >= 0) {
                             activeDragPlotId = dragPlotId
                             activeDragVertexIdx = dragVertexIdx
+                            latestOnSelectActiveVertex(dragVertexIdx)
                             latestDragStart()
                         } else if (supportsPrecisionHold) {
                             // Wait briefly: quick tap places instantly, drag pans, 180ms hold opens precision loupe
@@ -603,6 +607,8 @@ internal fun AutoDagCanvas(
                 progress = state.scanProgress,
                 completedTiles = state.scanCompletedTiles,
                 totalTiles = state.scanTotalTiles,
+                stageLabelBn = state.scanStageLabelBn,
+                onCancelScan = onCancelTileScan,
             )
         }
 

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -226,6 +227,7 @@ internal fun AutoDagReportSheet(
     onOpenPrintStudio: () -> Unit,
     onExportPdf: () -> Unit,
     onExportCsv: () -> Unit,
+    onExportFormat: (AutoDagExportFormat) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -357,6 +359,46 @@ internal fun AutoDagReportSheet(
                 Icon(Icons.Filled.TableChart, contentDescription = null, tint = SurveyNavy, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("CSV / এক্সেল রিপোর্ট শেয়ার", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = SurveyNavy)
+            }
+
+            Text(
+                text = "অতিরিক্ত ফরম্যাট এক্সপোর্ট (CAD / GIS / ছবি)",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = SurveyNavy,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AutoDagExportFormat.entries.forEach { fmt ->
+                    Surface(
+                        color = SoftCanvasTint,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SubtleBorder),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onExportFormat(fmt) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = null, tint = SurveyNavy, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = fmt.labelBn,
+                                color = SurveyNavy,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

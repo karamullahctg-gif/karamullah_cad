@@ -3,6 +3,7 @@ package com.example.ui.autodag
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -185,7 +186,12 @@ private fun TemplateTabContent(
     onUpdate: ((AutoDagPrintSettings) -> AutoDagPrintSettings) -> Unit,
 ) {
     Text("পৃষ্ঠার সাইজ ও দিকনির্দেশনা", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = SurveyNavy)
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         AutoDagPageSize.entries.forEach { size ->
             val selected = ps.pageSize == size
             Surface(
@@ -193,17 +199,42 @@ private fun TemplateTabContent(
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) MapBlue else SubtleBorder),
                 modifier = Modifier
-                    .weight(1f)
                     .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onUpdate { it.copy(pageSize = size) } },
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(size.shortLabelBn, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = if (selected) MapBlue else SurveyNavy, maxLines = 1)
                     Text(size.dimLabelBn, fontSize = 9.5.sp, color = MutedText, maxLines = 1)
+                }
+            }
+        }
+    }
+
+    Text("নকশা ঘোরানো (Rotation)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = SurveyNavy)
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(0 to "০°", 90 to "৯০°", 180 to "১৮০°", 270 to "২৭০°").forEach { (deg, lbl) ->
+            val selected = ((ps.mapRotationDeg % 360) + 360) % 360 == deg
+            Surface(
+                color = if (selected) MapGreenSoftBg else SoftCanvasTint,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) MapGreen else SubtleBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onUpdate { it.copy(mapRotationDeg = deg) } },
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+                    Text(
+                        text = lbl,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = if (selected) MapGreen else SurveyNavy,
+                    )
                 }
             }
         }

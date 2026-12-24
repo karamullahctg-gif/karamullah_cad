@@ -124,7 +124,7 @@ data class AutoDagDisplaySettings(
     val showPlotLabels: Boolean = true,
     val showCornerDots: Boolean = true,
     val showMagnifier: Boolean = true,
-    val enableMagneticSnap: Boolean = true,
+    val enableMagneticSnap: Boolean = false,
     val sealSmallGaps: Boolean = true,
     val lengthUnit: AutoDagLengthUnit = AutoDagLengthUnit.FEET_INCH,
     val areaUnit: AutoDagAreaUnit = AutoDagAreaUnit.DECIMAL,
@@ -159,6 +159,7 @@ data class AutoDagPrintSettings(
     val cropCenterYNorm: Float = 0.5f,
     val cropZoom: Float = 1.0f,
     val reportNote: String = "",
+    val mapRotationDeg: Int = 0, // 0, 90, 180, 270
     val activeTab: Int = 0, // 0 = Customize, 1 = Final PDF Preview
 )
 
@@ -315,6 +316,7 @@ data class AutoDagUiState(
     val displaySettings: AutoDagDisplaySettings = AutoDagDisplaySettings(),
     val plots: List<AutoDagPlot> = emptyList(),
     val selectedPlotId: String? = null,
+    val activeVertexIndex: Int = -1,
     val isAddVertexMode: Boolean = false,
     val isDeleteVertexMode: Boolean = false,
     val isSplitMode: Boolean = false,
@@ -358,6 +360,7 @@ data class AutoDagUiState(
     val scanCompletedTiles: Int = 0,
     val scanTotalTiles: Int = 0,
     val scanTileRectNorm: RectF? = null,
+    val scanStageLabelBn: String = "আলো ও কালি বিশ্লেষণ...",
     val showCompareSlider: Boolean = false,
     val compareSplitFraction: Float = 0.5f,
     val lastPdfExport: HybridPdfExportResult? = null,

@@ -458,6 +458,7 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 plots = it.plots.map { p -> if (p.id == plot.id) p.copy(points = updated) else p },
+                activeVertexIndex = -1,
                 statusMessage = "কোণার বিন্দু বাদ দেওয়া হয়েছে",
             )
         }
@@ -485,14 +486,27 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearSelectedPlot() = _uiState.update {
         it.copy(
-            selectedPlotId = null, isAddVertexMode = false, isDeleteVertexMode = false,
+            selectedPlotId = null, activeVertexIndex = -1, isAddVertexMode = false, isDeleteVertexMode = false,
             isSplitMode = false, splitFirstPoint = null, isManualDiagonalMode = false, manualDiagonalStartVertex = -1,
         )
     }
     fun selectPlot(plotId: String, focusCamera: Boolean = false) = _uiState.update {
         it.copy(
             selectedPlotId = plotId,
+            activeVertexIndex = if (it.selectedPlotId == plotId) it.activeVertexIndex else -1,
             focusPlotVersion = if (focusCamera) it.focusPlotVersion + 1 else it.focusPlotVersion,
+        )
+    }
+
+    fun setActiveVertexIndex(index: Int) = _uiState.update {
+        it.copy(activeVertexIndex = index)
+    }
+
+    fun toggleMagneticSnap() = _uiState.update {
+        val next = !it.displaySettings.enableMagneticSnap
+        it.copy(
+            displaySettings = it.displaySettings.copy(enableMagneticSnap = next),
+            statusMessage = if (next) "স্ন্যাপ চালু: কোণা ও আইলে স্বয়ংক্রিয়ভাবে লাগবে" else "স্ন্যাপ বন্ধ: এখন যেখানে ইচ্ছা পয়েন্ট দিতে পারবেন",
         )
     }
 
@@ -656,6 +670,18 @@ class AutoDagViewModel(application: Application) : AndroidViewModel(application)
     fun setShowSaveDialog(show: Boolean) = _uiState.update { it.copy(showSaveDialog = show) }
     fun setShowResetConfirm(show: Boolean) = _uiState.update { it.copy(showResetConfirm = show) }
     fun startOverlappingTileScan() = startOverlappingTileScanImpl()
+
+    fun cancelTileScan() {
+        cancelTileScanInternal()
+        _uiState.update {
+            it.copy(
+                isTileScanning = false,
+                scanProgress = 0f,
+                scanTileRectNorm = null,
+                statusMessage = "স্মার্ট টাইল স্ক্যান বাতিল করা হয়েছে",
+            )
+        }
+    }
 
     fun toggleCompareSlider() {
         _uiState.update {

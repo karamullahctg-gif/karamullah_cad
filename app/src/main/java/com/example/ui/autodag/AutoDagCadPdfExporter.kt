@@ -130,6 +130,11 @@ object AutoDagCadPdfExporter {
             AutoDagPageSize.A4_PORTRAIT -> PrintAttributes.MediaSize.ISO_A4
             AutoDagPageSize.A4_LANDSCAPE -> PrintAttributes.MediaSize.ISO_A4.asLandscape()
             AutoDagPageSize.LEGAL_PORTRAIT -> PrintAttributes.MediaSize.NA_LEGAL
+            AutoDagPageSize.LETTER_PORTRAIT -> PrintAttributes.MediaSize.NA_LETTER
+            AutoDagPageSize.A3_PORTRAIT -> PrintAttributes.MediaSize.ISO_A3
+            AutoDagPageSize.A3_LANDSCAPE -> PrintAttributes.MediaSize.ISO_A3.asLandscape()
+            AutoDagPageSize.A1_LANDSCAPE -> PrintAttributes.MediaSize.ISO_A1.asLandscape()
+            AutoDagPageSize.A0_LANDSCAPE -> PrintAttributes.MediaSize.ISO_A0.asLandscape()
         }
         val attrs = PrintAttributes.Builder().setMediaSize(mediaSize).build()
         val adapter = object : PrintDocumentAdapter() {
@@ -286,12 +291,20 @@ object AutoDagCadPdfExporter {
         val availW = (mapRight - mapLeft).coerceAtLeast(100f)
         val availH = (mapBottom - mapTop).coerceAtLeast(180f)
 
+        val rotDeg = ((ps.mapRotationDeg % 360) + 360) % 360
+        val swapAxes = rotDeg == 90 || rotDeg == 270
         val crop = computeCropRect(state, bmp.width, bmp.height)
-        val fitScale = min(availW / crop.width, availH / crop.height)
-        val drawW = crop.width * fitScale
-        val drawH = crop.height * fitScale
+        val effCropW = if (swapAxes) crop.height else crop.width
+        val effCropH = if (swapAxes) crop.width else crop.height
+        val fitScale = min(availW / effCropW, availH / effCropH)
+        val drawW = effCropW * fitScale
+        val drawH = effCropH * fitScale
         val ox = mapLeft + (availW - drawW) * 0.5f
         val oy = mapTop + (availH - drawH) * 0.5f
+        val boxCx = ox + drawW * 0.5f
+        val boxCy = oy + drawH * 0.5f
+        val cropCx = crop.left + crop.width * 0.5f
+        val cropCy = crop.top + crop.height * 0.5f
 
         canvas.drawRect(ox - 2f, oy - 2f, ox + drawW + 2f, oy + drawH + 2f, Paint().apply {
             color = borderLight; style = Paint.Style.STROKE; strokeWidth = 2.5f
@@ -305,7 +318,19 @@ object AutoDagCadPdfExporter {
             (crop.left + crop.width).toInt().coerceIn(1, bmp.width),
             (crop.top + crop.height).toInt().coerceIn(1, bmp.height),
         )
-        canvas.drawBitmap(bmp, srcRect, RectF(ox, oy, ox + drawW, oy + drawH), Paint(Paint.FILTER_BITMAP_FLAG))
+        canvas.save()
+        if (rotDeg != 0) {
+            canvas.rotate(rotDeg.toFloat(), boxCx, boxCy)
+        }
+        val unrotW = crop.width * fitScale
+        val unrotH = crop.height * fitScale
+        canvas.drawBitmap(
+            bmp,
+            srcRect,
+            RectF(boxCx - unrotW * 0.5f, boxCy - unrotH * 0.5f, boxCx + unrotW * 0.5f, boxCy + unrotH * 0.5f),
+            Paint(Paint.FILTER_BITMAP_FLAG),
+        )
+        canvas.restore()
 
         if (ps.showScaleGrid) {
             val gridP = Paint().apply { color = Color.argb(45, Color.red(accent), Color.green(accent), Color.blue(accent)); strokeWidth = 1f }
@@ -333,14 +358,26 @@ object AutoDagCadPdfExporter {
 
         val lengthUnit = state.displaySettings.lengthUnit
         val areaUnit = state.displaySettings.areaUnit
-        val mapX: (Float) -> Float = { ix -> ox + (ix - crop.left) * fitScale }
-        val mapY: (Float) -> Float = { iy -> oy + (iy - crop.top) * fitScale }
+        val mapPt: (Float, Float) -> Pair<Float, Float> = { ix, iy ->
+            val dx = (ix - cropCx) * fitScale
+            val dy = (iy - cropCy) * fitScale
+            when (rotDeg) {
+                90 -> (boxCx - dy) to (boxCy + dx)
+                180 -> (boxCx - dx) to (boxCy - dy)
+                270 -> (boxCx + dy) to (boxCy - dx)
+                else -> (boxCx + dx) to (boxCy + dy)
+            }
+        }
 
         state.plots.forEach { plot ->
             if (plot.points.size < 3) return@forEach
             val path = Path().apply {
-                moveTo(mapX(plot.points[0].x), mapY(plot.points[0].y))
-                for (i in 1 until plot.points.size) lineTo(mapX(plot.points[i].x), mapY(plot.points[i].y))
+                val (p0x, p0y) = mapPt(plot.points[0].x, plot.points[0].y)
+                moveTo(p0x, p0y)
+                for (i in 1 until plot.points.size) {
+                    val (px, py) = mapPt(plot.points[i].x, plot.points[i].y)
+                    lineTo(px, py)
+                }
                 close()
             }
             val alphaInt = ((ps.fillAlphaPercent / 100f) * 255f).toInt().coerceIn(0, 180)
@@ -355,7 +392,7 @@ object AutoDagCadPdfExporter {
                 diagPaint.color = accent
                 plot.triangulationIndices().forEach { (i1, i2) ->
                     val a = plot.points[i1]; val b = plot.points[i2]
-                    val ax = mapX(a.x); val ay = mapY(a.y); val bx = mapX(b.x); val by = mapY(b.y)
+                    val (ax, ay) = mapPt(a.x, a.y); val (bx, by) = mapPt(b.x, b.y)
                     canvas.drawLine(ax, ay, bx, by, diagPaint)
                     val ft = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) * fpp
                     drawStyledText(canvas, AutoDagFormatter.formatLength(ft, lengthUnit), (ax + bx) * 0.5f, (ay + by) * 0.5f, 17f * textFactor, accent, ps.showHaloOutline, labelPaint, haloPaint)
@@ -364,11 +401,10 @@ object AutoDagCadPdfExporter {
 
             if (ps.showEdgeLengths) {
                 val c = plot.centroid()
-                val scx = mapX(c.x)
-                val scy = mapY(c.y)
+                val (scx, scy) = mapPt(c.x, c.y)
                 plot.edgeLengthsFeet(fpp).forEachIndexed { idx, ft ->
                     val a = plot.points[idx]; val b = plot.points[(idx + 1) % plot.points.size]
-                    val ax = mapX(a.x); val ay = mapY(a.y); val bx = mapX(b.x); val by = mapY(b.y)
+                    val (ax, ay) = mapPt(a.x, a.y); val (bx, by) = mapPt(b.x, b.y)
                     val len = hypot(bx - ax, by - ay)
                     if (len < 42f) return@forEachIndexed
                     val mx = (ax + bx) * 0.5f
@@ -386,14 +422,14 @@ object AutoDagCadPdfExporter {
 
             if (ps.showPlotLabels) {
                 val c = plot.centroid()
-                val cx = mapX(c.x); val cy = mapY(c.y)
+                val (cx, cy) = mapPt(c.x, c.y)
                 drawStyledText(canvas, plot.label, cx, cy - 6f * textFactor, 23f * textFactor, plot.colorArgb, ps.showHaloOutline, labelPaint, haloPaint)
                 drawStyledText(canvas, AutoDagFormatter.formatArea(plot.areaSqFeet(fpp), areaUnit), cx, cy + 22f * textFactor, 21f * textFactor, primary, ps.showHaloOutline, labelPaint, haloPaint)
             }
 
             if (ps.showCornerDots) {
                 plot.points.forEach { pt ->
-                    val sx = mapX(pt.x); val sy = mapY(pt.y)
+                    val (sx, sy) = mapPt(pt.x, pt.y)
                     canvas.drawCircle(sx, sy, 6f * lineFactor, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = plot.colorArgb })
                     canvas.drawCircle(sx, sy, 3.2f * lineFactor, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
                 }

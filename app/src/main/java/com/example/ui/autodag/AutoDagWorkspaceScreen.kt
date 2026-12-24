@@ -144,6 +144,7 @@ fun AutoDagScreen(
                     onSave = { vm.setShowSaveDialog(true) },
                     onOpenGuide = { vm.setShowGuideSheet(true) },
                     onReset = { vm.setShowResetConfirm(true) },
+                    onToggleSnap = vm::toggleMagneticSnap,
                 )
 
                 Box(
@@ -187,6 +188,8 @@ fun AutoDagScreen(
                             onRequestHdTile = vm::requestHdTile,
                             onCompareSplitChange = vm::setCompareSplitFraction,
                             onZoomPercentChange = { zoomPercent = it },
+                            onSelectActiveVertex = vm::setActiveVertexIndex,
+                            onCancelTileScan = vm::cancelTileScan,
                         )
 
                         // Contextual guidance banners floating cleanly below the header strip
@@ -426,6 +429,52 @@ fun AutoDagScreen(
                                         .padding(start = 10.dp, bottom = 6.dp),
                                 )
                             }
+                            val selForDelete = state.selectedPlot
+                            val canQuickDeleteCorner = selForDelete != null &&
+                                state.activeVertexIndex in selForDelete.points.indices &&
+                                selForDelete.points.size > 3 &&
+                                !state.isTileScanning
+                            AnimatedVisibility(
+                                visible = canQuickDeleteCorner,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .padding(end = 10.dp, bottom = 6.dp),
+                            ) {
+                                Surface(
+                                    color = Color(0xFFDC2626),
+                                    shape = RoundedCornerShape(50),
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            selForDelete?.let { p ->
+                                                vm.deleteVertexAt(p.id, state.activeVertexIndex)
+                                            }
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "নির্বাচিত কোণা মুছুন",
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "কোণা মুছুন",
+                                            color = PureWhite,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                }
+                            }
                             if (state.activeTool == AutoDagToolMode.MANUAL_DRAW) {
                                 AutoDagManualDrawBar(
                                     pointCount = state.manualDrawPoints.size,
@@ -555,6 +604,7 @@ fun AutoDagScreen(
             onOpenPrintStudio = { vm.setShowReportSheet(false); vm.setShowPrintStudio(true) },
             onExportPdf = vm::triggerExportPdf,
             onExportCsv = vm::triggerExportCsv,
+            onExportFormat = { fmt -> vm.setShowReportSheet(false); vm.triggerExportFormat(fmt) },
             onDismiss = { vm.setShowReportSheet(false) },
         )
     }

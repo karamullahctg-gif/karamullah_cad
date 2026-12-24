@@ -1,6 +1,5 @@
 package com.example.ui.autodag
 
-import com.example.ui.common.AutoDagTileScanEngine
 import android.graphics.Bitmap
 import com.example.model.PointFData
 import java.lang.ref.WeakReference
@@ -131,11 +130,11 @@ object AutoDagFloodFillEngine {
     }
 
     /**
-     * Installs an overlapping smart-tiled border mask computed by [AutoDagTileScanEngine]
-     * so subsequent plot taps are instant and use higher-resolution adaptive borders.
+     * Installs an overlapping smart-tiled border mask computed by [AutoDagAdaptiveTileScanner]
+     * so subsequent plot taps are instant and use higher-resolution Sauvola adaptive borders.
      */
     internal fun installTiledScanResult(
-        result: AutoDagTileScanEngine.TiledScanResult,
+        result: AutoDagAdaptiveTileScanner.TiledScanResult,
         sealGaps: Boolean,
     ) {
         val bmp = result.bitmap
