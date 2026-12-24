@@ -527,8 +527,9 @@ private fun DrawScope.drawDigitizedContent(
         return
     }
 
-    if (state.display.showRawScan) {
-        val rawAlpha = state.display.rawScanOpacity.coerceIn(0.1f, 1f)
+    val showFallbackRaw = !state.display.showRawScan && state.plots.isEmpty()
+    if (state.display.showRawScan || showFallbackRaw) {
+        val rawAlpha = if (showFallbackRaw) 1f else state.display.rawScanOpacity.coerceIn(0.1f, 1f)
         val activeTile = state.hdTile?.takeIf { !it.bitmap.isRecycled }
         if (activeTile != null && rawAlpha < 0.99f) {
             val tl = activeTile.baseLeft * scale + offsetX

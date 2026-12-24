@@ -563,7 +563,8 @@ fun MapDigitizeScreen(
                 }
 
                 // Status / error toast pill
-                val toastText = state.errorMessage ?: state.statusMessage
+                val debugPillVisible = state.showDebugMask && state.debugMask != null && !state.isScanning
+                val toastText = state.errorMessage ?: if (debugPillVisible) null else state.statusMessage
                 if (toastText != null && !state.isScanning) {
                     Surface(
                         color = if (state.errorMessage != null) MapRed else SurveyNavy.copy(alpha = 0.94f),
@@ -584,28 +585,51 @@ fun MapDigitizeScreen(
                     }
                 }
 
-                if (state.showDebugMask && state.debugMask != null && !state.isScanning) {
+                val activeDebug = state.debugMask
+                if (debugPillVisible && activeDebug != null) {
+                    val topOffset = if (state.errorMessage != null) 54.dp else 10.dp
                     Surface(
-                        color = SurveyNavy.copy(alpha = 0.90f),
-                        shape = RoundedCornerShape(50),
+                        color = SurveyNavy.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(16.dp),
                         shadowElevation = 4.dp,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 10.dp),
+                            .padding(top = topOffset, start = 12.dp, end = 12.dp),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF00C853)))
-                                Text("আইল", color = PureWhite, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF00C853)))
+                                    Text(
+                                        "আইল: ${toBengaliDigits(activeDebug.wallPixelCount)}",
+                                        color = PureWhite,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFF1744)))
+                                    Text(
+                                        "নীল: ${toBengaliDigits(activeDebug.bluePixelCount)}",
+                                        color = PureWhite,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFF1744)))
-                                Text("নীল কালি", color = PureWhite, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                            }
+                            Text(
+                                text = "কাগজ B-RG: ${toBengaliDigits(activeDebug.paperChromaMedian)} | কালি p95: ${toBengaliDigits(activeDebug.inkChromaP95)} | সর্বোচ্চ: ${toBengaliDigits(activeDebug.inkChromaMax)}",
+                                color = PureWhite.copy(alpha = 0.85f),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
                         }
                     }
                 }

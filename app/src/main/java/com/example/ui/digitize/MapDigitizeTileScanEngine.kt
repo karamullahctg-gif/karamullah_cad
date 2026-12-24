@@ -179,6 +179,11 @@ internal object MapDigitizeTileScanEngine {
         val blueInkMask = BooleanArray(ww * wh)
         var wallPixelCount = 0
         var bluePixelCount = 0
+        val paperChromaHist = IntArray(511)
+        val inkChromaHist = IntArray(511)
+        var paperCount = 0L
+        var inkCount = 0L
+        var inkChromaMax = -256
         val safeThresh = (threshold + options.sensitivityBoost).coerceIn(40, 235)
 
         val (cols, rows) = computeGridSize(ww, wh)
@@ -344,10 +349,23 @@ internal object MapDigitizeTileScanEngine {
                             }
 
                             val localIdx = lumRow + tx
+                            val chroma = blueChroma[localIdx]
+                            val pLum = pureLum[localIdx].toFloat()
+                            val pBg = paperBgArr[localIdx]
+                            if (options.maxDimOverride == null) {
+                                val bin = (chroma + 255).coerceIn(0, 510)
+                                if (pLum >= pBg - 8f) {
+                                    paperChromaHist[bin]++
+                                    paperCount++
+                                } else if (pLum < pBg - 20f) {
+                                    inkChromaHist[bin]++
+                                    inkCount++
+                                    if (chroma > inkChromaMax) inkChromaMax = chroma
+                                }
+                            }
                             // Exclude blue-ink plot numbers BEFORE thresholding into rawBorder:
                             // chroma > 8 catches anti-aliased digit edges touching black walls without catching neutral/black walls.
-                            val isBlueInk = blueChroma[localIdx] > 8 &&
-                                pureLum[localIdx].toFloat() < (paperBgArr[localIdx] - 20f)
+                            val isBlueInk = chroma > 8 && pLum < (pBg - 20f)
                             if (isBlueInk) {
                                 blueInkMask[dstRow + tx] = true
                                 rawBorder[dstRow + tx] = false
@@ -399,6 +417,9 @@ internal object MapDigitizeTileScanEngine {
                 }
                 val bmp = Bitmap.createBitmap(ww, wh, Bitmap.Config.ARGB_8888)
                 bmp.setPixels(pxOut, 0, ww, 0, 0, ww, wh)
+                val paperChromaMedian = histogramPercentile(paperChromaHist, paperCount, 0.50)
+                val inkChromaP95 = histogramPercentile(inkChromaHist, inkCount, 0.95)
+                val safeInkMax = if (inkCount > 0L) inkChromaMax else 0
                 DigitizeDebugMask(
                     bitmap = bmp,
                     baseLeft = decoded.baseOffsetX,
@@ -407,6 +428,9 @@ internal object MapDigitizeTileScanEngine {
                     baseBottom = decoded.baseOffsetY + decoded.baseCropH,
                     wallPixelCount = wallPixelCount,
                     bluePixelCount = bluePixelCount,
+                    paperChromaMedian = paperChromaMedian,
+                    inkChromaP95 = inkChromaP95,
+                    inkChromaMax = safeInkMax,
                 )
             }.getOrNull()
         } else null
@@ -460,5 +484,16 @@ internal object MapDigitizeTileScanEngine {
         if (d2A - c >= minDiff && d2B - c >= minDiff && d2Along <= c + minDiff * 0.85f) return true
 
         return false
+    }
+
+    private fun histogramPercentile(hist: IntArray, total: Long, fraction: Double): Int {
+        if (total <= 0L) return 0
+        val target = (total * fraction).toLong().coerceAtLeast(1L)
+        var acc = 0L
+        for (i in hist.indices) {
+            acc += hist[i]
+            if (acc >= target) return i - 255
+        }
+        return 0
     }
 }
