@@ -126,6 +126,44 @@ internal fun DigitizeScaleSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            val previewRf = customRfText.toIntOrNull()?.takeIf { it > 0 } ?: state.rfDenominator
+            val previewDpi = dpiText.toIntOrNull() ?: 0
+            val previewPxPerFt = DigitizeScalePreset.computePxPerFoot(
+                rfDenominator = previewRf,
+                pdfPageWidthPt = state.pdfPageWidthPt,
+                renderedWidthPx = state.sourceBitmap?.width ?: 0,
+                scanDpi = previewDpi,
+            )
+            val previewPxStr = toBengaliDigits(String.format(java.util.Locale.US, "%.2f", previewPxPerFt))
+            Surface(
+                color = Color(0xFFF0F9FF),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, Color(0xFFBAE6FD)),
+                modifier = Modifier.fillMaxWidth().testTag("digitize_scale_preview_box"),
+            ) {
+                Text(
+                    text = "আনুমানিক প্রিভিউ: ১ ফুট ≈ $previewPxStr px (স্কেল ১ : ${toBengaliDigits(previewRf)})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SurveyNavy,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+            if (!state.isPdfFile && previewDpi < 30) {
+                Surface(
+                    color = Color(0xFFFFFBEB),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                    modifier = Modifier.fillMaxWidth().testTag("digitize_scale_dpi_warning"),
+                ) {
+                    Text(
+                        text = "সতর্কতা: ছবিতে DPI তথ্য নেই। সঠিক মাপ পেতে DPI লিখুন অথবা \"স্কেল-দাগ মাপুন\" দিয়ে ২-পয়েন্ট ক্যালিব্রেট করুন।",
+                        fontSize = 11.5.sp,
+                        color = Color(0xFF92400E),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -341,6 +379,8 @@ internal fun DigitizePlotDetailSheet(
             }
 
             MetricRow("ক্ষেত্রফল (শতক)", "${MapDigitizeFormatter.formatDecimal(plot.areaDecimal(fpp))} শতক")
+            MetricRow("কাঠা", "${MapDigitizeFormatter.formatKatha(plot.areaKatha(fpp))} কাঠা")
+            MetricRow("বিঘা", "${MapDigitizeFormatter.formatBigha(plot.areaBigha(fpp))} বিঘা")
             MetricRow("একর", MapDigitizeFormatter.formatAcre(plot.areaAcre(fpp)))
             MetricRow("বর্গফুট", MapDigitizeFormatter.formatSqFt(plot.areaSqFeet(fpp)))
             MetricRow("পরিসীমা", "${MapDigitizeFormatter.formatFeet(plot.perimeterFeet(fpp))} ফুট")
@@ -371,6 +411,25 @@ internal fun DigitizePlotDetailSheet(
                     modifier = Modifier.height(52.dp),
                 ) {
                     Text("সেভ", fontWeight = FontWeight.Bold)
+                }
+            }
+            val dupOwners = remember(numberInput, state.plots, plot.id) {
+                MapDigitizeStandardsHelper.findDuplicatePlotNumberOwners(state.plots, plot.id, numberInput)
+            }
+            if (dupOwners.isNotEmpty()) {
+                Surface(
+                    color = Color(0xFFFFFBEB),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                    modifier = Modifier.fillMaxWidth().testTag("digitize_duplicate_plot_warning"),
+                ) {
+                    Text(
+                        text = "সতর্কতা: '${numberInput.trim()}' দাগ নম্বরটি আগেই অন্য ${toBengaliDigits(dupOwners.size)}টি প্লটে ব্যবহার হয়েছে।",
+                        fontSize = 11.5.sp,
+                        color = Color(0xFF92400E),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
                 }
             }
 
@@ -492,6 +551,25 @@ internal fun DigitizeReviewDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                val reviewDupOwners = remember(input, allPlots, current.id) {
+                    MapDigitizeStandardsHelper.findDuplicatePlotNumberOwners(allPlots, current.id, input)
+                }
+                if (reviewDupOwners.isNotEmpty()) {
+                    Surface(
+                        color = Color(0xFFFFFBEB),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                        modifier = Modifier.fillMaxWidth().testTag("digitize_review_duplicate_warning"),
+                    ) {
+                        Text(
+                            text = "সতর্কতা: '${input.trim()}' দাগ নম্বরটি আগেই অন্য ${toBengaliDigits(reviewDupOwners.size)}টি প্লটে আছে।",
+                            fontSize = 11.5.sp,
+                            color = Color(0xFF92400E),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

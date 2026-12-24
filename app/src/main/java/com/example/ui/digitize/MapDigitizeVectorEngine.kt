@@ -6,8 +6,6 @@ import com.example.model.PointFData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -44,15 +42,7 @@ internal object MapDigitizeVectorEngine {
         val debugMask: DigitizeDebugMask? = null,
     )
 
-    private data class TempPlotCandidate(
-        val points: List<PointFData>,
-        val centroidX: Float,
-        val centroidY: Float,
-        val areaSqSourcePx: Double,
-        val needsReview: Boolean,
-        val reasonBn: String,
-        val suspectedLeak: Boolean,
-    )
+    private typealias TempPlotCandidate = MapDigitizeContourHelper.TempPlotCandidate
 
     suspend fun digitizeWholeSheet(
         bitmap: Bitmap,
@@ -107,8 +97,16 @@ internal object MapDigitizeVectorEngine {
             )
         )
         MapDigitizeTopologyHelper.removeZeroNeighborDots(tileResult.rawBorder, tileResult.ww, tileResult.wh)
+        val blueHealed = MapDigitizeScanBoostHelper.healBlueCrossingGaps(
+            border = tileResult.rawBorder,
+            blueInkMask = tileResult.blueInkMask,
+            w = tileResult.ww,
+            h = tileResult.wh,
+            maxGapPx = bridgeGapPx,
+        )
+        yield()
         val bridged = MapDigitizeTopologyHelper.bridgeLineEndpoints(
-            mask = tileResult.rawBorder,
+            mask = blueHealed,
             w = tileResult.ww,
             h = tileResult.wh,
             maxGapPx = bridgeGapPx,
@@ -156,13 +154,17 @@ internal object MapDigitizeVectorEngine {
 
         val suspects = pass1Candidates
             .mapIndexedNotNull { idx, c ->
-                val isMega = c.areaSqSourcePx > max(medianAreaSrc * 7.5, cropAreaSrc * 0.032) ||
-                    (c.areaSqSourcePx > cropAreaSrc * 0.014 && c.points.size >= 18) ||
-                    c.suspectedLeak
-                if (isMega) idx to c else null
+                val isSuspect = c.suspectedLeak ||
+                    MapDigitizeScanBoostHelper.isSuspectedLeakPolygon(
+                        areaSqSrc = c.areaSqSourcePx,
+                        medianAreaSrc = medianAreaSrc,
+                        cropAreaSrc = cropAreaSrc,
+                        points = c.points,
+                    )
+                if (isSuspect) idx to c else null
             }
             .sortedByDescending { it.second.areaSqSourcePx }
-            .take(6)
+            .take(8)
 
         val replacedIndices = HashSet<Int>()
         var recoveredBlobs = 0
@@ -187,7 +189,7 @@ internal object MapDigitizeVectorEngine {
                             progress = (baseFrac + subFrac * sliceSpan).coerceIn(0.76f, 0.91f),
                             completedTiles = tileResult.tileCount,
                             totalTiles = tileResult.tileCount,
-                            tileRectNorm = subTileRect ?: computeNormRect(parent.points, bitmap.width, bitmap.height),
+                            tileRectNorm = subTileRect ?: MapDigitizeContourHelper.computeNormRect(parent.points, bitmap.width, bitmap.height),
                             foundPlotCount = finalCandidates.size + pass1Candidates.size - replacedIndices.size,
                         )
                     )
@@ -223,7 +225,7 @@ internal object MapDigitizeVectorEngine {
         } else {
             tileResult.avgScaleToSource
         }
-        val prunedCandidates = pruneTinyIsolatedMarginShards(
+        val prunedCandidates = MapDigitizeContourHelper.pruneTinyIsolatedMarginShards(
             candidates = boxPruned,
             cropAreaSrc = cropAreaSrc,
             neighborGapPx = (24f * refScaleEarly).coerceIn(14f, 44f),
@@ -327,61 +329,76 @@ internal object MapDigitizeVectorEngine {
         )
         if (subRoi.width() < 0.02f || subRoi.height() < 0.02f) return emptyList()
 
-        val subScan = MapDigitizeTileScanEngine.scanSheet(
-            bitmap = bitmap,
-            threshold = baseThreshold,
-            options = MapDigitizeTileScanEngine.ScanOptions(
-                roiRectNorm = subRoi,
-                sourceRef = sourceRef,
-                maxDimOverride = 1500,
-                sensitivityBoost = 22,
-                aggressiveRidge = true,
-                safeMarginFraction = 0.015f,
-                visualPauseMs = 0L,
-            ),
-        ) { p -> onSubProgress(p.progress * 0.85f, p.tileRectNorm) } ?: return emptyList()
-
-        MapDigitizeTopologyHelper.removeZeroNeighborDots(subScan.rawBorder, subScan.ww, subScan.wh)
-        val bridged = MapDigitizeTopologyHelper.bridgeLineEndpoints(
-            mask = subScan.rawBorder,
-            w = subScan.ww,
-            h = subScan.wh,
-            maxGapPx = (baseBridgeGap + 2).coerceAtMost(8),
+        // 2-step adaptive recovery: first moderate boost, then stronger boost if faint dividers remained merged
+        val attempts = arrayOf(
+            Triple(22, (baseBridgeGap + 2).coerceAtMost(8), 1),
+            Triple(32, (baseBridgeGap + 3).coerceAtMost(9), 2),
         )
-        val closed = MapDigitizeTopologyHelper.closeBorderMask(
-            src = bridged,
-            w = subScan.ww,
-            h = subScan.wh,
-            passes = 1,
-        )
-        MapDigitizeTopologyHelper.removeIsolatedSpecks(closed, subScan.ww, subScan.wh)
+        attempts.forEachIndexed { attemptIdx, (boost, gapPx, closePasses) ->
+            val sliceStart = attemptIdx * 0.5f
+            val subScan = MapDigitizeTileScanEngine.scanSheet(
+                bitmap = bitmap,
+                threshold = baseThreshold,
+                options = MapDigitizeTileScanEngine.ScanOptions(
+                    roiRectNorm = subRoi,
+                    sourceRef = sourceRef,
+                    maxDimOverride = 1500,
+                    sensitivityBoost = boost,
+                    aggressiveRidge = true,
+                    safeMarginFraction = 0.015f,
+                    visualPauseMs = 0L,
+                ),
+            ) { p -> onSubProgress(sliceStart + p.progress * 0.40f, p.tileRectNorm) } ?: return@forEachIndexed
 
-        val rawSub = extractCandidates(
-            scan = subScan,
-            activeBorder = closed,
-            closePasses = 1,
-            simplifyStrength = simplifyStrength,
-            isFocusedPass = true,
-            referenceSheetAreaSrc = referenceSheetAreaSrc,
-            rejectedTextBoxes = rejectedTextBoxes,
-            onProgress = { f, _ -> onSubProgress(0.85f + f * 0.15f, null) },
-        )
+            MapDigitizeTopologyHelper.removeZeroNeighborDots(subScan.rawBorder, subScan.ww, subScan.wh)
+            val blueHealed = MapDigitizeScanBoostHelper.healBlueCrossingGaps(
+                border = subScan.rawBorder,
+                blueInkMask = subScan.blueInkMask,
+                w = subScan.ww,
+                h = subScan.wh,
+                maxGapPx = gapPx,
+            )
+            val bridged = MapDigitizeTopologyHelper.bridgeLineEndpoints(
+                mask = blueHealed,
+                w = subScan.ww,
+                h = subScan.wh,
+                maxGapPx = gapPx,
+            )
+            val closed = MapDigitizeTopologyHelper.closeBorderMask(
+                src = bridged,
+                w = subScan.ww,
+                h = subScan.wh,
+                passes = closePasses,
+            )
+            MapDigitizeTopologyHelper.removeIsolatedSpecks(closed, subScan.ww, subScan.wh)
 
-        val inside = rawSub.filter { child ->
-            child.areaSqSourcePx < parent.areaSqSourcePx * 0.90 &&
-                pointInPolygon(PointFData(child.centroidX, child.centroidY), parent.points)
+            val rawSub = extractCandidates(
+                scan = subScan,
+                activeBorder = closed,
+                closePasses = closePasses,
+                simplifyStrength = simplifyStrength,
+                isFocusedPass = true,
+                referenceSheetAreaSrc = referenceSheetAreaSrc,
+                rejectedTextBoxes = rejectedTextBoxes,
+                onProgress = { f, _ -> onSubProgress(sliceStart + 0.40f + f * 0.10f, null) },
+            )
+
+            val inside = rawSub.filter { child ->
+                child.areaSqSourcePx < parent.areaSqSourcePx * 0.90 &&
+                    MapDigitizeContourHelper.pointInPolygon(PointFData(child.centroidX, child.centroidY), parent.points)
+            }
+            // Anti-shatter guard: reject splitting a real big field/pond into dozens of tiny text-stroke bubbles!
+            if (inside.size in 2..140) {
+                val sortedSubAreas = inside.map { it.areaSqSourcePx }.sorted()
+                val medianSubArea = sortedSubAreas[sortedSubAreas.size / 2]
+                val minReasonableMedian = max(120.0, parent.areaSqSourcePx * 0.008)
+                val coveredArea = inside.sumOf { it.areaSqSourcePx }
+                if (medianSubArea >= minReasonableMedian && coveredArea >= parent.areaSqSourcePx * 0.25) {
+                    return inside
+                }
+            }
         }
-        // Anti-shatter guard: reject splitting a real big field/pond into dozens of tiny text-stroke bubbles!
-        if (inside.size !in 2..140) return emptyList()
-        val sortedSubAreas = inside.map { it.areaSqSourcePx }.sorted()
-        val medianSubArea = sortedSubAreas[sortedSubAreas.size / 2]
-        val minReasonableMedian = max(120.0, parent.areaSqSourcePx * 0.008)
-        val coveredArea = inside.sumOf { it.areaSqSourcePx }
-        return if (medianSubArea >= minReasonableMedian && coveredArea >= parent.areaSqSourcePx * 0.25) {
-            inside
-        } else {
-            emptyList()
-        }
+        return emptyList()
     }
 
     private suspend fun extractCandidates(
@@ -411,7 +428,7 @@ internal object MapDigitizeVectorEngine {
 
         val labels = IntArray(totalPixels)
         val queue = IntArray(totalPixels)
-        markBorderBackground(activeBorder, labels, queue, ww, wh)
+        MapDigitizeContourHelper.markBorderBackground(activeBorder, labels, queue, ww, wh)
 
         val candidates = ArrayList<TempPlotCandidate>(256)
         var currentLabel = 0
@@ -492,7 +509,7 @@ internal object MapDigitizeVectorEngine {
                 }
 
                 val tight = MapDigitizeTopologyHelper.closePlotRegion(labels, currentLabel, ww, wh, minX, minY, maxX, maxY)
-                val contour = traceOuterContour(labels, currentLabel, ww, wh, tight[0], tight[1], tight[2], tight[3])
+                val contour = MapDigitizeContourHelper.traceOuterContour(labels, currentLabel, ww, wh, tight[0], tight[1], tight[2], tight[3])
                 if (contour.size < 5) continue
 
                 val epsScale = when (simplifyStrength.coerceIn(0, 2)) {
@@ -506,12 +523,12 @@ internal object MapDigitizeVectorEngine {
                     2 -> if (contour.size > 480) 36 else 24
                     else -> if (contour.size > 480) 64 else 42
                 }
-                val simplifiedRaw = douglasPeuckerClosed(contour, eps, maxVerts)
+                val simplifiedRaw = MapDigitizeContourHelper.douglasPeuckerClosed(contour, eps, maxVerts)
                 val simplified = MapDigitizeTopologyHelper.cleanPolygonVertices(simplifiedRaw, eps)
                 if (simplified.size < 3) continue
 
                 val snapped = if (closePasses > 0) {
-                    simplified.map { snapToRawBorder(scan.rawBorder, ww, wh, it, radius = closePasses + 1) }
+                    simplified.map { MapDigitizeContourHelper.snapToRawBorder(scan.rawBorder, ww, wh, it, radius = closePasses + 1) }
                 } else {
                     simplified
                 }
@@ -592,284 +609,5 @@ internal object MapDigitizeVectorEngine {
                 scaled
             }
         }.getOrNull()
-    }
-
-    /**
-     * Drops tiny isolated floating text/symbol shards far away from the connected Mouza parcel fabric
-     * while preserving every real parcel (including small parcels attached to neighboring plots).
-     */
-    private fun pruneTinyIsolatedMarginShards(
-        candidates: List<TempPlotCandidate>,
-        cropAreaSrc: Double,
-        neighborGapPx: Float,
-    ): List<TempPlotCandidate> {
-        if (candidates.size < 12) return candidates
-        val sortedAreas = candidates.map { it.areaSqSourcePx }.sorted()
-        val medianArea = sortedAreas[sortedAreas.size / 2]
-        val maxShardArea = max(medianArea * 0.55, cropAreaSrc * 0.00055)
-
-        val bounds = Array(candidates.size) { idx ->
-            val pts = candidates[idx].points
-            var minX = Float.MAX_VALUE
-            var minY = Float.MAX_VALUE
-            var maxX = -Float.MAX_VALUE
-            var maxY = -Float.MAX_VALUE
-            for (p in pts) {
-                if (p.x < minX) minX = p.x
-                if (p.y < minY) minY = p.y
-                if (p.x > maxX) maxX = p.x
-                if (p.y > maxY) maxY = p.y
-            }
-            RectF(minX, minY, maxX, maxY)
-        }
-
-        val kept = ArrayList<TempPlotCandidate>(candidates.size)
-        for (i in candidates.indices) {
-            val c = candidates[i]
-            if (c.areaSqSourcePx >= maxShardArea) {
-                kept.add(c)
-                continue
-            }
-            val bi = bounds[i]
-            val l = bi.left - neighborGapPx
-            val t = bi.top - neighborGapPx
-            val r = bi.right + neighborGapPx
-            val b = bi.bottom + neighborGapPx
-            var hasNeighbor = false
-            for (j in candidates.indices) {
-                if (i == j) continue
-                val bj = bounds[j]
-                if (bj.right >= l && bj.left <= r && bj.bottom >= t && bj.top <= b) {
-                    hasNeighbor = true
-                    break
-                }
-            }
-            if (hasNeighbor) kept.add(c)
-        }
-        return kept
-    }
-
-    private fun computeNormRect(pts: List<PointFData>, w: Int, h: Int): RectF? {
-        if (pts.isEmpty() || w <= 0 || h <= 0) return null
-        var minX = Float.MAX_VALUE
-        var minY = Float.MAX_VALUE
-        var maxX = -Float.MAX_VALUE
-        var maxY = -Float.MAX_VALUE
-        for (p in pts) {
-            if (p.x < minX) minX = p.x
-            if (p.y < minY) minY = p.y
-            if (p.x > maxX) maxX = p.x
-            if (p.y > maxY) maxY = p.y
-        }
-        return RectF(
-            (minX / w).coerceIn(0f, 1f),
-            (minY / h).coerceIn(0f, 1f),
-            (maxX / w).coerceIn(0f, 1f),
-            (maxY / h).coerceIn(0f, 1f),
-        )
-    }
-
-    private fun pointInPolygon(pt: PointFData, poly: List<PointFData>): Boolean {
-        if (poly.size < 3) return false
-        var inside = false
-        var j = poly.lastIndex
-        for (i in poly.indices) {
-            val pi = poly[i]
-            val pj = poly[j]
-            val intersects = ((pi.y > pt.y) != (pj.y > pt.y)) &&
-                (pt.x < (pj.x - pi.x) * (pt.y - pi.y) / ((pj.y - pi.y).takeIf { abs(it) > 1e-6f } ?: 1e-6f) + pi.x)
-            if (intersects) inside = !inside
-            j = i
-        }
-        return inside
-    }
-
-    private fun markBorderBackground(
-        border: BooleanArray,
-        labels: IntArray,
-        queue: IntArray,
-        ww: Int,
-        wh: Int,
-    ) {
-        var head = 0
-        var tail = 0
-        fun seed(x: Int, y: Int) {
-            val idx = y * ww + x
-            if (!border[idx] && labels[idx] == 0) {
-                labels[idx] = -1
-                queue[tail++] = idx
-            }
-        }
-        for (x in 0 until ww) {
-            seed(x, 0)
-            seed(x, wh - 1)
-        }
-        for (y in 0 until wh) {
-            seed(0, y)
-            seed(ww - 1, y)
-        }
-        while (head < tail) {
-            val idx = queue[head++]
-            val cx = idx % ww
-            val cy = idx / ww
-            if (cx > 0) {
-                val n = idx - 1
-                if (!border[n] && labels[n] == 0) { labels[n] = -1; queue[tail++] = n }
-            }
-            if (cx < ww - 1) {
-                val n = idx + 1
-                if (!border[n] && labels[n] == 0) { labels[n] = -1; queue[tail++] = n }
-            }
-            if (cy > 0) {
-                val n = idx - ww
-                if (!border[n] && labels[n] == 0) { labels[n] = -1; queue[tail++] = n }
-            }
-            if (cy < wh - 1) {
-                val n = idx + ww
-                if (!border[n] && labels[n] == 0) { labels[n] = -1; queue[tail++] = n }
-            }
-        }
-    }
-
-    private fun traceOuterContour(
-        labels: IntArray,
-        targetLabel: Int,
-        w: Int,
-        h: Int,
-        minX: Int,
-        minY: Int,
-        maxX: Int,
-        maxY: Int,
-    ): List<PointFData> {
-        var startX = -1
-        var startY = -1
-        loop@ for (y in minY..maxY) {
-            val rowOff = y * w
-            for (x in minX..maxX) {
-                if (labels[rowOff + x] == targetLabel) {
-                    startX = x
-                    startY = y
-                    break@loop
-                }
-            }
-        }
-        if (startX < 0) return emptyList()
-
-        val dx = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
-        val dy = intArrayOf(0, -1, -1, -1, 0, 1, 1, 1)
-
-        val contour = ArrayList<PointFData>(180)
-        var cx = startX
-        var cy = startY
-        var backDir = 0
-        val maxSteps = ((maxX - minX + 1) + (maxY - minY + 1)) * 6 + 1500
-
-        repeat(maxSteps) {
-            contour.add(PointFData(cx.toFloat(), cy.toFloat()))
-            var foundNext = false
-            for (i in 1..8) {
-                val dir = (backDir + i) and 7
-                val nx = cx + dx[dir]
-                val ny = cy + dy[dir]
-                if (nx in 0 until w && ny in 0 until h && labels[ny * w + nx] == targetLabel) {
-                    backDir = (dir + 4) and 7
-                    cx = nx
-                    cy = ny
-                    foundNext = true
-                    break
-                }
-            }
-            if (!foundNext || (cx == startX && cy == startY && contour.size > 4)) {
-                return contour
-            }
-        }
-        return contour
-    }
-
-    private fun snapToRawBorder(raw: BooleanArray, w: Int, h: Int, pt: PointFData, radius: Int): PointFData {
-        val cx = pt.x.toInt().coerceIn(0, w - 1)
-        val cy = pt.y.toInt().coerceIn(0, h - 1)
-        if (raw[cy * w + cx]) return pt
-        var bestX = pt.x
-        var bestY = pt.y
-        var bestD = radius + 1f
-        for (dy in -radius..radius) {
-            val ny = cy + dy
-            if (ny !in 0 until h) continue
-            for (dx in -radius..radius) {
-                val nx = cx + dx
-                if (nx !in 0 until w) continue
-                if (raw[ny * w + nx]) {
-                    val d = hypot(dx.toFloat(), dy.toFloat())
-                    if (d < bestD) {
-                        bestD = d
-                        bestX = nx.toFloat()
-                        bestY = ny.toFloat()
-                    }
-                }
-            }
-        }
-        return PointFData(bestX, bestY)
-    }
-
-    private fun douglasPeuckerClosed(pts: List<PointFData>, epsilon: Float, maxVertices: Int): List<PointFData> {
-        if (pts.size <= 6) return pts
-        val p0 = pts[0]
-        var farIdx = pts.size / 2
-        var maxD = -1f
-        for (i in 1 until pts.size) {
-            val d = hypot(pts[i].x - p0.x, pts[i].y - p0.y)
-            if (d > maxD) {
-                maxD = d
-                farIdx = i
-            }
-        }
-        val firstHalf = douglasPeucker(pts.subList(0, farIdx + 1), epsilon)
-        val secondHalf = douglasPeucker(pts.subList(farIdx, pts.size) + listOf(p0), epsilon)
-        val merged = (firstHalf.dropLast(1) + secondHalf.dropLast(1)).toMutableList()
-        var i = 0
-        while (i < merged.size && merged.size > 3) {
-            val next = merged[(i + 1) % merged.size]
-            if (hypot(next.x - merged[i].x, next.y - merged[i].y) < 4.0f) {
-                merged.removeAt((i + 1) % merged.size)
-            } else {
-                i++
-            }
-        }
-        return if (merged.size > maxVertices) {
-            douglasPeuckerClosed(merged, epsilon * 1.35f, maxVertices)
-        } else {
-            merged
-        }
-    }
-
-    private fun douglasPeucker(pts: List<PointFData>, epsilon: Float): List<PointFData> {
-        if (pts.size < 3) return pts
-        val start = pts.first()
-        val end = pts.last()
-        var maxDist = 0f
-        var index = 0
-        for (i in 1 until pts.lastIndex) {
-            val d = perpendicularDistance(pts[i], start, end)
-            if (d > maxDist) {
-                index = i
-                maxDist = d
-            }
-        }
-        return if (maxDist > epsilon) {
-            val left = douglasPeucker(pts.subList(0, index + 1), epsilon)
-            val right = douglasPeucker(pts.subList(index, pts.size), epsilon)
-            left.dropLast(1) + right
-        } else {
-            listOf(start, end)
-        }
-    }
-
-    private fun perpendicularDistance(p: PointFData, a: PointFData, b: PointFData): Float {
-        val dx = b.x - a.x
-        val dy = b.y - a.y
-        val len = hypot(dx, dy)
-        if (len < 1e-4f) return hypot(p.x - a.x, p.y - a.y)
-        return abs(dy * p.x - dx * p.y + b.x * a.y - b.y * a.x) / len
     }
 }

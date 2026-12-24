@@ -241,6 +241,9 @@ internal fun MapDigitizeOverlaysAndDialogs(
     if (state.pendingScaleLinePx != null) {
         var distUnit by remember { mutableStateOf(DigitizeCalibrationUnit.LINK) }
         var distText by remember { mutableStateOf("100") }
+        val parsedVal = distText.toFloatOrNull()
+        val distFeet = (parsedVal ?: 0f) * distUnit.feetFactor
+        val isValid = parsedVal != null && parsedVal > 0f && distFeet > 0.1f
         AlertDialog(
             onDismissRequest = vm::clearPendingScaleLine,
             containerColor = PureWhite,
@@ -267,16 +270,23 @@ internal fun MapDigitizeOverlaysAndDialogs(
                         value = distText,
                         onValueChange = { distText = it.filter { ch -> ch.isDigit() || ch == '.' } },
                         label = { Text("মাপ (${distUnit.labelBn})") },
+                        isError = distText.isNotEmpty() && !isValid,
+                        supportingText = if (distText.isNotEmpty() && !isValid) {
+                            { Text("সঠিক ধনাত্মক মাপ লিখুন (০.১ ফুটের বেশি)", color = MapRed, fontSize = 11.5.sp) }
+                        } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("digitize_scale_line_input"),
                     )
                 }
             },
             dismissButton = { TextButton(onClick = vm::clearPendingScaleLine) { Text("বাতিল") } },
             confirmButton = {
                 Button(
-                    onClick = { distText.toFloatOrNull()?.let { vm.applyScaleLineCalibration(it, distUnit) } },
+                    enabled = isValid,
+                    onClick = { parsedVal?.let { vm.applyScaleLineCalibration(it, distUnit) } },
                     colors = ButtonDefaults.buttonColors(containerColor = SurveyNavy),
+                    modifier = Modifier.testTag("digitize_scale_line_confirm_button"),
                 ) {
                     Text("ক্যালিব্রেট করুন")
                 }

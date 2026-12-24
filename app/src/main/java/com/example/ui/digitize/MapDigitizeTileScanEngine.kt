@@ -176,8 +176,9 @@ internal object MapDigitizeTileScanEngine {
         val ww = workBmp.width
         val wh = workBmp.height
         val rawBorder = BooleanArray(ww * wh)
+        val weakBorder = BooleanArray(ww * wh)
         val blueInkMask = BooleanArray(ww * wh)
-        var wallPixelCount = 0
+        val globalPaper = MapDigitizeScanBoostHelper.computeGlobalPaperBaseline(workBmp)
         var bluePixelCount = 0
         val paperChromaHist = IntArray(511)
         val inkChromaHist = IntArray(511)
@@ -303,10 +304,10 @@ internal object MapDigitizeTileScanEngine {
                     val paperR = if (pCnt > 0L) (pRSum.toFloat() / pCnt).coerceIn(40f, 255f) else 200f
                     val paperG = if (pCnt > 0L) (pGSum.toFloat() / pCnt).coerceIn(40f, 255f) else 200f
                     val rawPaperB = if (pCnt > 0L) (pBSum.toFloat() / pCnt).coerceIn(40f, 255f) else 200f
-                    val paperB = max(rawPaperB, max(paperR, paperG) * 0.45f)
-                    val wbScaleR = 200f / paperR
-                    val wbScaleG = 200f / paperG
-                    val wbScaleB = 200f / paperB
+                    val wb = MapDigitizeScanBoostHelper.blendWhiteBalanceScale(globalPaper, paperR, paperG, rawPaperB)
+                    val wbScaleR = wb.r
+                    val wbScaleG = wb.g
+                    val wbScaleB = wb.b
 
                     // Bright-biased flat-field normalization:
                     // paperBg = bgMean + 0.52 * bgStd prevents dark lines inside dense plot clusters
@@ -404,25 +405,32 @@ internal object MapDigitizeTileScanEngine {
                                 }
                             }
                             // Protect dark anti-aliased black wall cores/edges from JPEG blue ringing while
-                            // excluding both strong blue digit cores (> 16) and faded blue digit edges (> 11, non-black-core).
-                            val isBlueInk = pLum < (pBg - 20f) &&
-                                (wbChroma > 16 || (wbChroma > 11 && pLum > pBg * 0.45f))
+                            // excluding both strong blue digit cores (> 18) and faded blue digit edges (> 12, non-black-core).
+                            val isDarkBlackWallCore = pLum < pBg * 0.34f
+                            val isBlueInk = !isDarkBlackWallCore &&
+                                pLum < (pBg - 20f) &&
+                                (wbChroma > 18 || (wbChroma > 12 && pLum > pBg * 0.46f))
                             if (isBlueInk) {
                                 blueInkMask[dstRow + tx] = true
                                 rawBorder[dstRow + tx] = false
+                                weakBorder[dstRow + tx] = false
                                 bluePixelCount++
                                 continue
                             }
 
                             var isInk = v < hardNormInkFloor || (mean - v) >= neededDrop
+                            var isWeakInk = isInk || (mean - v) >= neededDrop * 0.68f
 
-                            if (!isInk && canRidgeY && tx in 2 until (tw - 2) && v < mean - 2.8f) {
+                            if (!isInk && canRidgeY && tx in 2 until (tw - 2) && v < mean - 2.4f) {
                                 if (isDarkRidge4Dir(normLum, localIdx, tw, ridgeMinDiff)) {
                                     isInk = true
+                                    isWeakInk = true
+                                } else if (isDarkRidge4Dir(normLum, localIdx, tw, ridgeMinDiff * 0.72f)) {
+                                    isWeakInk = true
                                 }
                             }
                             rawBorder[dstRow + tx] = isInk
-                            if (isInk) wallPixelCount++
+                            weakBorder[dstRow + tx] = isWeakInk
                         }
                     }
 
@@ -443,7 +451,12 @@ internal object MapDigitizeTileScanEngine {
             if (decoded.ownsBitmap && !workBmp.isRecycled) workBmp.recycle()
         }
 
-        // Build pre-bridge, pre-close debug overlay: GREEN = rawBorder (walls), RED = blueInkMask (digits)
+        // Dual-threshold hysteresis: keep faint wall segments connected to strong walls while discarding isolated dust
+        val linkedBorder = MapDigitizeScanBoostHelper.applyHysteresis(rawBorder, weakBorder, ww, wh)
+        var linkedWallCount = 0
+        for (i in linkedBorder.indices) if (linkedBorder[i]) linkedWallCount++
+
+        // Build pre-bridge, pre-close debug overlay: GREEN = linkedBorder (walls), RED = blueInkMask (digits)
         val debugMask = if (options.maxDimOverride == null) {
             runCatching {
                 val pxOut = IntArray(ww * wh)
@@ -452,7 +465,7 @@ internal object MapDigitizeTileScanEngine {
                 for (i in pxOut.indices) {
                     pxOut[i] = when {
                         blueInkMask[i] -> red
-                        rawBorder[i] -> green
+                        linkedBorder[i] -> green
                         else -> 0x00000000
                     }
                 }
@@ -468,7 +481,7 @@ internal object MapDigitizeTileScanEngine {
                     baseTop = decoded.baseOffsetY,
                     baseRight = decoded.baseOffsetX + decoded.baseCropW,
                     baseBottom = decoded.baseOffsetY + decoded.baseCropH,
-                    wallPixelCount = wallPixelCount,
+                    wallPixelCount = linkedWallCount,
                     bluePixelCount = bluePixelCount,
                     paperChromaMedian = paperChromaMedian,
                     inkChromaP50 = inkChromaP50,
@@ -487,7 +500,7 @@ internal object MapDigitizeTileScanEngine {
             cropHeightPx = decoded.baseCropH,
             toSourceScaleX = decoded.toSourceScaleX,
             toSourceScaleY = decoded.toSourceScaleY,
-            rawBorder = rawBorder,
+            rawBorder = linkedBorder,
             blueInkMask = blueInkMask,
             debugMask = debugMask,
             tileCount = totalTiles,

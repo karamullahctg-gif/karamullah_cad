@@ -154,38 +154,59 @@ internal object MapDigitizeTopologyHelper {
         y: Int,
         maxSteps: Int,
     ): EndpointTangent? {
+        // Bounded local BFS prevents zigzagging across 2px-thick anti-aliased walls and yields
+        // a stable axis vector pointing OUT of the wall tip (from tail centroid toward endpoint).
+        val r = maxSteps.coerceIn(3, 8)
+        val patchW = r * 2 + 1
+        val visited = BooleanArray(patchW * patchW)
+        val qx = IntArray(40)
+        val qy = IntArray(40)
+        val qd = IntArray(40)
+        var head = 0
+        var tail = 0
+        qx[tail] = x; qy[tail] = y; qd[tail] = 0; tail++
+        visited[r * patchW + r] = true
+
+        var sumDx = 0.0
+        var sumDy = 0.0
+        var sumW = 0.0
+        var maxDistReached = 0
+
         val dx8 = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
         val dy8 = intArrayOf(0, -1, -1, -1, 0, 1, 1, 1)
-        var prevX = x
-        var prevY = y
-        var curX = x
-        var curY = y
-        var stepsTaken = 0
-        for (step in 0 until maxSteps) {
-            var nextFound = false
+
+        while (head < tail && tail < qx.size) {
+            val cx = qx[head]
+            val cy = qy[head]
+            val cd = qd[head]
+            head++
+            if (cd >= maxSteps) continue
+
             for (d in 0 until 8) {
-                val nx = curX + dx8[d]
-                val ny = curY + dy8[d]
+                val nx = cx + dx8[d]
+                val ny = cy + dy8[d]
                 if (nx !in 1 until w - 1 || ny !in 1 until h - 1) continue
-                if ((nx == prevX && ny == prevY) || (nx == x && ny == y)) continue
-                if (mask[ny * w + nx]) {
-                    prevX = curX
-                    prevY = curY
-                    curX = nx
-                    curY = ny
-                    stepsTaken++
-                    nextFound = true
-                    break
+                val lx = nx - x + r
+                val ly = ny - y + r
+                if (lx !in 0 until patchW || ly !in 0 until patchW) continue
+                val li = ly * patchW + lx
+                if (visited[li] || !mask[ny * w + nx]) continue
+                visited[li] = true
+                val nd = cd + 1
+                if (nd > maxDistReached) maxDistReached = nd
+                val wt = nd.toDouble()
+                sumDx += (x - nx).toDouble() * wt
+                sumDy += (y - ny).toDouble() * wt
+                sumW += wt
+                if (tail < qx.size) {
+                    qx[tail] = nx; qy[tail] = ny; qd[tail] = nd; tail++
                 }
             }
-            if (!nextFound) break
         }
-        if (stepsTaken == 0) return null
-        val bdx = (x - curX).toFloat()
-        val bdy = (y - curY).toFloat()
-        val len = hypot(bdx, bdy)
+        if (maxDistReached == 0 || sumW < 0.5) return null
+        val len = hypot(sumDx, sumDy).toFloat()
         if (len < 0.9f) return null
-        return EndpointTangent(bdx / len, bdy / len, stepsTaken)
+        return EndpointTangent((sumDx / len).toFloat(), (sumDy / len).toFloat(), maxDistReached)
     }
 
     /** Clears isolated 1px dust speckles with <= 1 inked 8-neighbor. Run AFTER gap bridging. */

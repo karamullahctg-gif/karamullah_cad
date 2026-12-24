@@ -182,6 +182,28 @@ internal object MapDigitizeStandardsHelper {
         (q.x - p.x).toDouble() * (r.y - p.y).toDouble() -
             (q.y - p.y).toDouble() * (r.x - p.x).toDouble()
 
+    /** Normalizes Bengali digits (০-৯) to ASCII digits (0-9) for consistent comparisons & CAD exports. */
+    fun toAsciiDigits(text: String): String = buildString(text.length) {
+        for (ch in text) {
+            append(if (ch in '০'..'৯') ('0' + (ch - '০')) else ch)
+        }
+    }
+
+    /** Returns any other plots whose trimmed normalized plot number matches [candidateNumber]. */
+    fun findDuplicatePlotNumberOwners(
+        plots: List<DigitizePlot>,
+        excludePlotId: String,
+        candidateNumber: String,
+    ): List<DigitizePlot> {
+        val norm = toAsciiDigits(candidateNumber.trim())
+        if (norm.isEmpty()) return emptyList()
+        return plots.filter { p ->
+            p.id != excludePlotId &&
+                p.plotNumber.isNotBlank() &&
+                toAsciiDigits(p.plotNumber.trim()) == norm
+        }
+    }
+
     private fun onSegment(a: PointFData, b: PointFData, p: PointFData, eps: Double): Boolean =
         p.x >= min(a.x, b.x) - eps && p.x <= max(a.x, b.x) + eps &&
             p.y >= min(a.y, b.y) - eps && p.y <= max(a.y, b.y) + eps

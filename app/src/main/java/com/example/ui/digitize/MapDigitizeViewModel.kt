@@ -18,8 +18,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.abs
-import kotlin.math.hypot
 
 class MapDigitizeViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -30,6 +28,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     private val redoStack = ArrayDeque<DigitizeSnapshot>()
     private var scanJob: Job? = null
     private var thumbJob: Job? = null
+    private var activeLinkedVertices: List<Pair<String, Int>> = emptyList()
     private val hdTileController = MapDigitizeHdTileController(application, viewModelScope, _uiState)
 
     init {
@@ -293,16 +292,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 )
             }
             try {
-                val sourceRef = DigitizeSourceRef(
-                    cachedSourcePath = st.cachedSourcePath,
-                    sourceMimeType = st.sourceMimeType,
-                    isPdf = st.isPdfFile,
-                    pdfPageIndex = st.pdfPageIndex,
-                    pdfPageWidthPt = st.pdfPageWidthPt,
-                    pdfPageHeightPt = st.pdfPageHeightPt,
-                    baseWidthPx = bmp.width,
-                    baseHeightPx = bmp.height,
-                )
+                val sourceRef = MapDigitizeActionHelper.buildSourceRef(st, bmp)
                 val result = MapDigitizeVectorEngine.digitizeWholeSheet(
                     bitmap = bmp,
                     borderThreshold = st.display.borderThreshold,
@@ -327,21 +317,23 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 _uiState.value.debugMask?.bitmap?.takeIf { !it.isRecycled && it !== result.debugMask?.bitmap }?.recycle()
                 _uiState.update {
                     val dbg = result.debugMask
-                    val dbgNote = if (dbg != null) {
-                        " • আইল: ${toBengaliDigits(dbg.wallPixelCount)} px | নীল: ${toBengaliDigits(dbg.bluePixelCount)} px"
-                    } else ""
+                    val summary = MapDigitizeScanBoostHelper.formatCleanScanSummary(
+                        plotCount = result.plots.size,
+                        recoveredBlobCount = result.recoveredBlobCount,
+                        reviewCount = result.flaggedCount,
+                    )
                     it.copy(
                         isScanning = false,
                         scanTileRectNorm = null,
                         scanProgress = 1f,
                         plots = result.plots,
                         debugMask = dbg,
-                        showDebugMask = dbg != null,
+                        showDebugMask = false,
                         selectedPlotId = null,
                         multiSelectedIds = emptySet(),
                         canUndo = false,
                         canRedo = false,
-                        statusMessage = "ডিবাগ ভিউ চালু (সবুজ = আইল, লাল = নীল কালি)$dbgNote",
+                        statusMessage = summary,
                         fitCameraVersion = it.fitCameraVersion + 1,
                     )
                 }
@@ -372,29 +364,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     fun setShowScaleSheet(show: Boolean) = _uiState.update { it.copy(showScaleSheet = show) }
 
     fun applyScalePreset(preset: DigitizeScalePreset, customRf: Int? = null, customDpi: Int = 0) {
-        val st = _uiState.value
-        val rf = (customRf ?: preset.rfDenominator).coerceIn(100, 50000)
-        val safeDpi = if (customDpi in 30..2400) customDpi else 0
-        val bmpW = st.sourceBitmap?.width ?: 0
-        val newPxPerFoot = DigitizeScalePreset.computePxPerFoot(rf, st.pdfPageWidthPt, bmpW, safeDpi)
-        val dpiLabel = if (safeDpi > 0) " • ${toBengaliDigits(safeDpi)} DPI" else ""
-        _uiState.update {
-            it.copy(
-                scalePreset = if (customRf != null) DigitizeScalePreset.CUSTOM else preset,
-                rfDenominator = rf,
-                scanDpi = safeDpi,
-                pxPerFoot = newPxPerFoot,
-                scaleSource = when {
-                    safeDpi >= 30 -> DigitizeScaleSource.DPI_BASED
-                    st.pdfPageWidthPt > 1f -> DigitizeScaleSource.PDF_VECTOR
-                    else -> DigitizeScaleSource.DEFAULT_FALLBACK
-                },
-                showScaleSheet = false,
-                scaleBannerDismissed = true,
-                hasUnsavedChanges = true,
-                statusMessage = "স্কেল সেট হয়েছে: ১ : ${toBengaliDigits(rf)}$dpiLabel",
-            )
-        }
+        _uiState.update { MapDigitizeActionHelper.applyScalePresetState(it, preset, customRf, customDpi) }
     }
 
     fun startScaleLineMode() {
@@ -411,27 +381,8 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun applyScaleLineCalibration(distanceValue: Float, unit: DigitizeCalibrationUnit = DigitizeCalibrationUnit.FEET) {
-        val distanceFeet = distanceValue * unit.feetFactor
-        val px = _uiState.value.pendingScaleLinePx ?: return
-        if (distanceFeet <= 0.1f || px < 2f) return
-        val newPxPerFoot = (px / distanceFeet).coerceIn(0.05f, 120f)
-        val st = _uiState.value
-        val ratio = st.pxPerFoot / newPxPerFoot
-        val estRf = (st.rfDenominator * ratio).toInt().coerceIn(100, 50000)
-        _uiState.update {
-            it.copy(
-                pxPerFoot = newPxPerFoot,
-                rfDenominator = estRf,
-                scalePreset = DigitizeScalePreset.CUSTOM,
-                scaleSource = DigitizeScaleSource.CALIBRATED_2PT,
-                scaleBannerDismissed = true,
-                hasUnsavedChanges = true,
-                scaleLinePoints = emptyList(),
-                pendingScaleLinePx = null,
-                activeEditTool = DigitizeEditTool.SELECT,
-                statusMessage = "স্কেল ক্যালিব্রেট হয়েছে (১ : ${toBengaliDigits(estRf)})",
-            )
-        }
+        val updated = MapDigitizeActionHelper.applyScaleLineCalibrationState(_uiState.value, distanceValue, unit) ?: return
+        _uiState.update { updated }
     }
 
     fun clearPendingScaleLine() {
@@ -533,88 +484,34 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun handleCanvasTap(imgX: Float, imgY: Float, hitRadiusImgPx: Float = 28f) {
-        val st = _uiState.value
-        val tap = PointFData(imgX, imgY)
-
-        MapDigitizeSessionHelper.handleAnnotationTap(st, tap, ::pushUndo)?.let { updated ->
-            _uiState.update { updated }
-            return
-        }
-
-        if (st.activeEditMode && st.activeEditTool == DigitizeEditTool.SCALE_LINE) {
-            val pts = (st.scaleLinePoints + tap).takeLast(2)
-            val px = if (pts.size == 2) hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) else null
-            _uiState.update { it.copy(scaleLinePoints = pts, pendingScaleLinePx = px) }
-            return
-        }
-
-        if (st.activeEditMode && st.activeEditTool == DigitizeEditTool.ADD_POINT) {
-            val sel = st.selectedPlot ?: MapDigitizeGeometryHelper.findPlotAt(st.plots, imgX, imgY) ?: return
-            pushUndo()
-            val insertIdx = MapDigitizeGeometryHelper.nearestEdgeInsertIdx(sel, tap)
-            val updatedPts = sel.points.toMutableList().apply { add(insertIdx, tap) }
-            replacePlot(sel.copy(points = updatedPts))
-            _uiState.update { it.copy(selectedPlotId = sel.id, statusMessage = "নতুন পয়েন্ট যোগ হয়েছে") }
-            return
-        }
-
-        if (st.activeEditMode && st.activeEditTool == DigitizeEditTool.DELETE_POINT) {
-            val sel = st.selectedPlot ?: MapDigitizeGeometryHelper.findPlotAt(st.plots, imgX, imgY) ?: return
-            if (sel.points.size <= 3) {
-                _uiState.update { it.copy(statusMessage = "প্লটে কমপক্ষে ৩টি কোণা থাকতে হবে") }
-                return
+        when (val outcome = MapDigitizeActionHelper.resolveCanvasTap(_uiState.value, imgX, imgY, hitRadiusImgPx, ::pushUndo)) {
+            is MapDigitizeActionHelper.TapOutcome.UpdateState -> _uiState.update { outcome.state }
+            is MapDigitizeActionHelper.TapOutcome.ReplacePlot -> {
+                replacePlot(outcome.updatedPlot)
+                _uiState.update { it.copy(selectedPlotId = outcome.selectedPlotId, statusMessage = outcome.statusMessage) }
             }
-            val vIdx = MapDigitizeGeometryHelper.nearestVertexIdx(sel, tap)
-            if (vIdx >= 0) {
-                val pt = sel.points[vIdx]
-                val dist = hypot(pt.x - tap.x, pt.y - tap.y)
-                if (dist > hitRadiusImgPx.coerceAtLeast(8f)) {
-                    // Allow selecting a different plot instead of deleting a distant corner by mistake
-                    val hitOther = MapDigitizeGeometryHelper.findPlotAt(st.plots, imgX, imgY)
-                    if (hitOther != null && hitOther.id != sel.id) {
-                        _uiState.update { it.copy(selectedPlotId = hitOther.id, statusMessage = "দাগ ${hitOther.displayNumber} নির্বাচিত হয়েছে — মোছার জন্য কোণায় ট্যাপ করুন") }
-                    } else {
-                        _uiState.update { it.copy(statusMessage = "মুছে ফেলার জন্য নির্দিষ্ট কোণার (লাল বিন্দু) ওপর ট্যাপ করুন") }
-                    }
-                    return
-                }
-                pushUndo()
-                val updatedPts = sel.points.toMutableList().apply { removeAt(vIdx) }
-                replacePlot(sel.copy(points = updatedPts))
-                _uiState.update { it.copy(selectedPlotId = sel.id, statusMessage = "পয়েন্ট মুছে ফেলা হয়েছে") }
+            is MapDigitizeActionHelper.TapOutcome.SelectPlot -> {
+                _uiState.update { outcome.state }
+                loadPlotThumbnail(outcome.plotToLoadThumb)
             }
-            return
+            MapDigitizeActionHelper.TapOutcome.NoOp -> Unit
         }
-
-        val hit = MapDigitizeGeometryHelper.findPlotAt(st.plots, imgX, imgY)
-        if (st.activeEditMode && st.activeEditTool == DigitizeEditTool.MULTI_SELECT) {
-            if (hit != null) {
-                val nextSet = st.multiSelectedIds.toMutableSet().apply {
-                    if (!add(hit.id)) remove(hit.id)
-                }
-                _uiState.update { it.copy(multiSelectedIds = nextSet, selectedPlotId = hit.id) }
-            }
-            return
-        }
-
-        if (hit == null) {
-            _uiState.update { it.copy(selectedPlotId = null, showPlotDetailSheet = false) }
-            return
-        }
-
-        _uiState.update {
-            it.copy(
-                selectedPlotId = hit.id,
-                selectedVertexIdx = -1,
-                showPlotDetailSheet = !it.activeEditMode,
-            )
-        }
-        loadPlotThumbnail(hit)
     }
 
-    fun beginVertexDrag() = pushUndo()
+    fun beginVertexDrag() {
+        pushUndo()
+        val st = _uiState.value
+        val pid = st.selectedPlotId
+        val vIdx = st.selectedVertexIdx
+        activeLinkedVertices = if (st.snapEnabled && pid != null && vIdx >= 0) {
+            MapDigitizeGeometryHelper.findLinkedSharedVertices(st.plots, pid, vIdx, tolerancePx = 4.5f)
+        } else {
+            emptyList()
+        }
+    }
 
     fun selectVertex(plotId: String, vertexIndex: Int) {
+        activeLinkedVertices = emptyList()
         _uiState.update { it.copy(selectedPlotId = plotId, selectedVertexIdx = vertexIndex) }
     }
 
@@ -646,27 +543,14 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
 
     fun movePlotVertex(plotId: String, vertexIndex: Int, newX: Float, newY: Float) {
         _uiState.update { st ->
-            val updated = st.plots.map { p ->
-                if (p.id == plotId && vertexIndex in p.points.indices) {
-                    val pts = p.points.toMutableList()
-                    pts[vertexIndex] = PointFData(newX, newY)
-                    // Check self-intersection without reversing indices mid-drag so active vertex handle stays locked
-                    val selfCross = MapDigitizeStandardsHelper.hasSelfIntersection(pts)
-                    val clearedCross = !selfCross && p.reviewReasonBn.startsWith("সীমানা নিজেকে ক্রস")
-                    p.copy(
-                        points = pts,
-                        needsReview = if (selfCross) true else if (clearedCross) false else p.needsReview,
-                        reviewReasonBn = if (selfCross) {
-                            "সীমানা নিজেকে ক্রস করেছে — যাচাই করুন"
-                        } else if (clearedCross) {
-                            ""
-                        } else {
-                            p.reviewReasonBn
-                        },
-                    )
-                } else p
-            }
-            st.copy(plots = updated)
+            MapDigitizeActionHelper.movePlotVertexState(
+                st = st,
+                plotId = plotId,
+                vertexIndex = vertexIndex,
+                newX = newX,
+                newY = newY,
+                linkedVertices = activeLinkedVertices,
+            )
         }
     }
 
@@ -682,8 +566,11 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         if (ids.isEmpty()) return
         pushUndo()
         _uiState.update {
+            val remaining = MapDigitizePlanarHelper.attachNestedPlotHoles(
+                it.plots.filterNot { p -> p.id in ids }
+            )
             it.copy(
-                plots = it.plots.filterNot { p -> p.id in ids },
+                plots = remaining,
                 multiSelectedIds = emptySet(),
                 showDeleteMultiConfirm = false,
                 selectedPlotId = if (it.selectedPlotId in ids) null else it.selectedPlotId,
@@ -698,8 +585,11 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     fun deleteSinglePlot(plotId: String) {
         pushUndo()
         _uiState.update {
+            val remaining = MapDigitizePlanarHelper.attachNestedPlotHoles(
+                it.plots.filterNot { p -> p.id == plotId }
+            )
             it.copy(
-                plots = it.plots.filterNot { p -> p.id == plotId },
+                plots = remaining,
                 selectedPlotId = null,
                 pendingDeletePlotId = null,
                 showPlotDetailSheet = false,
@@ -724,46 +614,12 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     fun autoNumberAllPlots(onlyBlank: Boolean = false) {
         if (_uiState.value.plots.isEmpty()) return
         pushUndo()
-        _uiState.update { st ->
-            val usedLabels = if (onlyBlank) {
-                st.plots.mapNotNull { it.plotNumber.trim().takeIf(String::isNotEmpty) }.toMutableSet()
-            } else {
-                mutableSetOf()
-            }
-            var nextNum = 1
-            val renumbered = st.plots.mapIndexed { idx, p ->
-                if (onlyBlank && p.plotNumber.isNotBlank()) p
-                else {
-                    var candidate = toBengaliDigits(nextNum++)
-                    while (!usedLabels.add(candidate)) {
-                        candidate = toBengaliDigits(nextNum++)
-                    }
-                    p.copy(autoIndex = idx + 1, plotNumber = candidate)
-                }
-            }
-            st.copy(
-                plots = renumbered,
-                showAutoNumberDialog = false,
-                statusMessage = if (onlyBlank) "ফাঁকা প্লটগুলোতে ইউনিক ক্রমিক নম্বর বসানো হয়েছে"
-                else "${toBengaliDigits(renumbered.size)}টি প্লটে ক্রমিক দাগ নম্বর বসানো হয়েছে",
-            )
-        }
+        _uiState.update { st -> MapDigitizeActionHelper.autoNumberPlotsState(st, onlyBlank) }
     }
 
     fun savePlotNumber(plotId: String, newNumber: String, clearReview: Boolean = true) {
         pushUndo()
-        _uiState.update { st ->
-            val updated = st.plots.map { p ->
-                if (p.id == plotId) {
-                    p.copy(
-                        plotNumber = newNumber.trim(),
-                        needsReview = if (clearReview) false else p.needsReview,
-                        reviewReasonBn = if (clearReview) "" else p.reviewReasonBn,
-                    )
-                } else p
-            }
-            st.copy(plots = updated, statusMessage = "দাগ নম্বর সংরক্ষণ হয়েছে")
-        }
+        _uiState.update { st -> MapDigitizeActionHelper.savePlotNumberState(st, plotId, newNumber, clearReview) }
     }
 
     fun openPlotDetailSheet(show: Boolean) {
@@ -849,7 +705,10 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
     private fun replacePlot(updatedPlot: DigitizePlot) {
         val validPlot = MapDigitizeStandardsHelper.revalidateEditedPlot(updatedPlot)
         _uiState.update { st ->
-            st.copy(plots = st.plots.map { if (it.id == validPlot.id) validPlot else it }, hasUnsavedChanges = true)
+            val updated = MapDigitizePlanarHelper.attachNestedPlotHoles(
+                st.plots.map { if (it.id == validPlot.id) validPlot else it }
+            )
+            st.copy(plots = updated, hasUnsavedChanges = true)
         }
     }
 

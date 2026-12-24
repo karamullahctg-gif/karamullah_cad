@@ -197,6 +197,12 @@ data class DigitizePlot(
 
     fun areaDecimal(feetPerPx: Double): Double = areaSqFeet(feetPerPx) / 435.6
 
+    /** Standard Bangladesh Katha = 720 sq ft (1.6529 decimal). */
+    fun areaKatha(feetPerPx: Double): Double = areaSqFeet(feetPerPx) / 720.0
+
+    /** Standard Bangladesh Bigha = 20 Katha = 14,400 sq ft (33.0579 decimal). */
+    fun areaBigha(feetPerPx: Double): Double = areaSqFeet(feetPerPx) / 14400.0
+
     fun areaAcre(feetPerPx: Double): Double = areaSqFeet(feetPerPx) / 43560.0
 
     fun edgeLengthsFeet(feetPerPx: Double): List<Double> {
@@ -420,6 +426,12 @@ object MapDigitizeFormatter {
 
     fun formatAcre(value: Double): String =
         toBengaliDigits(String.format(Locale.US, "%.4f", value))
+
+    fun formatKatha(value: Double): String =
+        toBengaliDigits(String.format(Locale.US, "%.2f", value))
+
+    fun formatBigha(value: Double): String =
+        toBengaliDigits(String.format(Locale.US, "%.3f", value))
 
     fun formatSqFt(value: Double): String =
         toBengaliDigits(String.format(Locale.US, "%,.0f", value))

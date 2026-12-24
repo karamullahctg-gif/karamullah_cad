@@ -33,8 +33,11 @@ internal data class PlotNumberSuggestion(
  */
 internal object MapDigitizeGeometryHelper {
 
+    /** Hit-tests plots respecting interior holes so tapping inside a deleted enclave selects empty space. */
     fun findPlotAt(plots: List<DigitizePlot>, x: Float, y: Float): DigitizePlot? =
-        plots.filter { isPointInPolygon(it.points, x, y) }.minByOrNull { it.grossAreaSqPx() }
+        plots.filter { p ->
+            isPointInPolygon(p.points, x, y) && p.holes.none { hole -> isPointInPolygon(hole, x, y) }
+        }.minByOrNull { it.grossAreaSqPx() }
 
     fun isPointInPolygon(pts: List<PointFData>, x: Float, y: Float): Boolean {
         if (pts.size < 3) return false
@@ -177,6 +180,39 @@ internal object MapDigitizeGeometryHelper {
         return shared
     }
 
+    /** Returns `(plotId, vertexIndex)` references for all neighboring plot corners coinciding with the dragged corner. */
+    fun findLinkedSharedVertices(
+        plots: List<DigitizePlot>,
+        sourcePlotId: String,
+        sourceVertexIdx: Int,
+        tolerancePx: Float,
+    ): List<Pair<String, Int>> {
+        val srcPlot = plots.firstOrNull { it.id == sourcePlotId } ?: return emptyList()
+        val srcPt = srcPlot.points.getOrNull(sourceVertexIdx) ?: return emptyList()
+        val tolSq = tolerancePx * tolerancePx
+        val out = ArrayList<Pair<String, Int>>(4)
+        for (other in plots) {
+            if (other.id == sourcePlotId || other.points.size < 3) continue
+            val ob = other.bounds()
+            if (srcPt.x < ob.left - tolerancePx || srcPt.x > ob.right + tolerancePx ||
+                srcPt.y < ob.top - tolerancePx || srcPt.y > ob.bottom + tolerancePx
+            ) continue
+            var bestIdx = -1
+            var bestDSq = tolSq
+            other.points.forEachIndexed { vi, pt ->
+                val dx = pt.x - srcPt.x
+                val dy = pt.y - srcPt.y
+                val dSq = dx * dx + dy * dy
+                if (dSq <= bestDSq) {
+                    bestDSq = dSq
+                    bestIdx = vi
+                }
+            }
+            if (bestIdx >= 0) out.add(other.id to bestIdx)
+        }
+        return out
+    }
+
     /** Computes interior corner angle in degrees (0..180) at vertex [idx]. */
     fun cornerAngleDegrees(pts: List<PointFData>, idx: Int): Double {
         if (pts.size < 3 || idx !in pts.indices) return 0.0
@@ -294,9 +330,6 @@ internal object MapDigitizeGeometryHelper {
         return suggestions.entries.take(3).map { PlotNumberSuggestion(it.key, it.value) }
     }
 
-    private fun toAsciiDigits(text: String): String = buildString(text.length) {
-        for (ch in text) {
-            append(if (ch in '০'..'৯') ('0' + (ch - '০')) else ch)
-        }
-    }
+    private fun toAsciiDigits(text: String): String =
+        MapDigitizeStandardsHelper.toAsciiDigits(text)
 }
