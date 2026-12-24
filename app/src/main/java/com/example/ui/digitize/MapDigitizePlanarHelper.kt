@@ -82,7 +82,7 @@ internal object MapDigitizePlanarHelper {
             }
             out.add(cur)
         }
-        return out
+        return if (MapDigitizeStandardsHelper.hasSelfIntersection(out)) poly else out
     }
 
     /**

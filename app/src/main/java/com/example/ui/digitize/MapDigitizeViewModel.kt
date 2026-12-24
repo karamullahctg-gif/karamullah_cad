@@ -176,6 +176,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun applyLoadedSheet(loaded: AutoDagFileLoader.LoadedSheet, autoStartScan: Boolean) {
         hdTileController.clear()
+        _uiState.value.debugMask?.bitmap?.takeIf { !it.isRecycled }?.recycle()
         undoStack.clear()
         redoStack.clear()
 
@@ -198,6 +199,8 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 pdfPageWidthPt = loaded.pdfPageWidthPt,
                 pdfPageHeightPt = loaded.pdfPageHeightPt,
                 sourceBitmap = loaded.bitmap,
+                debugMask = null,
+                showDebugMask = false,
                 activeThumbnailBitmap = null,
                 isLoadingFile = false,
                 plots = emptyList(),
@@ -321,28 +324,24 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 undoStack.clear()
                 redoStack.clear()
+                _uiState.value.debugMask?.bitmap?.takeIf { !it.isRecycled && it !== result.debugMask?.bitmap }?.recycle()
                 _uiState.update {
-                    val splitNote = if (result.recoveredBlobCount > 0) {
-                        " • ${toBengaliDigits(result.recoveredBlobCount)}টি বড় অংশ ভাগ হয়েছে"
+                    val dbg = result.debugMask
+                    val dbgNote = if (dbg != null) {
+                        " • আইল: ${toBengaliDigits(dbg.wallPixelCount)} px | নীল: ${toBengaliDigits(dbg.bluePixelCount)} px"
                     } else ""
-                    val flaggedNote = if (result.flaggedCount > 0) {
-                        " (${toBengaliDigits(result.flaggedCount)}টি যাচাইযোগ্য)"
-                    } else ""
-                    val hdNote = if (result.usedFullResCrop && roiToUse != null) " • HD ক্রপ" else ""
                     it.copy(
                         isScanning = false,
                         scanTileRectNorm = null,
                         scanProgress = 1f,
                         plots = result.plots,
+                        debugMask = dbg,
+                        showDebugMask = dbg != null,
                         selectedPlotId = null,
                         multiSelectedIds = emptySet(),
                         canUndo = false,
                         canRedo = false,
-                        statusMessage = if (result.plots.isNotEmpty()) {
-                            "${toBengaliDigits(result.plots.size)}টি প্লট ডিজিটালাইজড হয়েছে$flaggedNote$splitNote$hdNote"
-                        } else {
-                            "কোনো বন্ধ প্লট পাওয়া যায়নি—এরিয়া ক্রপ বা থ্রেশহোল্ড বাড়িয়ে আবার স্ক্যান করুন"
-                        },
+                        statusMessage = "ডিবাগ ভিউ চালু (সবুজ = আইল, লাল = নীল কালি)$dbgNote",
                         fitCameraVersion = it.fitCameraVersion + 1,
                     )
                 }
@@ -441,6 +440,9 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
 
     // ---- Display & Compare ----
     fun toggleRawScan() = _uiState.update { it.copy(display = it.display.copy(showRawScan = !it.display.showRawScan)) }
+    fun toggleDebugMask() = _uiState.update { st ->
+        if (st.debugMask == null) st else st.copy(showDebugMask = !st.showDebugMask)
+    }
     fun togglePlotNumbers() = _uiState.update { it.copy(display = it.display.copy(showPlotNumbers = !it.display.showPlotNumbers)) }
     fun toggleAreaDecimal() = _uiState.update { it.copy(display = it.display.copy(showAreaDecimal = !it.display.showAreaDecimal)) }
     fun toggleEdgeLengths() = _uiState.update { it.copy(display = it.display.copy(showEdgeLengths = !it.display.showEdgeLengths)) }
@@ -903,6 +905,7 @@ class MapDigitizeViewModel(application: Application) : AndroidViewModel(applicat
         scanJob?.cancel()
         thumbJob?.cancel()
         hdTileController.clear()
+        _uiState.value.debugMask?.bitmap?.takeIf { !it.isRecycled }?.recycle()
         super.onCleared()
     }
 }

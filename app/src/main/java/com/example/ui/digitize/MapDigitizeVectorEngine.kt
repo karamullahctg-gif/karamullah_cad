@@ -41,6 +41,7 @@ internal object MapDigitizeVectorEngine {
         val flaggedCount: Int,
         val recoveredBlobCount: Int = 0,
         val usedFullResCrop: Boolean = false,
+        val debugMask: DigitizeDebugMask? = null,
     )
 
     private data class TempPlotCandidate(
@@ -122,8 +123,9 @@ internal object MapDigitizeVectorEngine {
         MapDigitizeTopologyHelper.removeIsolatedSpecks(closed, tileResult.ww, tileResult.wh)
         yield()
 
-        // Stage 3: Small-plot friendly labeling + cleaned-mask text-box filter (60% -> 76%)
+        // Stage 3: Small-plot friendly labeling + raw-ink text-box filter (60% -> 76%)
         val fullCropAreaSrc = tileResult.cropWidthPx.toDouble() * tileResult.cropHeightPx.toDouble()
+        val rejectedTextBoxes = ArrayList<RectF>()
         val pass1Candidates = extractCandidates(
             scan = tileResult,
             activeBorder = closed,
@@ -131,6 +133,7 @@ internal object MapDigitizeVectorEngine {
             simplifyStrength = simplifyStrength,
             isFocusedPass = false,
             referenceSheetAreaSrc = fullCropAreaSrc,
+            rejectedTextBoxes = rejectedTextBoxes,
             onProgress = { frac, found ->
                 onProgress(
                     VectorScanProgress(
@@ -176,6 +179,7 @@ internal object MapDigitizeVectorEngine {
                     baseThreshold = borderThreshold,
                     baseBridgeGap = bridgeGapPx,
                     simplifyStrength = simplifyStrength,
+                    rejectedTextBoxes = rejectedTextBoxes,
                 ) { subFrac, subTileRect ->
                     onProgress(
                         VectorScanProgress(
@@ -203,6 +207,19 @@ internal object MapDigitizeVectorEngine {
             }
         }
 
+        // Drop any small jagged text/symbol shards trapped inside rejected legend or certificate boxes
+        val prunedCandidates = if (rejectedTextBoxes.isEmpty()) {
+            finalCandidates
+        } else {
+            finalCandidates.filterNot { cand ->
+                rejectedTextBoxes.any { box ->
+                    val pad = 4f
+                    cand.centroidX in (box.left - pad)..(box.right + pad) &&
+                        cand.centroidY in (box.top - pad)..(box.bottom + pad)
+                }
+            }
+        }
+
         // Stage 5: Sort + unified source-space shared-corner topology snap (92% -> 100%)
         onProgress(
             VectorScanProgress(
@@ -211,11 +228,11 @@ internal object MapDigitizeVectorEngine {
                 completedTiles = tileResult.tileCount,
                 totalTiles = tileResult.tileCount,
                 tileRectNorm = null,
-                foundPlotCount = finalCandidates.size,
+                foundPlotCount = prunedCandidates.size,
             )
         )
         val stripHeight = (tileResult.cropHeightPx / 20f).coerceAtLeast(42f)
-        val sorted = finalCandidates
+        val sorted = prunedCandidates
             .take(MAX_DETECTED_PLOTS)
             .sortedWith(
                 compareBy<TempPlotCandidate> { (it.centroidY / stripHeight).toInt() }
@@ -258,6 +275,7 @@ internal object MapDigitizeVectorEngine {
             flaggedCount = plots.count { it.needsReview },
             recoveredBlobCount = recoveredBlobs,
             usedFullResCrop = tileResult.usedFullResDisk,
+            debugMask = tileResult.debugMask,
         )
     }
 
@@ -273,6 +291,7 @@ internal object MapDigitizeVectorEngine {
         baseThreshold: Int,
         baseBridgeGap: Int,
         simplifyStrength: Int,
+        rejectedTextBoxes: MutableList<RectF>,
         onSubProgress: (Float, RectF?) -> Unit,
     ): List<TempPlotCandidate> {
         var minX = Float.MAX_VALUE
@@ -335,6 +354,7 @@ internal object MapDigitizeVectorEngine {
             simplifyStrength = simplifyStrength,
             isFocusedPass = true,
             referenceSheetAreaSrc = referenceSheetAreaSrc,
+            rejectedTextBoxes = rejectedTextBoxes,
             onProgress = { f, _ -> onSubProgress(0.85f + f * 0.15f, null) },
         )
 
@@ -362,6 +382,7 @@ internal object MapDigitizeVectorEngine {
         simplifyStrength: Int,
         isFocusedPass: Boolean,
         referenceSheetAreaSrc: Double,
+        rejectedTextBoxes: MutableList<RectF>,
         onProgress: (Float, Int) -> Unit,
     ): List<TempPlotCandidate> {
         val ww = scan.ww
@@ -373,9 +394,9 @@ internal object MapDigitizeVectorEngine {
         val sy = scan.toSourceScaleY
 
         val minPlotPx = if (isFocusedPass) {
-            max(48, (totalPixels * 0.00005).roundToInt())
+            max(26, (totalPixels * 0.000014).roundToInt())
         } else {
-            max(55, (totalPixels * 0.00004).roundToInt())
+            max(32, (totalPixels * 0.000014).roundToInt())
         }
         val maxPlotPx = (totalPixels * 0.48).roundToInt()
 
@@ -436,14 +457,15 @@ internal object MapDigitizeVectorEngine {
                 if (touchesEdge || areaPx < minPlotPx || areaPx > maxPlotPx) continue
                 val bw = maxX - minX + 1
                 val bh = maxY - minY + 1
-                if (bw < 7 || bh < 7) continue
+                if (bw < 5 || bh < 5) continue
 
                 val fillRatio = areaPx.toFloat() / (bw * bh).coerceAtLeast(1)
-                if (fillRatio < 0.14f && areaPx > minPlotPx * 4) continue
+                if (fillRatio < 0.10f && areaPx > minPlotPx * 4) continue
 
-                // Run certificate/legend text-box filter on the CLEANED border mask (eliminates grain false positives)
-                if (!isFocusedPass && MapDigitizeTopologyHelper.isLikelyTextOrCertificateBox(
-                        cleanedBorder = activeBorder,
+                // Run legend/dag-table/certificate box filter on the UN-THICKENED raw border mask
+                // in BOTH Pass-1 and Pass-2 so Bengali text stays crisp and boxes are always caught.
+                if (MapDigitizeTopologyHelper.isLikelyTextOrCertificateBox(
+                        cleanedBorder = scan.rawBorder,
                         w = ww,
                         h = wh,
                         minX = minX,
@@ -454,6 +476,9 @@ internal object MapDigitizeVectorEngine {
                         totalPixels = totalPixels,
                     )
                 ) {
+                    rejectedTextBoxes.add(
+                        RectF(offX + minX * sx, offY + minY * sy, offX + maxX * sx, offY + maxY * sy)
+                    )
                     continue
                 }
 
@@ -499,12 +524,13 @@ internal object MapDigitizeVectorEngine {
                 val areaSqSrc = areaPx.toDouble() * sx * sy
                 val aspect = max(bw, bh).toFloat() / min(bw, bh).coerceAtLeast(1)
                 val isGiant = areaSqSrc > referenceSheetAreaSrc.coerceAtLeast(1.0) * 0.045
-                val needsReview = areaPx < minPlotPx * 2 || aspect > 6.5f || mapped.size > 38 || isGiant
+                val smallReviewCutoff = max(52, (minPlotPx * 1.35).roundToInt())
+                val needsReview = areaPx < smallReviewCutoff || aspect > 7.5f || mapped.size > 46 || isGiant
                 val reason = when {
                     isGiant -> "বড়/মিশ্রিত অংশ — যাচাই বা ভাগ করুন"
-                    areaPx < minPlotPx * 2 -> "ছোট প্লট — নম্বর যাচাই করুন"
-                    aspect > 6.5f -> "সরু দাগ/রাস্তা — যাচাই করুন"
-                    mapped.size > 38 -> "জটিল সীমানা — যাচাই করুন"
+                    areaPx < smallReviewCutoff -> "ছোট প্লট — নম্বর যাচাই করুন"
+                    aspect > 7.5f -> "সরু দাগ/রাস্তা — যাচাই করুন"
+                    mapped.size > 46 -> "জটিল সীমানা — যাচাই করুন"
                     else -> ""
                 }
                 candidates.add(

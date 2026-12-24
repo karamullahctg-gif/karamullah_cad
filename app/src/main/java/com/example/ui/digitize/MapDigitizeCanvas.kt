@@ -495,6 +495,38 @@ private fun DrawScope.drawDigitizedContent(
     val theme = state.display.theme
     drawRect(Color(theme.canvasBgArgb))
 
+    // Pure green/red pre-bridge debug view: walls (GREEN) vs excluded blue-ink digits (RED)
+    val dbg = state.debugMask
+    if (state.showDebugMask && dbg != null && !dbg.bitmap.isRecycled) {
+        drawRect(Color.White)
+        drawImage(
+            image = imageBitmap,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(imageBitmap.width, imageBitmap.height),
+            dstOffset = dstOffset,
+            dstSize = dstSize,
+            alpha = 0.25f,
+            filterQuality = FilterQuality.Low,
+        )
+        val dbgOffset = IntOffset(
+            (dbg.baseLeft * scale + offsetX).roundToInt(),
+            (dbg.baseTop * scale + offsetY).roundToInt(),
+        )
+        val dbgSize = IntSize(
+            ((dbg.baseRight - dbg.baseLeft) * scale).roundToInt().coerceAtLeast(1),
+            ((dbg.baseBottom - dbg.baseTop) * scale).roundToInt().coerceAtLeast(1),
+        )
+        drawImage(
+            image = dbg.bitmap.asImageBitmap(),
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(dbg.bitmap.width, dbg.bitmap.height),
+            dstOffset = dbgOffset,
+            dstSize = dbgSize,
+            filterQuality = FilterQuality.None,
+        )
+        return
+    }
+
     if (state.display.showRawScan) {
         val rawAlpha = state.display.rawScanOpacity.coerceIn(0.1f, 1f)
         val activeTile = state.hdTile?.takeIf { !it.bitmap.isRecycled }

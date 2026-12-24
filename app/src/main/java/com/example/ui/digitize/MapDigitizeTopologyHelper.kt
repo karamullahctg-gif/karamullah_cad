@@ -230,8 +230,9 @@ internal object MapDigitizeTopologyHelper {
     }
 
     /**
-     * Conservative filter for rectangular government certificate / legend text boxes
-     * (runs on a speckle-cleaned mask so grainy paper never falsely drops real plots).
+     * Multi-signal filter for printed legend ("সাংকেতিক"), index ("দাগ নং"), and government
+     * certificate boxes. Runs on the un-thickened raw border mask so Bengali letters remain crisp
+     * and never blur into solid blobs, while keeping blank-interior real plots (e.g. ponds) safe.
      */
     fun isLikelyTextOrCertificateBox(
         cleanedBorder: BooleanArray,
@@ -246,14 +247,16 @@ internal object MapDigitizeTopologyHelper {
     ): Boolean {
         val bw = maxX - minX + 1
         val bh = maxY - minY + 1
-        if (bw < 52 || bh < 30) return false
+        if (bw < 44 || bh < 24) return false
         val bboxArea = (bw * bh).coerceAtLeast(1)
         val rectangularity = areaPx.toFloat() / bboxArea.toFloat()
-        if (rectangularity < 0.72f) return false
-        if (areaPx < max(2400, (totalPixels * 0.0022).roundToInt())) return false
+        if (areaPx < max(1500, (totalPixels * 0.0012).roundToInt())) return false
 
-        val padX = (bw * 0.06f).roundToInt().coerceIn(4, 16)
-        val padY = (bh * 0.08f).roundToInt().coerceIn(4, 14)
+        val hasRectFrame = rectangularity >= 0.58f || hasRectangularInkFrame(cleanedBorder, w, h, minX, minY, maxX, maxY)
+        if (!hasRectFrame) return false
+
+        val padX = (bw * 0.055f).roundToInt().coerceIn(3, 16)
+        val padY = (bh * 0.07f).roundToInt().coerceIn(3, 14)
         val ix0 = (minX + padX).coerceIn(1, w - 2)
         val ix1 = (maxX - padX).coerceIn(ix0 + 1, w - 1)
         val iy0 = (minY + padY).coerceIn(1, h - 2)
@@ -262,6 +265,7 @@ internal object MapDigitizeTopologyHelper {
         val ih = (iy1 - iy0).coerceAtLeast(1)
 
         var inkPx = 0
+        var totalTransitions = 0
         var textRowBands = 0
         var inInkRow = false
         var rowsInCurrentBand = 0
@@ -278,7 +282,8 @@ internal object MapDigitizeTopologyHelper {
                 prev = cur
             }
             inkPx += rowInk
-            val isTextLikeRow = rowInk >= (iw * 0.055f) && transitions >= 8
+            totalTransitions += transitions
+            val isTextLikeRow = rowInk >= (iw * 0.030f) && transitions >= 6
             if (isTextLikeRow) {
                 rowsInCurrentBand++
                 if (!inInkRow && rowsInCurrentBand >= 2) {
@@ -291,8 +296,65 @@ internal object MapDigitizeTopologyHelper {
             }
         }
         val inkDensity = inkPx.toFloat() / (iw * ih).toFloat()
-        return (textRowBands >= 3 && inkDensity in 0.04f..0.44f) ||
-            (textRowBands >= 2 && rectangularity >= 0.85f && (bw.toFloat() / bh.toFloat() >= 2.2f) && inkDensity >= 0.055f)
+        val avgTransPerRow = totalTransitions.toFloat() / ih.toFloat()
+        val aspect = bw.toFloat() / bh.toFloat()
+
+        // Multi-row printed legend / symbol table (e.g. "সাংকেতিক", "দাগ নং")
+        val isMultiRowLegend = textRowBands >= 2 && inkDensity in 0.015f..0.52f && avgTransPerRow >= 4.0f
+        // Wide government certificate / attestation box ("সরকার কর্তৃক প্রদত্ত...")
+        val isWideCertificate = aspect >= 2.0f && rectangularity >= 0.62f && textRowBands >= 1 && inkDensity >= 0.016f
+        // High-frequency symbol/dotted-line table even when text lines merge slightly
+        val isDenseSymbolTable = rectangularity >= 0.65f && avgTransPerRow >= 7.5f && inkDensity in 0.025f..0.50f
+        return isMultiRowLegend || isWideCertificate || isDenseSymbolTable
+    }
+
+    /** Checks whether at least 3 sides of a bounding box carry a continuous printed frame line. */
+    private fun hasRectangularInkFrame(
+        mask: BooleanArray,
+        w: Int,
+        h: Int,
+        minX: Int,
+        minY: Int,
+        maxX: Int,
+        maxY: Int,
+    ): Boolean {
+        val bw = maxX - minX + 1
+        val bh = maxY - minY + 1
+        if (bw < 24 || bh < 18) return false
+        val band = 2
+
+        fun horizCoverage(yEdge: Int): Float {
+            var hits = 0
+            for (x in minX..maxX) {
+                var found = false
+                for (dy in -band..band) {
+                    val y = (yEdge + dy).coerceIn(0, h - 1)
+                    if (mask[y * w + x]) { found = true; break }
+                }
+                if (found) hits++
+            }
+            return hits.toFloat() / bw.toFloat()
+        }
+
+        fun vertCoverage(xEdge: Int): Float {
+            var hits = 0
+            for (y in minY..maxY) {
+                var found = false
+                for (dx in -band..band) {
+                    val x = (xEdge + dx).coerceIn(0, w - 1)
+                    if (mask[y * w + x]) { found = true; break }
+                }
+                if (found) hits++
+            }
+            return hits.toFloat() / bh.toFloat()
+        }
+
+        var strongSides = 0
+        if (horizCoverage(minY) >= 0.58f) strongSides++
+        if (horizCoverage(maxY) >= 0.58f) strongSides++
+        if (vertCoverage(minX) >= 0.58f) strongSides++
+        if (vertCoverage(maxX) >= 0.58f) strongSides++
+        return strongSides >= 3
     }
 
     /** Smooths out tiny jagged notches caused by hand-drawn plot numbers touching a wall. */

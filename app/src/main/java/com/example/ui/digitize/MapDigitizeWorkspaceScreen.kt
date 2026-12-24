@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -583,6 +584,32 @@ fun MapDigitizeScreen(
                     }
                 }
 
+                if (state.showDebugMask && state.debugMask != null && !state.isScanning) {
+                    Surface(
+                        color = SurveyNavy.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(50),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF00C853)))
+                                Text("আইল", color = PureWhite, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFF1744)))
+                                Text("নীল কালি", color = PureWhite, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 if (state.isExporting || state.isLoadingFile) {
                     Surface(
                         color = SurveyNavy.copy(alpha = 0.92f),
@@ -692,6 +719,16 @@ fun MapDigitizeScreen(
                         ToolbarChip(Icons.AutoMirrored.Filled.Redo, "রিডু", false, enabled = state.canRedo) { vm.redo() }
                     }
                     else -> {
+                        if (state.debugMask != null) {
+                            ToolbarChip(
+                                icon = Icons.Filled.Layers,
+                                label = "ডিবাগ মাস্ক",
+                                active = state.showDebugMask,
+                                activeBg = SurveyNavy,
+                                activeBorder = SurveyNavy,
+                                testTag = "digitize_toggle_debug_mask",
+                            ) { vm.toggleDebugMask() }
+                        }
                         ToolbarChip(
                             icon = Icons.Filled.Crop,
                             label = "এরিয়া ক্রপ",

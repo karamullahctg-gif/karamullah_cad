@@ -40,6 +40,8 @@ internal object MapDigitizeTileScanEngine {
         val toSourceScaleX: Float,
         val toSourceScaleY: Float,
         val rawBorder: BooleanArray,
+        val blueInkMask: BooleanArray,
+        val debugMask: DigitizeDebugMask?,
         val tileCount: Int,
         val usedFullResDisk: Boolean,
     ) {
@@ -174,6 +176,9 @@ internal object MapDigitizeTileScanEngine {
         val ww = workBmp.width
         val wh = workBmp.height
         val rawBorder = BooleanArray(ww * wh)
+        val blueInkMask = BooleanArray(ww * wh)
+        var wallPixelCount = 0
+        var bluePixelCount = 0
         val safeThresh = (threshold + options.sensitivityBoost).coerceIn(40, 235)
 
         val (cols, rows) = computeGridSize(ww, wh)
@@ -185,13 +190,13 @@ internal object MapDigitizeTileScanEngine {
         val winRadius = max(9, min(19, min(ww, wh) / 56))
         val overlapPad = bgRadius + 6
 
-        val minContrastDrop = ((238 - safeThresh) * 0.145f).coerceIn(5.5f, 30f)
-        val sauvolaK = (0.095f + (215 - safeThresh) * 0.00085f).coerceIn(0.06f, 0.24f)
-        val ridgeMinDiff = ((236 - safeThresh) * 0.092f).coerceIn(
-            if (options.aggressiveRidge) 3.8f else 4.8f,
-            17f,
+        val minContrastDrop = ((238 - safeThresh) * 0.132f).coerceIn(4.8f, 28f)
+        val sauvolaK = (0.088f + (215 - safeThresh) * 0.00080f).coerceIn(0.055f, 0.22f)
+        val ridgeMinDiff = ((236 - safeThresh) * 0.084f).coerceIn(
+            if (options.aggressiveRidge) 3.4f else 4.2f,
+            16f,
         )
-        val hardNormInkFloor = (safeThresh * 0.88f).coerceIn(72f, 178f)
+        val hardNormInkFloor = (safeThresh * 0.89f).coerceIn(74f, 182f)
         val minStdToBoost = 3.2f
 
         var done = 0
@@ -233,8 +238,10 @@ internal object MapDigitizeTileScanEngine {
                     val rawSumInt = IntArray(iw * (th + 1))
                     val rawSqInt = LongArray(iw * (th + 1))
                     val rawLum = IntArray(tw * th)
+                    val pureLum = IntArray(tw * th)
+                    val blueChroma = IntArray(tw * th)
 
-                    // Cool-ink weighted grayscale suppresses warm aged-paper tint
+                    // Pre-grayscale blue-ink chroma check + cool-ink weighted grayscale
                     for (ty in 0 until th) {
                         val srcRow = ty * tw
                         val prevRow = ty * iw
@@ -247,6 +254,9 @@ internal object MapDigitizeTileScanEngine {
                             val grn = (px ushr 8) and 0xFF
                             val blu = px and 0xFF
                             val lum = (77 * red + 150 * grn + 29 * blu) ushr 8
+                            val maxRg = max(red, grn)
+                            blueChroma[srcRow + tx] = blu - maxRg
+                            pureLum[srcRow + tx] = lum
                             val minCh = min(red, min(grn, blu))
                             val v = (lum * 6 + minCh * 4) / 10
                             rawLum[srcRow + tx] = v
@@ -261,6 +271,7 @@ internal object MapDigitizeTileScanEngine {
                     // paperBg = bgMean + 0.52 * bgStd prevents dark lines inside dense plot clusters
                     // from dragging down the estimated paper brightness!
                     val normLum = IntArray(tw * th)
+                    val paperBgArr = FloatArray(tw * th)
                     val normSumInt = IntArray(iw * (th + 1))
                     val normSqInt = LongArray(iw * (th + 1))
 
@@ -286,6 +297,7 @@ internal object MapDigitizeTileScanEngine {
                             val bVar = ((bsq.toDouble() / bArea.toDouble()) - (bMean * bMean)).coerceAtLeast(0.0).toFloat()
                             val bStd = sqrt(bVar).coerceAtMost(38f)
                             val paperBg = (bMean + bStd * 0.52f).coerceIn(48f, 250f)
+                            paperBgArr[rowOff + tx] = paperBg
 
                             val vRaw = rawLum[rowOff + tx]
                             val vNorm = ((vRaw * 220f) / paperBg).roundToInt().coerceIn(0, 255)
@@ -331,15 +343,27 @@ internal object MapDigitizeTileScanEngine {
                                 max(minContrastDrop * 0.62f, min(minContrastDrop * 1.45f, sauvolaDrop))
                             }
 
+                            val localIdx = lumRow + tx
+                            // Exclude blue-ink plot numbers BEFORE thresholding into rawBorder:
+                            // chroma > 8 catches anti-aliased digit edges touching black walls without catching neutral/black walls.
+                            val isBlueInk = blueChroma[localIdx] > 8 &&
+                                pureLum[localIdx].toFloat() < (paperBgArr[localIdx] - 20f)
+                            if (isBlueInk) {
+                                blueInkMask[dstRow + tx] = true
+                                rawBorder[dstRow + tx] = false
+                                bluePixelCount++
+                                continue
+                            }
+
                             var isInk = v < hardNormInkFloor || (mean - v) >= neededDrop
 
                             if (!isInk && canRidgeY && tx in 2 until (tw - 2) && v < mean - 2.8f) {
-                                val idx = lumRow + tx
-                                if (isDarkRidge4Dir(normLum, idx, tw, ridgeMinDiff)) {
+                                if (isDarkRidge4Dir(normLum, localIdx, tw, ridgeMinDiff)) {
                                     isInk = true
                                 }
                             }
                             rawBorder[dstRow + tx] = isInk
+                            if (isInk) wallPixelCount++
                         }
                     }
 
@@ -360,6 +384,33 @@ internal object MapDigitizeTileScanEngine {
             if (decoded.ownsBitmap && !workBmp.isRecycled) workBmp.recycle()
         }
 
+        // Build pre-bridge, pre-close debug overlay: GREEN = rawBorder (walls), RED = blueInkMask (digits)
+        val debugMask = if (options.maxDimOverride == null) {
+            runCatching {
+                val pxOut = IntArray(ww * wh)
+                val green = 0xFF00C853.toInt()
+                val red = 0xFFFF1744.toInt()
+                for (i in pxOut.indices) {
+                    pxOut[i] = when {
+                        blueInkMask[i] -> red
+                        rawBorder[i] -> green
+                        else -> 0x00000000
+                    }
+                }
+                val bmp = Bitmap.createBitmap(ww, wh, Bitmap.Config.ARGB_8888)
+                bmp.setPixels(pxOut, 0, ww, 0, 0, ww, wh)
+                DigitizeDebugMask(
+                    bitmap = bmp,
+                    baseLeft = decoded.baseOffsetX,
+                    baseTop = decoded.baseOffsetY,
+                    baseRight = decoded.baseOffsetX + decoded.baseCropW,
+                    baseBottom = decoded.baseOffsetY + decoded.baseCropH,
+                    wallPixelCount = wallPixelCount,
+                    bluePixelCount = bluePixelCount,
+                )
+            }.getOrNull()
+        } else null
+
         TiledScanResult(
             ww = ww,
             wh = wh,
@@ -370,6 +421,8 @@ internal object MapDigitizeTileScanEngine {
             toSourceScaleX = decoded.toSourceScaleX,
             toSourceScaleY = decoded.toSourceScaleY,
             rawBorder = rawBorder,
+            blueInkMask = blueInkMask,
+            debugMask = debugMask,
             tileCount = totalTiles,
             usedFullResDisk = decoded.usedFullResDisk,
         )

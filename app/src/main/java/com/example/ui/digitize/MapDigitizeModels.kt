@@ -287,7 +287,7 @@ data class DigitizeDisplaySettings(
     val textSizePercent: Float = 100f,
     val sealGapsStrength: Int = 1, // 0, 1, or 2 dilation passes
     val simplifyStrength: Int = 1, // 0 = কম (শার্প), 1 = হালকা, 2 = মাঝারি (অতিরিক্ত সোজা)
-    val borderThreshold: Int = 132,
+    val borderThreshold: Int = 158,
 )
 
 data class DigitizeSnapshot(
@@ -301,6 +301,16 @@ data class DigitizeExportFeedback(
     val locationLabel: String,
     val formatLabel: String,
     val shareUriString: String?,
+)
+
+data class DigitizeDebugMask(
+    val bitmap: Bitmap,
+    val baseLeft: Float,
+    val baseTop: Float,
+    val baseRight: Float,
+    val baseBottom: Float,
+    val wallPixelCount: Int = 0,
+    val bluePixelCount: Int = 0,
 )
 
 data class MapDigitizeUiState(
@@ -319,6 +329,8 @@ data class MapDigitizeUiState(
     val pdfPageHeightPt: Float = 0f,
     val sourceBitmap: Bitmap? = null,
     val hdTile: DigitizeHdTile? = null,
+    val debugMask: DigitizeDebugMask? = null,
+    val showDebugMask: Boolean = false,
     val annotations: List<DigitizeAnnotation> = emptyList(),
     val pendingAnnotationStart: PointFData? = null,
     val pendingTextPoint: PointFData? = null,
