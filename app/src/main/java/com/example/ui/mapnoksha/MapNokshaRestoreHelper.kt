@@ -1,5 +1,8 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.DEFAULT_PLOT_COLORS
+import com.example.ui.common.MapWorkspaceMode
+import com.example.ui.common.MeasuredPlot
 import android.app.Application
 import android.net.Uri
 import com.example.model.toBengaliDigits

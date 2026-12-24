@@ -1,5 +1,7 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.MapWorkspaceMode
+import com.example.ui.common.MeasuredPlot
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween

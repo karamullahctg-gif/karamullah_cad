@@ -1,5 +1,6 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.MeasuredPlot
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap

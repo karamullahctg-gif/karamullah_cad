@@ -1,5 +1,7 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.MeasureTool
+import com.example.ui.common.MapWorkspaceMode
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Point

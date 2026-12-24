@@ -1,5 +1,6 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.OsmTileSources
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Handler

@@ -1,5 +1,6 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.MeasuredPlot
 import android.Manifest
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas

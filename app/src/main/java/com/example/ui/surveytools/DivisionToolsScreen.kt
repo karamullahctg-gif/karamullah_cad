@@ -55,7 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.HybridPdfExportResult
-import com.example.ui.autodag.AutoDagExportHelper
+import com.example.ui.common.PdfShareHelper
 import com.example.ui.components.ExportPdfSuccessDialog
 import com.example.ui.theme.BodyInk
 import com.example.ui.theme.MapBlue
@@ -549,8 +549,8 @@ fun DivisionToolsScreen(
         ExportPdfSuccessDialog(
             result = res,
             onDismiss = { pdfResult = null },
-            onShareWhatsApp = { AutoDagExportHelper.sharePdf(context, res.shareUri, "com.whatsapp") },
-            onShareOther = { AutoDagExportHelper.sharePdf(context, res.shareUri, null) },
+            onShareWhatsApp = { PdfShareHelper.sharePdf(context, res.shareUri, "com.whatsapp") },
+            onShareOther = { PdfShareHelper.sharePdf(context, res.shareUri, null) },
         )
     }
 }

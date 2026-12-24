@@ -3,7 +3,7 @@ package com.example.ui.digitize
 import android.content.Context
 import com.example.model.PointFData
 import com.example.model.toBengaliDigits
-import com.example.ui.autodag.AutoDagFileLoader
+import com.example.ui.common.AutoDagFileLoader
 import kotlin.math.hypot
 
 /**

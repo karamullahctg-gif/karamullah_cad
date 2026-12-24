@@ -12,7 +12,7 @@ import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.example.data.HybridExportKind
 import com.example.data.HybridPdfExportResult
-import com.example.ui.autodag.AutoDagExportHelper
+import com.example.ui.common.PdfShareHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -59,7 +59,7 @@ object SurveyPdfExporter {
             doc.finishPage(page)
             FileOutputStream(cacheFile).use { fos -> doc.writeTo(fos) }
 
-            val savedLocation = AutoDagExportHelper.copyToDownloads(context, cacheFile, safeName)
+            val savedLocation = PdfShareHelper.copyToDownloads(context, cacheFile, safeName)
             val shareUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
 
             HybridPdfExportResult(

@@ -1,5 +1,6 @@
 package com.example.ui.autodag
 
+import com.example.ui.common.AutoDagTileScanEngine
 import android.graphics.Bitmap
 import com.example.model.PointFData
 import java.lang.ref.WeakReference

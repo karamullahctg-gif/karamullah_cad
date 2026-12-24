@@ -1,9 +1,9 @@
 package com.example.ui.planning
 
 import com.example.model.toBengaliDigits
-import com.example.ui.mapnoksha.DistanceUnit
-import com.example.ui.mapnoksha.GeoAreaCalculator
-import com.example.ui.mapnoksha.MeasuredPlot
+import com.example.ui.common.DistanceUnit
+import com.example.ui.common.GeoAreaCalculator
+import com.example.ui.common.MeasuredPlot
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs

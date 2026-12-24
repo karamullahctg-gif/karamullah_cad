@@ -1,5 +1,6 @@
 package com.example.ui.autodag
 
+import com.example.ui.common.CompareDividerOverlay
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -586,7 +587,7 @@ internal fun AutoDagCanvas(
         }
 
         if (state.showCompareSlider && bmp != null && !state.isTileScanning) {
-            AutoDagCompareDividerOverlay(
+            CompareDividerOverlay(
                 splitFraction = state.compareSplitFraction,
                 onSplitChange = onCompareSplitChange,
             )

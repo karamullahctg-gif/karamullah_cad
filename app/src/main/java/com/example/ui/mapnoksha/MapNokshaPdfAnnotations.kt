@@ -1,5 +1,6 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.GeoAreaCalculator
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint

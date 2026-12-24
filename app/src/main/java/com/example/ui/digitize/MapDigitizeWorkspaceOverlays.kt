@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.toBengaliDigits
 import com.example.ui.components.AppUserGuideSheet
 import com.example.ui.components.GuideTool
-import com.example.ui.mapnoksha.MeasuredPlot
+import com.example.ui.common.MeasuredPlot
 import com.example.ui.theme.BodyInk
 import com.example.ui.theme.MapGreen
 import com.example.ui.theme.MapRed

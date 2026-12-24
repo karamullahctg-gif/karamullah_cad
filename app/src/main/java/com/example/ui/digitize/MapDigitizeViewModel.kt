@@ -6,8 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.model.PointFData
 import com.example.model.toBengaliDigits
-import com.example.ui.autodag.AutoDagFileLoader
-import com.example.ui.mapnoksha.MeasuredPlot
+import com.example.ui.common.AutoDagFileLoader
+import com.example.ui.common.MeasuredPlot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow

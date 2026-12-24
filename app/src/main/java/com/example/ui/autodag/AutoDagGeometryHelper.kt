@@ -130,19 +130,9 @@ internal object AutoDagGeometryHelper {
         scale: Float,
         viewW: Float,
         viewH: Float,
-    ): Pair<Float, Float> {
-        val scaledW = imageW * scale
-        val scaledH = imageH * scale
-        val marginX = minOf(viewW * 0.28f, scaledW * 0.35f)
-        val marginY = minOf(viewH * 0.28f, scaledH * 0.35f)
-        val minX = viewW - marginX - scaledW
-        val maxX = marginX
-        val minY = viewH - marginY - scaledH
-        val maxY = marginY
-        val clampedX = if (minX <= maxX) rawOffsetX.coerceIn(minX, maxX) else (viewW - scaledW) * 0.5f
-        val clampedY = if (minY <= maxY) rawOffsetY.coerceIn(minY, maxY) else (viewH - scaledH) * 0.5f
-        return clampedX to clampedY
-    }
+    ): Pair<Float, Float> = com.example.ui.common.CanvasClampHelper.clampPanOffset(
+        rawOffsetX, rawOffsetY, imageW, imageH, scale, viewW, viewH,
+    )
 
     fun pointToSegmentDist(p: PointFData, a: PointFData, b: PointFData): Float {
         val dx = b.x - a.x

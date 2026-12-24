@@ -3,7 +3,7 @@ package com.example.ui.digitize
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.example.ui.autodag.AutoDagFileLoader
+import com.example.ui.common.AutoDagFileLoader
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID

@@ -55,7 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.HybridPdfExportResult
-import com.example.ui.autodag.AutoDagExportHelper
+import com.example.ui.common.PdfShareHelper
 import com.example.ui.components.ExportPdfSuccessDialog
 import com.example.ui.theme.BodyInk
 import com.example.ui.theme.MapBlue
@@ -381,8 +381,8 @@ internal fun AnaGondaCalculatorScreen(
         ExportPdfSuccessDialog(
             result = res,
             onDismiss = { pdfResult = null },
-            onShareWhatsApp = { AutoDagExportHelper.sharePdf(context, res.shareUri, "com.whatsapp") },
-            onShareOther = { AutoDagExportHelper.sharePdf(context, res.shareUri, null) },
+            onShareWhatsApp = { PdfShareHelper.sharePdf(context, res.shareUri, "com.whatsapp") },
+            onShareOther = { PdfShareHelper.sharePdf(context, res.shareUri, null) },
         )
     }
 }
@@ -505,7 +505,7 @@ internal fun HinduDayabhagScreen(
         )
     }
     if (showHistory) SurveyHistorySheet(tool, history, { id -> history = repo.deleteEntry(id, tool.id) }, { showHistory = false })
-    pdfResult?.let { res -> ExportPdfSuccessDialog(res, { pdfResult = null }, { AutoDagExportHelper.sharePdf(context, res.shareUri, "com.whatsapp") }, { AutoDagExportHelper.sharePdf(context, res.shareUri, null) }) }
+    pdfResult?.let { res -> ExportPdfSuccessDialog(res, { pdfResult = null }, { PdfShareHelper.sharePdf(context, res.shareUri, "com.whatsapp") }, { PdfShareHelper.sharePdf(context, res.shareUri, null) }) }
 }
 
 @Composable

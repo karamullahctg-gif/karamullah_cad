@@ -77,7 +77,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.toBengaliDigits
-import com.example.ui.mapnoksha.MeasuredPlot
+import com.example.ui.common.MeasuredPlot
 import com.example.ui.theme.MapBlue
 import com.example.ui.theme.MapBlueBorder
 import com.example.ui.theme.MapBlueSoftBg

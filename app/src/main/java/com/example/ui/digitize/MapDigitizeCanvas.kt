@@ -61,8 +61,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.toBengaliDigits
-import com.example.ui.autodag.AutoDagCompareDividerOverlay
-import com.example.ui.autodag.AutoDagGeometryHelper
+import com.example.ui.common.CompareDividerOverlay
+import com.example.ui.common.CanvasClampHelper
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
@@ -232,7 +232,7 @@ internal fun MapDigitizeCanvas(
                                     scale = newScale
                                     val rawX = focus.x - (focus.x - offsetX) * ratio + pan.x
                                     val rawY = focus.y - (focus.y - offsetY) * ratio + pan.y
-                                    val clamped = AutoDagGeometryHelper.clampPanOffset(
+                                    val clamped = CanvasClampHelper.clampPanOffset(
                                         rawOffsetX = rawX,
                                         rawOffsetY = rawY,
                                         imageW = bmp.width.toFloat(),
@@ -341,7 +341,7 @@ internal fun MapDigitizeCanvas(
         }
 
         if (state.showCompareSlider && !state.isScanning && bmp != null) {
-            AutoDagCompareDividerOverlay(
+            CompareDividerOverlay(
                 splitFraction = state.compareSplitFraction,
                 onSplitChange = onCompareSplitChange,
             )

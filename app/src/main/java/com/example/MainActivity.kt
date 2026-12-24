@@ -13,12 +13,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
-import com.example.ui.PantographScreen
+import com.example.ui.pantograph.PantographScreen
 import com.example.ui.autodag.AutoDagScreen
 import com.example.ui.digitize.MapDigitizeScreen
 import com.example.ui.hub.HomeDashboardScreen
 import com.example.ui.mapnoksha.MapNokshaScreen
-import com.example.ui.mapnoksha.MeasuredPlot
+import com.example.ui.common.MeasuredPlot
 import com.example.ui.planning.PlotPlanningScreen
 import com.example.ui.surveytools.DivisionToolsScreen
 import com.example.ui.surveytools.ShapeToolsScreen

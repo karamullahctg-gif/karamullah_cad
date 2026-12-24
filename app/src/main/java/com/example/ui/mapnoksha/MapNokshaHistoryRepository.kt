@@ -1,5 +1,7 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.DEFAULT_PLOT_COLORS
+import com.example.ui.common.MeasuredPlot
 import android.content.Context
 import com.example.model.DEFAULT_MOUZA_SCALE_INCHES
 import com.example.model.PointFData

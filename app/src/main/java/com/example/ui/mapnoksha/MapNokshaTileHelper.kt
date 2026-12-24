@@ -1,5 +1,6 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.GeoAreaCalculator
 import android.app.Application
 import android.graphics.Bitmap
 import com.example.model.COMMON_MOUZA_SCALES

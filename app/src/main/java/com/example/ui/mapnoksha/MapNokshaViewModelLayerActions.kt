@@ -1,5 +1,6 @@
 package com.example.ui.mapnoksha
 
+import com.example.ui.common.MapWorkspaceMode
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri

@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import com.example.model.PointFData
 import com.example.model.toBengaliDigits
-import com.example.ui.mapnoksha.MeasuredPlot
+import com.example.ui.common.MeasuredPlot
 import org.osmdroid.util.GeoPoint
 import java.util.Locale
 import java.util.UUID

@@ -3,7 +3,7 @@ package com.example.ui.digitize
 import android.graphics.Bitmap
 import android.graphics.RectF
 import com.example.model.PointFData
-import com.example.ui.autodag.AutoDagTileScanEngine
+import com.example.ui.common.AutoDagTileScanEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield

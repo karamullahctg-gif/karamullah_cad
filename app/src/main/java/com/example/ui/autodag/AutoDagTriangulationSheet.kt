@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.PointFData
 import com.example.model.toBengaliDigits
-import com.example.ui.mapnoksha.GeoAreaCalculator
+import com.example.ui.common.GeoAreaCalculator
 import com.example.ui.theme.BodyInk
 import com.example.ui.theme.MapBlue
 import com.example.ui.theme.MapBlueSoftBg
