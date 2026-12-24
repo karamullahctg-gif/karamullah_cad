@@ -267,6 +267,7 @@ internal object MapDigitizeTopologyHelper {
         var inkPx = 0
         var totalTransitions = 0
         var textRowBands = 0
+        var wideTextRows = 0
         var inInkRow = false
         var rowsInCurrentBand = 0
 
@@ -274,16 +275,26 @@ internal object MapDigitizeTopologyHelper {
             val rowOff = y * w
             var rowInk = 0
             var transitions = 0
+            var firstInkX = -1
+            var lastInkX = -1
             var prev = cleanedBorder[rowOff + ix0]
             for (x in ix0 until ix1) {
                 val cur = cleanedBorder[rowOff + x]
-                if (cur) rowInk++
+                if (cur) {
+                    rowInk++
+                    if (firstInkX < 0) firstInkX = x
+                    lastInkX = x
+                }
                 if (cur != prev) transitions++
                 prev = cur
             }
             inkPx += rowInk
             totalTransitions += transitions
-            val isTextLikeRow = rowInk >= (iw * 0.030f) && transitions >= 6
+            val rowSpan = if (firstInkX >= 0) (lastInkX - firstInkX) else 0
+            if (rowSpan >= (iw * 0.48f) && transitions >= 8) {
+                wideTextRows++
+            }
+            val isTextLikeRow = rowInk >= (iw * 0.035f) && transitions >= 6
             if (isTextLikeRow) {
                 rowsInCurrentBand++
                 if (!inInkRow && rowsInCurrentBand >= 2) {
@@ -299,12 +310,15 @@ internal object MapDigitizeTopologyHelper {
         val avgTransPerRow = totalTransitions.toFloat() / ih.toFloat()
         val aspect = bw.toFloat() / bh.toFloat()
 
-        // Multi-row printed legend / symbol table (e.g. "সাংকেতিক", "দাগ নং")
-        val isMultiRowLegend = textRowBands >= 2 && inkDensity in 0.015f..0.52f && avgTransPerRow >= 4.0f
+        // Multi-row printed legend / symbol table (e.g. "সাংকেতিক", "দাগ নং") spanning across the box
+        val isMultiRowLegend = textRowBands >= 4 && wideTextRows >= 2 &&
+            inkDensity in 0.03f..0.52f && avgTransPerRow >= 5.0f
         // Wide government certificate / attestation box ("সরকার কর্তৃক প্রদত্ত...")
-        val isWideCertificate = aspect >= 2.0f && rectangularity >= 0.62f && textRowBands >= 1 && inkDensity >= 0.016f
+        val isWideCertificate = aspect >= 2.15f && rectangularity >= 0.65f &&
+            textRowBands >= 2 && wideTextRows >= 2 && inkDensity >= 0.028f && avgTransPerRow >= 5.0f
         // High-frequency symbol/dotted-line table even when text lines merge slightly
-        val isDenseSymbolTable = rectangularity >= 0.65f && avgTransPerRow >= 7.5f && inkDensity in 0.025f..0.50f
+        val isDenseSymbolTable = rectangularity >= 0.68f && textRowBands >= 3 &&
+            wideTextRows >= 3 && avgTransPerRow >= 8.5f && inkDensity in 0.035f..0.50f
         return isMultiRowLegend || isWideCertificate || isDenseSymbolTable
     }
 
@@ -435,7 +449,9 @@ internal object MapDigitizeTopologyHelper {
                 val d1 = hypot(curr.x - prev.x, curr.y - prev.y)
                 val d2 = hypot(next.x - curr.x, next.y - curr.y)
                 val chord = hypot(next.x - prev.x, next.y - prev.y)
-                val isSpike = (d1 + d2) > 1e-3f && chord < (d1 + d2) * 0.56f && max(d1, d2) < 38f
+                val ratio = if ((d1 + d2) > 1e-3f) chord / (d1 + d2) else 1f
+                val maxLeg = max(d1, d2)
+                val isSpike = (ratio < 0.52f && maxLeg < 42f) || (ratio < 0.26f && maxLeg < 88f)
                 val isTiny = d1 < max(3.2f, epsilon * 1.15f) && d2 < max(3.2f, epsilon * 1.15f)
                 if (isSpike || isTiny) {
                     pts.removeAt(i)

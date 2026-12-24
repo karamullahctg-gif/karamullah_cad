@@ -403,9 +403,10 @@ internal object MapDigitizeTileScanEngine {
                                     if (wbChroma > inkChromaMax) inkChromaMax = wbChroma
                                 }
                             }
-                            // Exclude blue-ink plot numbers using white-balanced chroma so aged yellow/cream paper
-                            // casts (e.g. B-RG = -44) are neutralized without turning neutral black walls red.
-                            val isBlueInk = wbChroma > 10 && pLum < (pBg - 20f)
+                            // Protect dark anti-aliased black wall cores/edges from JPEG blue ringing while
+                            // excluding both strong blue digit cores (> 16) and faded blue digit edges (> 11, non-black-core).
+                            val isBlueInk = pLum < (pBg - 20f) &&
+                                (wbChroma > 16 || (wbChroma > 11 && pLum > pBg * 0.45f))
                             if (isBlueInk) {
                                 blueInkMask[dstRow + tx] = true
                                 rawBorder[dstRow + tx] = false

@@ -207,8 +207,7 @@ internal object MapDigitizeVectorEngine {
             }
         }
 
-        // Drop any small jagged text/symbol shards trapped inside rejected legend or certificate boxes
-        val prunedCandidates = if (rejectedTextBoxes.isEmpty()) {
+        val boxPruned = if (rejectedTextBoxes.isEmpty()) {
             finalCandidates
         } else {
             finalCandidates.filterNot { cand ->
@@ -219,6 +218,16 @@ internal object MapDigitizeVectorEngine {
                 }
             }
         }
+        val refScaleEarly = if (tileResult.usedFullResDisk) {
+            min(tileResult.avgScaleToSource, 1.0f)
+        } else {
+            tileResult.avgScaleToSource
+        }
+        val prunedCandidates = pruneTinyIsolatedMarginShards(
+            candidates = boxPruned,
+            cropAreaSrc = cropAreaSrc,
+            neighborGapPx = (24f * refScaleEarly).coerceIn(14f, 44f),
+        )
 
         // Stage 5: Sort + unified source-space shared-corner topology snap (92% -> 100%)
         onProgress(
@@ -583,6 +592,61 @@ internal object MapDigitizeVectorEngine {
                 scaled
             }
         }.getOrNull()
+    }
+
+    /**
+     * Drops tiny isolated floating text/symbol shards far away from the connected Mouza parcel fabric
+     * while preserving every real parcel (including small parcels attached to neighboring plots).
+     */
+    private fun pruneTinyIsolatedMarginShards(
+        candidates: List<TempPlotCandidate>,
+        cropAreaSrc: Double,
+        neighborGapPx: Float,
+    ): List<TempPlotCandidate> {
+        if (candidates.size < 12) return candidates
+        val sortedAreas = candidates.map { it.areaSqSourcePx }.sorted()
+        val medianArea = sortedAreas[sortedAreas.size / 2]
+        val maxShardArea = max(medianArea * 0.55, cropAreaSrc * 0.00055)
+
+        val bounds = Array(candidates.size) { idx ->
+            val pts = candidates[idx].points
+            var minX = Float.MAX_VALUE
+            var minY = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE
+            var maxY = -Float.MAX_VALUE
+            for (p in pts) {
+                if (p.x < minX) minX = p.x
+                if (p.y < minY) minY = p.y
+                if (p.x > maxX) maxX = p.x
+                if (p.y > maxY) maxY = p.y
+            }
+            RectF(minX, minY, maxX, maxY)
+        }
+
+        val kept = ArrayList<TempPlotCandidate>(candidates.size)
+        for (i in candidates.indices) {
+            val c = candidates[i]
+            if (c.areaSqSourcePx >= maxShardArea) {
+                kept.add(c)
+                continue
+            }
+            val bi = bounds[i]
+            val l = bi.left - neighborGapPx
+            val t = bi.top - neighborGapPx
+            val r = bi.right + neighborGapPx
+            val b = bi.bottom + neighborGapPx
+            var hasNeighbor = false
+            for (j in candidates.indices) {
+                if (i == j) continue
+                val bj = bounds[j]
+                if (bj.right >= l && bj.left <= r && bj.bottom >= t && bj.top <= b) {
+                    hasNeighbor = true
+                    break
+                }
+            }
+            if (hasNeighbor) kept.add(c)
+        }
+        return kept
     }
 
     private fun computeNormRect(pts: List<PointFData>, w: Int, h: Int): RectF? {
