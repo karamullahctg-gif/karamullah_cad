@@ -103,6 +103,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _storeCounts = MutableStateFlow(store.counts())
     val storeCounts: StateFlow<Map<String, Int>> = _storeCounts
+    val plotStore = com.mouza.vectorizer.training.PlotTrainingStore(app)
+    val hasPlotKindModel: Boolean = MainViewModelPlotTrainHelper.hasPlotKindModel(app)
+    private val _plotStoreCounts = MutableStateFlow(plotStore.counts())
+    val plotStoreCounts: StateFlow<Map<String, Int>> = _plotStoreCounts
     private val _busy = MutableStateFlow<String?>(null)
     val busy: StateFlow<String?> = _busy
     private val _report = MutableStateFlow<ModelEvaluator.Report?>(null)
@@ -577,11 +581,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return changedPlots to removedCorners
     }
 
-    /** একাধিক প্লটের ধরন একসাথে বদলানো (প্লট ↔ রাস্তা/খাল) */
+    /** একাধিক প্লটের ধরন একসাথে বদলানো (সাধারণ, পুকুর, পুকুর পাড়, বাড়ি/ভিটা, রাস্তা/খাল) + ট্রেনিং ডেটায় সংরক্ষণ */
     fun setPlotsKind(ids: Set<Int>, kind: com.mouza.vectorizer.core.PlotKind) {
         if (ids.isEmpty()) return
+        val before = _plots.value
         var count = 0
-        val updated = _plots.value.map { p ->
+        val updated = before.map { p ->
             if (p.id in ids && p.kind != kind) {
                 count++
                 p.copy(kind = kind, edited = true)
@@ -589,7 +594,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (count > 0) {
             setPlots(updated)
-            _toast.value = "${BanglaDigits.toBn(count.toString())}টি প্লট \"${kind.bn}\" করা হয়েছে"
+            val saved = MainViewModelPlotTrainHelper.saveManualLabel(plotStore, before, ids, kind, gray, textMask)
+            if (saved > 0) _plotStoreCounts.value = plotStore.counts()
+            val extra = if (saved > 0) " (ডেটায় $saved টি যোগ)" else ""
+            _toast.value = "${BanglaDigits.toBn(count.toString())}টি প্লট \"${kind.bn}\" করা হয়েছে$extra"
         } else {
             _toast.value = "সবগুলো আগেই \"${kind.bn}\""
         }
@@ -1229,13 +1237,65 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
                 _report.value?.let { File(store.root, "evaluation_report.csv").writeText(ModelEvaluator.toCsv(it)) }
                 val zip = store.zipTo(File(dir, "training_data.zip"))
-                val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", zip)
+                val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", zip)
                 Intent(Intent.ACTION_SEND).apply {
                     type = "application/zip"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             }
             _busy.value = null
             onIntent(Intent.createChooser(intent, "প্রশিক্ষণ ডেটা শেয়ার"))
+        }
+    }
+
+    // ---------- প্লটের ধরন (পুকুর/বাড়ি/রাস্তা) অফলাইন TFLite ট্রেনিং ----------
+    fun reclassifyAllPlots() {
+        val currentPlots = _plots.value
+        if (currentPlots.isEmpty()) return
+        viewModelScope.launch {
+            _busy.value = "পুকুর, বাড়ি ও রাস্তা শনাক্ত হচ্ছে…"
+            val (updated, msg) = withContext(Dispatchers.Default) {
+                MainViewModelPlotTrainHelper.reclassifyPlots(getApplication(), currentPlots, gray, textMask)
+            }
+            setPlots(updated)
+            _busy.value = null
+            _lastMsg.value = msg
+            _toast.value = msg
+        }
+    }
+
+    fun savePlotTrainingFromMap(includeAuto: Boolean) {
+        val currentPlots = _plots.value
+        viewModelScope.launch {
+            _busy.value = "প্লট প্যাচ সংরক্ষণ হচ্ছে…"
+            val msg = withContext(Dispatchers.Default) {
+                MainViewModelPlotTrainHelper.saveAllPlotsToTraining(
+                    getApplication(), plotStore, currentPlots, gray, textMask, includeAuto
+                )
+            }
+            _plotStoreCounts.value = plotStore.counts()
+            _busy.value = null
+            _lastMsg.value = msg
+        }
+    }
+
+    fun clearPlotTraining(prefix: String?) {
+        viewModelScope.launch {
+            _busy.value = "প্লট ডেটা মুছে ফেলা হচ্ছে…"
+            withContext(Dispatchers.Default) { plotStore.clear(prefix) }
+            _plotStoreCounts.value = plotStore.counts()
+            _busy.value = null
+            _lastMsg.value = "প্লট ট্রেনিং ডেটা মুছে ফেলা হয়েছে"
+        }
+    }
+
+    fun sharePlotTrainingData(onIntent: (Intent) -> Unit) {
+        viewModelScope.launch {
+            _busy.value = "প্লট ডেটা ZIP তৈরি হচ্ছে…"
+            val intent = withContext(Dispatchers.IO) {
+                MainViewModelPlotTrainHelper.buildSharePlotTrainingIntent(getApplication(), plotStore)
+            }
+            _busy.value = null
+            onIntent(Intent.createChooser(intent, "প্লট ট্রেনিং ডেটা শেয়ার"))
         }
     }
 
@@ -1291,7 +1351,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             f.inputStream().use { it.copyTo(z) }; z.closeEntry()
                         }
                     }
-                    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", zip)
+                    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", zip)
                     Intent(Intent.ACTION_SEND).apply {
                         type = "application/zip"
                         putExtra(Intent.EXTRA_STREAM, uri)
@@ -1335,7 +1395,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     com.mouza.vectorizer.ui.ExportKind.ALL_ZIP -> error("unreachable")
                 }
-                val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
+                val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", file)
                 Intent(Intent.ACTION_SEND).apply {
                     type = mime
                     putExtra(Intent.EXTRA_STREAM, uri)

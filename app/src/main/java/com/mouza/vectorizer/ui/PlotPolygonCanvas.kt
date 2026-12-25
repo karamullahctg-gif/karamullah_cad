@@ -444,3 +444,6 @@ private fun DrawScope.drawScene(
         drawCircle(if (k == sel) selColor else sideColor, (if (k == sel) 11.5f else 8.5f) / thin, q)
     }
 }
+
+private fun formatPlotNum(v: Double, d: Int): String =
+    BanglaDigits.toBn(String.format(java.util.Locale.US, "%.${d}f", v))

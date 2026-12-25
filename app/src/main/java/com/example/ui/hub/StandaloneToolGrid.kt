@@ -45,7 +45,7 @@ private data class StandaloneToolSpec(
 )
 
 /**
- * Clean 2-column grid of the 5 flagship standalone survey tools styled identically
+ * Clean 2-column grid of the 6 flagship standalone survey tools styled identically
  * to the শেপ ও ক্ষেত্রফল & জমি বন্টন 3D isometric cards below.
  */
 @Composable
@@ -97,7 +97,7 @@ internal fun StandaloneToolGrid(
         StandaloneToolSpec(
             titleBn = "মৌজা ডিজিটাইজড",
             subtitleBn = "AI বাংলা দাগ নম্বর ও ভেক্টর",
-            imageRes = R.drawable.img_tool_map_digitize,
+            imageRes = R.drawable.img_tool_mouza_vector,
             testTag = "hub_card_mouza_vector",
             onClick = onOpenMouzaVector,
         ),

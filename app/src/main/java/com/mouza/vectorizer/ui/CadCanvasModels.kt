@@ -77,6 +77,15 @@ data class CadCanvasSettings(
             return PLOT_PALETTE[idx]
         }
 
+        /** প্লটের ধরন অনুযায়ী আলাদা চেনার রঙ (পুকুর = নীল, বাড়ি = উষ্ণ হলুদ/কমলা, পাড় = টিল, রাস্তা/খাল = ধূসর)। */
+        fun plotKindColor(kind: com.mouza.vectorizer.core.PlotKind): Color? = when (kind) {
+            com.mouza.vectorizer.core.PlotKind.POND -> Color(0xFF0EA5E9)
+            com.mouza.vectorizer.core.PlotKind.POND_BANK -> Color(0xFF14B8A6)
+            com.mouza.vectorizer.core.PlotKind.HOUSE -> Color(0xFFF59E0B)
+            com.mouza.vectorizer.core.PlotKind.STRIP -> Color(0xFF94A3B8)
+            com.mouza.vectorizer.core.PlotKind.PLOT -> null
+        }
+
         val BG_SWATCHES = listOf(
             "কালো" to CadColors.CanvasBlack,
             "স্লেট" to CadColors.CanvasSlate,

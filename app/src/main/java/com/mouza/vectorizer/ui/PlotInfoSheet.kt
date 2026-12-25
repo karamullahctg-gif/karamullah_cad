@@ -3,6 +3,7 @@ package com.mouza.vectorizer.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -241,6 +242,34 @@ fun PlotInfoSheet(
                             "…আরও ${BanglaDigits.toBn((meas.sidesFt.size - 12).toString())}টি বাহু (এডিটরে দেখুন)",
                             style = MaterialTheme.typography.labelSmall,
                             color = CadColors.TextMuted,
+                        )
+                    }
+                }
+            }
+
+            // প্লটের ধরন পরিবর্তন (পুকুর/বাড়ি/রাস্তা — সাথে সাথে ট্রেনিং ডেটায় যুক্ত হয়)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "প্লটের ধরন (বদলালে অফলাইন ট্রেনিং ডেটায় যুক্ত হয়)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CadColors.TextSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    com.mouza.vectorizer.core.PlotKind.entries.forEach { k ->
+                        val selected = plot.kind == k
+                        val accent = CadCanvasSettings.plotKindColor(k) ?: CadColors.Gold
+                        FilterChip(
+                            selected = selected,
+                            onClick = { vm.setPlotsKind(setOf(plot.id), k) },
+                            label = { Text(k.shortBn, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.22f),
+                                selectedLabelColor = accent,
+                            ),
+                            modifier = Modifier.testTag("plot_sheet_kind_${k.id}"),
                         )
                     }
                 }

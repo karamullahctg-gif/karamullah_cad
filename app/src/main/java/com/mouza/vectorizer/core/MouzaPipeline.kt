@@ -113,9 +113,13 @@ class MouzaPipeline(private val ctx: Context) {
         check()
         progress("দাগ নম্বরের নিয়ম যাচাই…", 0.96f)
         val checked = DagValidator.validate(dags, maxDag, threshold).first
-        progress("প্লট শনাক্ত ও মাপা হচ্ছে…", 0.97f)
-        val plots = PlotExtractor.extract(lines, w, h, checked)
-        progress("সম্পন্ন: ${plots.size}টি প্লট", 1f)
+        progress("প্লট শনাক্ত ও মাপা হচ্ছে…", 0.96f)
+        val rawPlots = PlotExtractor.extract(lines, w, h, checked)
+        progress("পুকুর, বাড়ি ও রাস্তা আলাদা করা হচ্ছে…", 0.985f)
+        val (plots, _) = PlotClassifier.classifyAll(ctx, rawPlots, gray, masks.text)
+        val pondCount = plots.count { it.kind == PlotKind.POND }
+        val houseCount = plots.count { it.kind == PlotKind.HOUSE }
+        progress("সম্পন্ন: ${plots.size}টি প্লট (পুকুর $pondCount, বাড়ি $houseCount)", 1f)
         return Output(MapResult(w, h, mmPerPx, lines, shapes, checked, plots), masks.text, gray, negatives)
     }
 }

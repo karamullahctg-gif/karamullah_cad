@@ -126,6 +126,8 @@ fun ModelScreen(vm: MainViewModel, launch: (android.content.Intent) -> Unit) {
             Text("ZIP কম্পিউটারে নিয়ে training/train_bn_digits.py চালান। নতুন bn_digit_cnn.tflite, bn_digit_gate.tflite ও bn_digit_meta.json app/src/main/assets-এ রেখে অ্যাপ আবার বিল্ড করুন।",
                 style = MaterialTheme.typography.bodySmall)
         }
+
+        PlotTrainingCard(vm = vm, enabled = busy == null, launch = launch)
     }
 }
 

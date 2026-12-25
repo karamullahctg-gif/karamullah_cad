@@ -292,8 +292,9 @@ internal fun BoxScope.CadMultiSelectBar(
                         Icon(Icons.Outlined.Category, contentDescription = "ধরন", modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = showKindMenu, onDismissRequest = { onShowKindMenuChange(false) }) {
-                        DropdownMenuItem(text = { Text("সাধারণ প্লট হিসেবে") }, onClick = { onShowKindMenuChange(false); onSetKind(PlotKind.PLOT) })
-                        DropdownMenuItem(text = { Text("রাস্তা/খাল হিসেবে") }, onClick = { onShowKindMenuChange(false); onSetKind(PlotKind.STRIP) })
+                        PlotKind.entries.forEach { k ->
+                            DropdownMenuItem(text = { Text("${k.bn} হিসেবে") }, onClick = { onShowKindMenuChange(false); onSetKind(k) })
+                        }
                     }
                 }
                 FilledTonalButton(

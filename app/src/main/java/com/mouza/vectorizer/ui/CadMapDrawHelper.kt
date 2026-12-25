@@ -240,12 +240,16 @@ private fun DrawScope.drawCadPlotsAndLabels(
 
         val isMultiSelected = cp.plot.id in selectedPlotIds
         val isHighlighted = cp.plot.id == mergeFirstId || cp.plot.id == sheetPlotId
+        val kindColor = CadCanvasSettings.plotKindColor(cp.plot.kind)
         if (isMultiSelected) {
             drawPath(polyPath, CadColors.Gold.copy(alpha = 0.30f))
             drawPath(polyPath, CadColors.Gold, style = Stroke(width = strokePx * 2.1f, join = StrokeJoin.Round))
         } else if (isHighlighted) {
             drawPath(polyPath, CadColors.Cyan.copy(alpha = 0.28f))
             drawPath(polyPath, CadColors.Cyan, style = Stroke(width = strokePx * 1.9f, join = StrokeJoin.Round))
+        } else if (kindColor != null) {
+            drawPath(polyPath, kindColor.copy(alpha = if (settings.isLightBg) 0.30f else 0.28f))
+            drawPath(polyPath, kindColor.copy(alpha = 0.95f), style = Stroke(width = strokePx * 1.25f, join = StrokeJoin.Round))
         } else if (settings.colorizePlots) {
             val tint = CadCanvasSettings.plotTint(cp.plot.id)
             drawPath(polyPath, tint.copy(alpha = if (settings.isLightBg) 0.26f else 0.22f))
@@ -262,11 +266,12 @@ private fun DrawScope.drawCadPlotsAndLabels(
             val cx = vp.toScreenX(cp.cx)
             val cy = vp.toScreenY(cp.cy)
             val dagTextSize = (minDim * 0.24f).coerceIn(13f, 40f)
-            val showDagNow = settings.showDags && cp.plot.dag.isNotEmpty()
+            val kindTag = if (cp.plot.kind != com.mouza.vectorizer.core.PlotKind.PLOT) " [${cp.plot.kind.shortBn}]" else ""
+            val showDagNow = settings.showDags && (cp.plot.dag.isNotEmpty() || kindTag.isNotEmpty())
             val showAreaNow = settings.showArea && minDim > 42f
             if (showDagNow) {
                 dagPaint.textSize = dagTextSize
-                val label = BanglaDigits.toBn(cp.plot.dag)
+                val label = BanglaDigits.toBn(cp.plot.dag) + kindTag
                 nc.drawText(label, cx, cy + if (showAreaNow) -dagTextSize * 0.15f else dagTextSize * 0.35f, dagPaint)
             }
             if (showAreaNow) {

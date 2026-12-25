@@ -41,7 +41,7 @@ fun HomeScreen(
     err: UiState.Error?,
     onPick: () -> Unit,
 ) {
-    var hasimpur by remember { mutableStateOf(vm.preset === PipelineConfig.HASIMPUR) }
+    var selectedPreset by remember { mutableStateOf(vm.preset) }
     val savedProjects by vm.savedProjects.collectAsState()
     var deleteCandidateId by remember { mutableStateOf<String?>(null) }
 
@@ -234,27 +234,38 @@ fun HomeScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PresetCard(
                 title = "CS/RS সিট",
-                subtitle = "শিরোনাম, লেজেন্ড ও ফুটার বাদ",
-                selected = hasimpur,
+                subtitle = "হাশিমপুর-১ ও সাধারণ",
+                selected = selectedPreset === PipelineConfig.HASIMPUR,
                 icon = Icons.Outlined.CropFree,
                 modifier = Modifier.weight(1f).testTag("preset_cs_rs"),
                 onClick = {
-                    hasimpur = true
+                    selectedPreset = PipelineConfig.HASIMPUR
                     vm.preset = PipelineConfig.HASIMPUR
                 },
             )
             PresetCard(
+                title = "হাশিমপুর-৭",
+                subtitle = "নীল কালি ও পুকুরসহ",
+                selected = selectedPreset === PipelineConfig.HASIMPUR_SHEET_7,
+                icon = Icons.Outlined.Water,
+                modifier = Modifier.weight(1f).testTag("preset_hasimpur_7"),
+                onClick = {
+                    selectedPreset = PipelineConfig.HASIMPUR_SHEET_7
+                    vm.preset = PipelineConfig.HASIMPUR_SHEET_7
+                },
+            )
+            PresetCard(
                 title = "সাধারণ পাতা",
-                subtitle = "পুরো ছবি থেকে রেখা শনাক্ত",
-                selected = !hasimpur,
+                subtitle = "পুরো ছবি স্ক্যান",
+                selected = selectedPreset === PipelineConfig.GENERAL,
                 icon = Icons.Outlined.GridOn,
                 modifier = Modifier.weight(1f).testTag("preset_general"),
                 onClick = {
-                    hasimpur = false
+                    selectedPreset = PipelineConfig.GENERAL
                     vm.preset = PipelineConfig.GENERAL
                 },
             )

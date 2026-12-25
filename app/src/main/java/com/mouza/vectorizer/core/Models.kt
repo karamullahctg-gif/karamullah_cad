@@ -47,6 +47,15 @@ data class PipelineConfig(
                 FracRect(0.251, 0.815, 0.556, 1.0), // ফুটার/স্বাক্ষর
             ),
         )
+        /** হাশিমপুর (জে.এল. ২১, সিট ৭) নকশার জন্য ক্যালিব্রেট করা সেটিং (নীল কালির দাগ ও পুকুরের দাগ সংরক্ষণ)। */
+        val HASIMPUR_SHEET_7 = PipelineConfig(
+            blueRejectDb = -26.0,
+            roi = FracRect(0.45, 0.14, 0.82, 0.78),
+            ocrExclude = listOf(
+                FracRect(0.0, 0.0, 0.44, 1.0),
+                FracRect(0.83, 0.0, 1.0, 1.0),
+            ),
+        )
         val GENERAL = PipelineConfig()
     }
 }
@@ -93,7 +102,21 @@ data class DagNumber(
     val issues: Set<DagIssue> = emptySet(),
 )
 
-enum class PlotKind(val bn: String) { PLOT("প্লট"), STRIP("রাস্তা/খাল/সরু অংশ") }
+enum class PlotKind(val id: String, val bn: String, val shortBn: String) {
+    PLOT("plot", "সাধারণ জমি", "প্লট"),
+    POND("pond", "পুকুর", "পুকুর"),
+    POND_BANK("pond_bank", "পুকুর পাড়", "পাড়"),
+    HOUSE("house", "বাড়ি/ভিটা", "বাড়ি"),
+    STRIP("strip", "রাস্তা/খাল/সরু অংশ", "রাস্তা/খাল");
+
+    /** প্রধান পরিমাপযোগ্য জমি কি না (রাস্তা ও পাড় আলাদা ফিল্টারে দেখানো যায়)। */
+    val isPrimaryLand: Boolean get() = this == PLOT || this == POND || this == HOUSE
+
+    companion object {
+        fun fromId(id: String): PlotKind = entries.firstOrNull { it.id == id } ?: PLOT
+        fun fromNameSafe(name: String): PlotKind = entries.firstOrNull { it.name == name } ?: PLOT
+    }
+}
 
 /**
  * একটি প্লট (বদ্ধ বহুভুজ)। pts = কোণাগুলো (কাজের রেজোলিউশনের পিক্সেলে), ক্রমানুসারে।

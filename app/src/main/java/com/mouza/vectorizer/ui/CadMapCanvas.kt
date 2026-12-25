@@ -807,12 +807,17 @@ fun CadMapCanvas(
 
                         val isMultiSelected = cp.plot.id in selectedPlotIds
                         val isHighlighted = cp.plot.id == mergeFirstId || cp.plot.id == sheetPlotId
+                        val kindColor = CadCanvasSettings.plotKindColor(cp.plot.kind)
                         if (isMultiSelected) {
                             drawPath(polyPath, CadColors.Gold.copy(alpha = 0.30f))
                             drawPath(polyPath, CadColors.Gold, style = Stroke(width = strokePx * 2.1f, join = StrokeJoin.Round))
                         } else if (isHighlighted) {
                             drawPath(polyPath, CadColors.Cyan.copy(alpha = 0.28f))
                             drawPath(polyPath, CadColors.Cyan, style = Stroke(width = strokePx * 1.9f, join = StrokeJoin.Round))
+                        } else if (kindColor != null) {
+                            val fillAlpha = if (settings.isLightBg) 0.30f else 0.28f
+                            drawPath(polyPath, kindColor.copy(alpha = fillAlpha))
+                            drawPath(polyPath, kindColor.copy(alpha = 0.95f), style = Stroke(width = strokePx * 1.25f, join = StrokeJoin.Round))
                         } else if (settings.colorizePlots) {
                             val tint = CadCanvasSettings.plotTint(cp.plot.id)
                             val fillAlpha = if (settings.isLightBg) 0.26f else 0.22f
@@ -838,12 +843,13 @@ fun CadMapCanvas(
                             val cx = toScreenX(cp.cx)
                             val cy = toScreenY(cp.cy)
                             val dagTextSize = (minDim * 0.24f).coerceIn(13f, 40f)
-                            val showDagNow = settings.showDags && cp.plot.dag.isNotEmpty()
+                            val kindTag = if (cp.plot.kind != PlotKind.PLOT) " [${cp.plot.kind.shortBn}]" else ""
+                            val showDagNow = settings.showDags && (cp.plot.dag.isNotEmpty() || kindTag.isNotEmpty())
                             val showAreaNow = settings.showArea && minDim > 42f
 
                             if (showDagNow) {
                                 dagPaint.textSize = dagTextSize
-                                val label = BanglaDigits.toBn(cp.plot.dag)
+                                val label = BanglaDigits.toBn(cp.plot.dag) + kindTag
                                 val dy = if (showAreaNow) -dagTextSize * 0.15f else dagTextSize * 0.35f
                                 nc.drawText(label, cx, cy + dy, dagPaint)
                             }
@@ -1273,20 +1279,15 @@ fun CadMapCanvas(
                                     Icon(Icons.Outlined.Category, contentDescription = "ধরন", modifier = Modifier.size(18.dp))
                                 }
                                 DropdownMenu(expanded = showKindMenu, onDismissRequest = { showKindMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("সাধারণ প্লট হিসেবে") },
-                                        onClick = {
-                                            showKindMenu = false
-                                            vm.setPlotsKind(selectedPlotIds, PlotKind.PLOT)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("রাস্তা/খাল হিসেবে") },
-                                        onClick = {
-                                            showKindMenu = false
-                                            vm.setPlotsKind(selectedPlotIds, PlotKind.STRIP)
-                                        },
-                                    )
+                                    PlotKind.entries.forEach { k ->
+                                        DropdownMenuItem(
+                                            text = { Text("${k.bn} হিসেবে") },
+                                            onClick = {
+                                                showKindMenu = false
+                                                vm.setPlotsKind(selectedPlotIds, k)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                             FilledTonalButton(
@@ -1668,195 +1669,3 @@ private fun CadToolbarAction(
     }
 }
 
-@Composable
-private fun CanvasSettingsSheetContent(
-    settings: CadCanvasSettings,
-    hasScan: Boolean,
-    onChange: (CadCanvasSettings) -> Unit,
-    onDone: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp)
-            .navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("ক্যানভাস সেটিংস", style = MaterialTheme.typography.titleLarge, color = CadColors.TextPrimary)
-
-        // পেছনের রঙ
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("পেছনের রঙ", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CadCanvasSettings.BG_SWATCHES.forEach { (name, color) ->
-                    val selected = settings.backgroundColor == color
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                val nextLine = if (name == "কাগজ" && settings.lineColor == CadColors.Gold) {
-                                    Color(0xFF111827)
-                                } else if (name != "কাগজ" && settings.lineColor == Color(0xFF111827)) {
-                                    CadColors.Gold
-                                } else settings.lineColor
-                                val nextDag = if (name == "কাগজ") Color(0xFF1E293B) else Color(0xFFFFE58F)
-                                val nextArea = if (name == "কাগজ") Color(0xFF047857) else Color(0xFF94A3B8)
-                                onChange(
-                                    settings.copy(
-                                        backgroundColor = color,
-                                        lineColor = nextLine,
-                                        dagColor = nextDag,
-                                        areaColor = nextArea,
-                                    ),
-                                )
-                            },
-                        shape = RoundedCornerShape(12.dp),
-                        color = color,
-                        border = BorderStroke(
-                            if (selected) 2.dp else 1.dp,
-                            if (selected) CadColors.Gold else CadColors.Border,
-                        ),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                name,
-                                color = if (name == "কাগজ") Color(0xFF111827) else CadColors.TextPrimary,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // মূল নকশার স্বচ্ছতা (Opacity)
-        if (hasScan) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("পেছনের মূল নকশা কতটা স্পষ্ট", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-                    Text(
-                        "${BanglaDigits.toBn((settings.scanOpacity * 100).roundToInt().toString())}%",
-                        color = CadColors.Gold,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-                Slider(
-                    value = settings.scanOpacity,
-                    onValueChange = { onChange(settings.copy(scanOpacity = it, showScan = it > 0.02f)) },
-                    valueRange = 0f..1f,
-                )
-            }
-        }
-
-        // লাইনের রঙ
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("লাইনের রঙ", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CadCanvasSettings.LINE_SWATCHES.forEach { c ->
-                    ColorDot(
-                        color = c,
-                        selected = settings.lineColor == c,
-                        onClick = { onChange(settings.copy(lineColor = c)) },
-                    )
-                }
-            }
-        }
-
-        // দাগ নম্বরের রঙ
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("নম্বরের রঙ", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CadCanvasSettings.TEXT_SWATCHES.forEach { c ->
-                    ColorDot(
-                        color = c,
-                        selected = settings.dagColor == c,
-                        onClick = { onChange(settings.copy(dagColor = c)) },
-                    )
-                }
-            }
-        }
-
-        // লাইনের পুরুত্ব
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("রেখার পুরুত্ব", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-                Text(
-                    BanglaDigits.toBn(String.format(Locale.US, "%.1f", settings.strokeWidth)),
-                    color = CadColors.Gold,
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-            Slider(
-                value = settings.strokeWidth,
-                onValueChange = { onChange(settings.copy(strokeWidth = it)) },
-                valueRange = 0.8f..3.0f,
-            )
-        }
-
-        // প্রতিটি প্লটে আলাদা রঙ টগল
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("প্রতিটি প্লটে আলাদা রঙ", style = MaterialTheme.typography.bodyMedium, color = CadColors.TextPrimary)
-            Switch(
-                checked = settings.colorizePlots,
-                onCheckedChange = { onChange(settings.copy(colorizePlots = it)) },
-                modifier = Modifier.testTag("settings_toggle_colorize"),
-            )
-        }
-
-        // অতিরিক্ত রেখা টগল
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("অমিলিত অতিরিক্ত রেখা দেখান", style = MaterialTheme.typography.bodyMedium, color = CadColors.TextPrimary)
-            Switch(
-                checked = settings.showRawLines,
-                onCheckedChange = { onChange(settings.copy(showRawLines = it)) },
-            )
-        }
-
-        Button(
-            onClick = onDone,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            Text("ঠিক আছে", fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(10.dp))
-    }
-}
-
-@Composable
-private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(color)
-            .border(
-                width = if (selected) 3.dp else 1.dp,
-                color = if (selected) CadColors.Gold else CadColors.Border,
-                shape = CircleShape,
-            )
-            .clickable(onClick = onClick),
-    )
-}

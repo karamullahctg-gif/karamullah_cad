@@ -203,7 +203,7 @@ class ProjectStore(context: Context) {
                 po.optJSONObject("diagOv")?.let { dob ->
                     dob.keys().forEach { k -> k.toIntOrNull()?.let { diagOv[it] = dob.getDouble(k) } }
                 }
-                val kind = runCatching { PlotKind.valueOf(po.optString("kind", "PLOT")) }.getOrDefault(PlotKind.PLOT)
+                val kind = PlotKind.fromNameSafe(po.optString("kind", "PLOT"))
                 plots.add(
                     Plot(
                         id = po.getInt("id"),
