@@ -28,6 +28,7 @@ import com.example.ui.surveytools.TrackingToolsScreen
 import com.example.ui.theme.PantographTheme
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SurveyNavy
+import com.mouza.vectorizer.ui.MouzaVectorScreen
 
 private enum class AppDestination {
     HUB,
@@ -36,6 +37,7 @@ private enum class AppDestination {
     PLOT_PLANNING,
     AUTO_DAG,
     MAP_DIGITIZE,
+    MOUZA_VECTOR,
     SURVEY_TOOL,
 }
 
@@ -69,6 +71,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenAutoDag = { currentDestination = AppDestination.AUTO_DAG },
                             onOpenMapDigitize = { currentDestination = AppDestination.MAP_DIGITIZE },
+                            onOpenMouzaVector = { currentDestination = AppDestination.MOUZA_VECTOR },
                             onOpenSurveyTool = { tool ->
                                 activeSurveyToolId = tool.id
                                 currentDestination = AppDestination.SURVEY_TOOL
@@ -114,6 +117,9 @@ class MainActivity : ComponentActivity() {
                                 planningReturnTo = AppDestination.MAP_DIGITIZE
                                 currentDestination = AppDestination.PLOT_PLANNING
                             },
+                        )
+                        AppDestination.MOUZA_VECTOR -> MouzaVectorScreen(
+                            onBackToHub = { currentDestination = AppDestination.HUB },
                         )
                         AppDestination.SURVEY_TOOL -> {
                             val tool = SurveyToolId.fromId(activeSurveyToolId) ?: SurveyToolId.QUAD

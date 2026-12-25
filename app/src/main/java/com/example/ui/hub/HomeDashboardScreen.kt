@@ -76,6 +76,7 @@ fun HomeDashboardScreen(
     onOpenPlotPlanning: () -> Unit,
     onOpenAutoDag: () -> Unit = {},
     onOpenMapDigitize: () -> Unit = {},
+    onOpenMouzaVector: () -> Unit = {},
     onOpenSurveyTool: (SurveyToolId) -> Unit = {},
 ) {
     var visible by remember { mutableStateOf(false) }
@@ -131,7 +132,7 @@ fun HomeDashboardScreen(
                         border = BorderStroke(1.dp, InfoBannerBorder),
                     ) {
                         Text(
-                            text = "৫টি স্বতন্ত্র টুল",
+                            text = "৬টি স্বতন্ত্র টুল",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp,
@@ -142,7 +143,7 @@ fun HomeDashboardScreen(
                     }
                 }
 
-                // Tool Cards: 2×2 3D isometric grid matching শেপ ও ক্ষেত্রফল
+                // Tool Cards: 2×3 3D isometric grid matching শেপ ও ক্ষেত্রফল
                 AnimatedVisibility(
                     visible = visible,
                     enter = fadeIn() + slideInVertically(
@@ -156,6 +157,7 @@ fun HomeDashboardScreen(
                         onOpenAutoDag = onOpenAutoDag,
                         onOpenPlotPlanning = onOpenPlotPlanning,
                         onOpenMapDigitize = onOpenMapDigitize,
+                        onOpenMouzaVector = onOpenMouzaVector,
                     )
                 }
 

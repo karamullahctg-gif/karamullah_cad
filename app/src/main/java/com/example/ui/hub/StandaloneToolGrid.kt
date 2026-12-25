@@ -55,6 +55,7 @@ internal fun StandaloneToolGrid(
     onOpenAutoDag: () -> Unit,
     onOpenPlotPlanning: () -> Unit,
     onOpenMapDigitize: () -> Unit,
+    onOpenMouzaVector: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tools = listOf(
@@ -92,6 +93,13 @@ internal fun StandaloneToolGrid(
             imageRes = R.drawable.img_tool_map_digitize,
             testTag = "hub_card_map_digitize",
             onClick = onOpenMapDigitize,
+        ),
+        StandaloneToolSpec(
+            titleBn = "মৌজা ডিজিটাইজড",
+            subtitleBn = "AI বাংলা দাগ নম্বর ও ভেক্টর",
+            imageRes = R.drawable.img_tool_map_digitize,
+            testTag = "hub_card_mouza_vector",
+            onClick = onOpenMouzaVector,
         ),
     )
 

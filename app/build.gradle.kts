@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.pantograph.mqrzxk"
+    applicationId = "com.karamullah_Cad"
     minSdk = 24
     targetSdk = 37
     versionCode = 1
@@ -50,9 +50,7 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
   compileOptions {
@@ -63,6 +61,7 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources { noCompress += "tflite" }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -131,6 +130,9 @@ dependencies {
   implementation(libs.osmdroid)
   implementation(libs.retrofit)
   implementation(libs.tiff.bitmap.factory)
+  // MouzaVectorApp dependencies: OpenCV & TensorFlow Lite OCR
+  implementation("org.opencv:opencv:4.10.0")
+  implementation("org.tensorflow:tensorflow-lite:2.16.1")
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

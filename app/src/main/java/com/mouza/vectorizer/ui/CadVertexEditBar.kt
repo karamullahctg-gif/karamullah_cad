@@ -1,0 +1,212 @@
+package com.mouza.vectorizer.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mouza.vectorizer.ocr.BanglaDigits
+import com.mouza.vectorizer.ui.theme.CadColors
+
+/**
+ * মূল ম্যাপ ক্যানভাসে সম্পূর্ণ নকশা কোণা এডিটের ভাসমান নিচের টুলবার।
+ */
+@Composable
+fun CadVertexEditBar(
+    hasSelection: Boolean,
+    selectedPlotLabel: String,
+    sharedCount: Int,
+    canDelete: Boolean,
+    snapOn: Boolean,
+    onToggleSnap: () -> Unit,
+    onInsertCorner: () -> Unit,
+    onDeleteCorner: () -> Unit,
+    onNudge: (Float, Float) -> Unit,
+    onClearSelection: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = CadColors.Surface.copy(alpha = 0.96f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (hasSelection) CadColors.Cyan.copy(alpha = 0.7f) else CadColors.Border,
+        ),
+        shadowElevation = 8.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!hasSelection) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "সবুজ রিং = একাধিক প্লটের সংযোগ · যেকোনো কোণা টানুন বা ট্যাপ করুন",
+                        modifier = Modifier.weight(1f).padding(end = 6.dp),
+                        color = CadColors.TextSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    FilterChip(
+                        selected = snapOn,
+                        onClick = onToggleSnap,
+                        label = { Text("স্ন্যাপ", style = MaterialTheme.typography.labelSmall) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.MyLocation,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CadColors.GoldSoft,
+                            selectedLabelColor = CadColors.Gold,
+                            selectedLeadingIconColor = CadColors.Gold,
+                            containerColor = CadColors.SurfaceHigh,
+                            labelColor = CadColors.TextSecondary,
+                        ),
+                        modifier = Modifier.testTag("full_edit_snap_toggle"),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            selectedPlotLabel,
+                            color = CadColors.Cyan,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (sharedCount > 1) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = CadColors.Emerald.copy(alpha = 0.18f),
+                                border = BorderStroke(0.6.dp, CadColors.Emerald.copy(alpha = 0.6f)),
+                            ) {
+                                Text(
+                                    "${BanglaDigits.toBn(sharedCount.toString())}টি প্লটে যুক্ত",
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    color = CadColors.Emerald,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    FilterChip(
+                        selected = snapOn,
+                        onClick = onToggleSnap,
+                        label = { Text("স্ন্যাপ", style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CadColors.GoldSoft,
+                            selectedLabelColor = CadColors.Gold,
+                            containerColor = CadColors.SurfaceHigh,
+                            labelColor = CadColors.TextSecondary,
+                        ),
+                        modifier = Modifier.testTag("full_edit_snap_toggle_sel"),
+                    )
+                    IconButton(onClick = onClearSelection) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            contentDescription = "নির্বাচন বাদ দিন",
+                            tint = CadColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        onClick = onInsertCorner,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = CadColors.Cyan.copy(alpha = 0.16f),
+                            contentColor = CadColors.Cyan,
+                        ),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_add_corner"),
+                    ) {
+                        Icon(Icons.Outlined.AddCircleOutline, contentDescription = "কোণা যোগ", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("কোণা যোগ", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                    }
+                    FilledTonalButton(
+                        onClick = onDeleteCorner,
+                        enabled = canDelete,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = CadColors.Coral.copy(alpha = 0.16f),
+                            contentColor = CadColors.Coral,
+                        ),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_delete_corner"),
+                    ) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "কোণা বাদ", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("কোণা বাদ", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                // সূক্ষ্ম সরানো (০.৫ পিক্সেল করে)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "সূক্ষ্ম:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CadColors.TextMuted,
+                    )
+                    val st = 0.5f
+                    OutlinedButton(
+                        onClick = { onNudge(-st, 0f) },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text("←") }
+                    OutlinedButton(
+                        onClick = { onNudge(0f, -st) },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text("↑") }
+                    OutlinedButton(
+                        onClick = { onNudge(0f, st) },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text("↓") }
+                    OutlinedButton(
+                        onClick = { onNudge(st, 0f) },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text("→") }
+                }
+            }
+        }
+    }
+}
