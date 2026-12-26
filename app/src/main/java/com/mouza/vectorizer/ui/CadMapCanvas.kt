@@ -64,9 +64,7 @@ fun CadMapCanvas(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showReviewDialog by remember { mutableStateOf(false) }
     var sheetPlotId by remember { mutableStateOf<Int?>(null) }
-    var mode by remember {
-        mutableStateOf(CadMapMode.entries.firstOrNull { it.name == vm.mapModeName } ?: CadMapMode.OPEN)
-    }
+    var mode by remember { mutableStateOf(CadMapMode.fromSavedName(vm.mapModeName)) }
     var mergeFirstId by remember { mutableStateOf<Int?>(null) }
     var selectedPlotIds by remember { mutableStateOf(emptySet<Int>()) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
@@ -153,7 +151,7 @@ fun CadMapCanvas(
     // কোণা টানার সময় ম্যাগনিফাইং গ্লাসের জন্য ছোট হাই-রেজ ক্রপ
     LaunchedEffect(dragWorld, effectiveScale, mode) {
         val dPt = dragWorld
-        if (mode != CadMapMode.EDIT_CORNERS || dPt == null || viewSize.width == 0) {
+        if (mode != CadMapMode.EDIT || dPt == null || viewSize.width == 0) {
             loupeTile = null
             return@LaunchedEffect
         }
@@ -186,26 +184,13 @@ fun CadMapCanvas(
             CadModeStrip(
                 mode = mode,
                 onSelectMode = { m ->
-                    mode = m
-                    mergeFirstId = null
-                    livePlots = null
-                    dragCluster = emptyList()
-                    dragWorld = null
+                    mode = m; mergeFirstId = null; livePlots = null; dragCluster = emptyList(); dragWorld = null
                     if (m != CadMapMode.MULTI) selectedPlotIds = emptySet()
-                    if (m != CadMapMode.EDIT_CORNERS) selectedCorner = null
+                    if (m != CadMapMode.EDIT) selectedCorner = null
                     if (m != CadMapMode.DRAW_EDGE && m != CadMapMode.FREE_LINE && m != CadMapMode.CURVE_LINE) {
-                        drawStartPt = null
-                        curveCtrlPt = null
-                        drawChainCount = 0
-                    } else if (m != CadMapMode.CURVE_LINE) {
-                        curveCtrlPt = null
-                    }
+                        drawStartPt = null; curveCtrlPt = null; drawChainCount = 0
+                    } else if (m != CadMapMode.CURVE_LINE) curveCtrlPt = null
                     vm.clearToast()
-                },
-                onWeldBorders = {
-                    livePlots = null; dragCluster = emptyList(); dragWorld = null
-                    selectedCorner = null; drawStartPt = null; curveCtrlPt = null
-                    vm.weldSharedBorders()
                 },
             )
         }
@@ -238,131 +223,106 @@ fun CadMapCanvas(
                 .background(settings.backgroundColor)
                 .onSizeChanged { viewSize = it }
                 .then(
-                    if (mode == CadMapMode.EDIT_CORNERS) {
-                        Modifier.pointerInput(CadMapMode.EDIT_CORNERS) {
-                            var lastTapTime = 0L
-                            var lastTapPos = Offset.Zero
+                    if (mode == CadMapMode.EDIT) {
+                        Modifier.pointerInput(CadMapMode.EDIT) {
+                            var lastTapTime = 0L; var lastTapPos = Offset.Zero
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val startPlots = latestPlots
                                 val cluster = hitVertexCluster(down.position, startPlots, latestZoom, latestPan, latestViewSize)
-                                var moved = false
-                                var multi = false
+                                val edgeHit = if (cluster.isEmpty()) {
+                                    CadMapGestureHelper.hitEdgeCluster(down.position, startPlots, mapW, mapH, latestZoom, latestPan, latestViewSize, vertexHitPx * 0.72f)
+                                } else null
+                                var moved = false; var multi = false
+                                var draggingVertex = false; var draggingEdge = false
+                                var edgeDx = 0f; var edgeDy = 0f
                                 var curWorld = if (cluster.isNotEmpty()) {
                                     val (pid, vi) = cluster[0]
-                                    val pl = startPlots.firstOrNull { it.id == pid }
-                                    if (pl != null) Offset(pl.pts[2 * vi], pl.pts[2 * vi + 1]) else null
+                                    startPlots.firstOrNull { it.id == pid }?.let { Offset(it.pts[2 * vi], it.pts[2 * vi + 1]) }
                                 } else null
-                                var draggingVertex = false
-
                                 while (true) {
                                     val ev = awaitPointerEvent()
                                     val pressed = ev.changes.filter { it.pressed }
                                     if (pressed.isEmpty()) break
                                     if (pressed.size >= 2) {
-                                        if (draggingVertex) {
-                                            draggingVertex = false
-                                            livePlots = null
-                                            dragCluster = emptyList()
-                                            dragWorld = null
+                                        if (draggingVertex || draggingEdge) {
+                                            draggingVertex = false; draggingEdge = false
+                                            livePlots = null; dragCluster = emptyList(); dragWorld = null
                                         }
                                         multi = true
-                                        val gZoom = ev.calculateZoom()
-                                        val c = ev.calculateCentroid()
-                                        val drag = ev.calculatePan()
-                                        val oldZ = zoom
-                                        val newZ = (zoom * gZoom).coerceIn(0.8f, 80f)
-                                        val ratio = newZ / oldZ
-                                        val cx = viewSize.width * 0.5f
-                                        val cy = viewSize.height * 0.5f
-                                        if (c != Offset.Unspecified) {
-                                            val dx = c.x - cx - pan.x
-                                            val dy = c.y - cy - pan.y
-                                            pan = Offset(pan.x + drag.x - dx * (ratio - 1f), pan.y + drag.y - dy * (ratio - 1f))
-                                        } else {
-                                            pan += drag
-                                        }
-                                        zoom = newZ
-                                        ev.changes.forEach { it.consume() }
+                                        val gZoom = ev.calculateZoom(); val c = ev.calculateCentroid(); val drag = ev.calculatePan()
+                                        val oldZ = zoom; val newZ = (zoom * gZoom).coerceIn(0.8f, 80f); val ratio = newZ / oldZ
+                                        val cx = viewSize.width * 0.5f; val cy = viewSize.height * 0.5f
+                                        pan = if (c != Offset.Unspecified) {
+                                            Offset(pan.x + drag.x - (c.x - cx - pan.x) * (ratio - 1f), pan.y + drag.y - (c.y - cy - pan.y) * (ratio - 1f))
+                                        } else pan + drag
+                                        zoom = newZ; ev.changes.forEach { it.consume() }
                                     } else if (!multi) {
                                         val ch = pressed[0]
                                         if (!moved && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                                             moved = true
                                             if (cluster.isNotEmpty() && curWorld != null) {
-                                                draggingVertex = true
-                                                dragCluster = cluster
-                                                selectedCorner = cluster[0]
-                                                dragFinger = ch.position
-                                                dragWorld = curWorld
-                                                livePlots = startPlots
+                                                draggingVertex = true; dragCluster = cluster; selectedCorner = cluster[0]
+                                                dragFinger = ch.position; dragWorld = curWorld; livePlots = startPlots
+                                            } else if (edgeHit != null && latestZoom >= 1.25f) {
+                                                draggingEdge = true; selectedCorner = edgeHit.primaryPlotId to edgeHit.primaryEdgeIdx
+                                                dragFinger = ch.position; livePlots = startPlots
                                             }
                                         }
                                         if (moved) {
                                             val delta = ch.position - ch.previousPosition
+                                            val bs = if (viewSize.width == 0 || viewSize.height == 0) 1f else minOf(viewSize.width / mapW, viewSize.height / mapH) * 0.96f
+                                            val eff = (bs * zoom).coerceAtLeast(1e-4f)
                                             if (draggingVertex && curWorld != null) {
-                                                val bs = if (viewSize.width == 0 || viewSize.height == 0) 1f else minOf(viewSize.width / mapW, viewSize.height / mapH) * 0.96f
-                                                val eff = (bs * zoom).coerceAtLeast(1e-4f)
-                                                curWorld = Offset(
-                                                    (curWorld!!.x + delta.x / eff).coerceIn(0f, mapW),
-                                                    (curWorld!!.y + delta.y / eff).coerceIn(0f, mapH),
-                                                )
+                                                curWorld = Offset((curWorld.x + delta.x / eff).coerceIn(0f, mapW), (curWorld.y + delta.y / eff).coerceIn(0f, mapH))
+                                                dragFinger = ch.position; dragWorld = curWorld
+                                                // জালের মতো সরাসরি যুক্ত সব পাশের প্লট একসাথে টেনে দেখানো
+                                                livePlots = moveCluster(startPlots, cluster, curWorld.x, curWorld.y)
+                                            } else if (draggingEdge && edgeHit != null) {
+                                                edgeDx += delta.x / eff; edgeDy += delta.y / eff
                                                 dragFinger = ch.position
-                                                dragWorld = curWorld
-                                                // টানার সময় অন্য প্লট ও বাহু স্থির রাখুন; ছাড়ার পর সব প্লট অটো-অ্যাডজাস্ট হবে
-                                                livePlots = moveCluster(startPlots, listOf(cluster[0]), curWorld!!.x, curWorld!!.y)
-                                            } else {
-                                                pan += delta
-                                            }
+                                                livePlots = CadMapGestureHelper.moveEdgeCluster(startPlots, edgeHit, edgeDx, edgeDy, mapW, mapH)
+                                            } else pan += delta
                                             ch.consume()
                                         }
                                     }
                                 }
-
                                 if (draggingVertex && curWorld != null) {
-                                    var finalX = curWorld!!.x
-                                    var finalY = curWorld!!.y
-                                    var snapLabel = ""
+                                    var finalX = curWorld.x; var finalY = curWorld.y; var snapLabel = ""
                                     if (latestSnapOn) {
                                         val bs = if (viewSize.width == 0 || viewSize.height == 0) 1f else minOf(viewSize.width / mapW, viewSize.height / mapH) * 0.96f
                                         val eff = (bs * zoom).coerceAtLeast(1e-4f)
-                                        val rad = (snapScreenPx / eff).coerceIn(1.5f, 12f)
-                                        val snap = vm.snapIndex()?.snap(finalX, finalY, rad, excludePlot = cluster[0].first)
+                                        val snap = vm.snapIndex()?.snap(finalX, finalY, (snapScreenPx / eff).coerceIn(1.5f, 12f), excludePlot = cluster[0].first)
                                         if (snap != null && snap.kind != CornerEditor.SnapKind.NONE) {
-                                            finalX = snap.x
-                                            finalY = snap.y
-                                            snapLabel = " · স্ন্যাপ: ${snap.kind.bn}"
+                                            finalX = snap.x; finalY = snap.y; snapLabel = " · স্ন্যাপ: ${snap.kind.bn}"
                                         }
                                     }
-                                    val movedPlots = moveCluster(startPlots, cluster, finalX, finalY)
                                     val weldedRes = com.mouza.vectorizer.core.PlotTopology.weld(
-                                        movedPlots,
-                                        vertexTol = 4.5f,
-                                        edgeTol = 4.5f,
-                                        markEdited = false,
+                                        moveCluster(startPlots, cluster, finalX, finalY), vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2,
                                     )
-                                    livePlots = null
-                                    dragCluster = emptyList()
-                                    dragWorld = null
+                                    livePlots = null; dragCluster = emptyList(); dragWorld = null
                                     val juncNote = if (weldedRes.insertedJunctions > 0) " · ${BanglaDigits.toBn(weldedRes.insertedJunctions.toString())} T-জংশন" else ""
-                                    val msg = if (cluster.size > 1) {
-                                        "${BanglaDigits.toBn(cluster.size.toString())}টি প্লটের সংযোগস্থল অ্যাডজাস্ট হয়েছে$snapLabel$juncNote"
-                                    } else {
-                                        "কোণা অ্যাডজাস্ট হয়েছে$snapLabel$juncNote"
-                                    }
+                                    val msg = if (cluster.size > 1) "${BanglaDigits.toBn(cluster.size.toString())}টি প্লটের সাধারণ কোণা অ্যাডজাস্ট$snapLabel$juncNote" else "কোণা অ্যাডজাস্ট হয়েছে$snapLabel$juncNote"
                                     vm.commitLivePlots(weldedRes.plots, msg)
+                                } else if (draggingEdge && edgeHit != null) {
+                                    val weldedRes = com.mouza.vectorizer.core.PlotTopology.weld(
+                                        CadMapGestureHelper.moveEdgeCluster(startPlots, edgeHit, edgeDx, edgeDy, mapW, mapH),
+                                        vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2,
+                                    )
+                                    livePlots = null; dragCluster = emptyList(); dragWorld = null
+                                    vm.commitLivePlots(weldedRes.plots, "সাধারণ বাহু সরে গেছে (${BanglaDigits.toBn(edgeHit.uniquePlotCount.toString())}টি প্লট)")
                                 } else if (!moved && !multi) {
                                     val now = android.os.SystemClock.uptimeMillis()
-                                    if (cluster.isNotEmpty()) {
-                                        selectedCorner = cluster[0]
-                                        vm.clearToast()
+                                    val wPt = latestVp.toWorld(down.position.x, down.position.y)
+                                    if (cluster.isNotEmpty() && latestZoom >= 1.5f) {
+                                        selectedCorner = cluster[0]; vm.clearToast()
                                     } else if (now - lastTapTime < 280L && (down.position - lastTapPos).getDistance() < 60f) {
-                                        zoom = 1f
-                                        pan = Offset.Zero
-                                    } else {
-                                        selectedCorner = null
-                                    }
-                                    lastTapTime = now
-                                    lastTapPos = down.position
+                                        zoom = 1f; pan = Offset.Zero
+                                    } else if (wPt.x in 0f..mapW && wPt.y in 0f..mapH) {
+                                        val hit = vm.plotAt(wPt.x, wPt.y)
+                                        if (hit != null) { sheetPlotId = hit.id; selectedCorner = null } else selectedCorner = null
+                                    } else selectedCorner = null
+                                    lastTapTime = now; lastTapPos = down.position
                                 }
                             }
                         }
@@ -400,7 +360,7 @@ fun CadMapCanvas(
                                                     vm.showToast(if (count > 0) "${BanglaDigits.toBn(count.toString())}টি $unitLabel আঁকা শেষ" else "বিন্দু বাতিল করা হয়েছে")
                                                 }
                                             }
-                                            CadMapMode.DELETE_EDGE, CadMapMode.DELETE_LINE -> Unit
+                                            CadMapMode.ERASE -> Unit
                                             else -> { zoom = 1f; pan = Offset.Zero }
                                         }
                                     },
@@ -410,7 +370,7 @@ fun CadMapCanvas(
                                         if (wPt.x !in 0f..mapW || wPt.y !in 0f..mapH) return@detectTapGestures
                                         val eff = curVp.effectiveScale
                                         when (mode) {
-                                            CadMapMode.OPEN -> sheetPlotId = vm.plotAt(wPt.x, wPt.y)?.id
+                                            CadMapMode.EDIT -> Unit
                                             CadMapMode.MULTI -> {
                                                 val hit = vm.plotAt(wPt.x, wPt.y)
                                                 if (hit != null) {
@@ -420,18 +380,6 @@ fun CadMapCanvas(
                                                 }
                                             }
                                             CadMapMode.FILL -> vm.fillAt(wPt.x, wPt.y)
-                                            CadMapMode.MERGE -> {
-                                                val first = latestMergeFirst
-                                                if (first == null) {
-                                                    val p = vm.plotAt(wPt.x, wPt.y)
-                                                    if (p == null) vm.clearToast() else {
-                                                        mergeFirstId = p.id
-                                                        vm.showToast("প্রথম প্লট বাছা হয়েছে; এবার পাশের প্লটে ট্যাপ করুন")
-                                                    }
-                                                } else {
-                                                    vm.mergeAt(first, wPt.x, wPt.y); mergeFirstId = null
-                                                }
-                                            }
                                             CadMapMode.DRAW_EDGE -> {
                                                 val snapWorldR = (snapScreenPx / eff).coerceAtLeast(3f)
                                                 val snapped = vm.snapIndex()?.snap(wPt.x, wPt.y, snapWorldR, excludePlot = -1)
@@ -446,7 +394,7 @@ fun CadMapCanvas(
                                                     drawStartPt = Offset(sx, sy); drawChainCount += 1
                                                 }
                                             }
-                                            CadMapMode.DELETE_EDGE -> vm.deleteEdgeAt(wPt.x, wPt.y, (vertexHitPx / eff).coerceAtLeast(4f))
+                                            CadMapMode.ERASE -> vm.deleteLineAt(wPt.x, wPt.y, (vertexHitPx / eff).coerceAtLeast(4f))
                                             CadMapMode.FREE_LINE -> {
                                                 val snapWorldR = (snapScreenPx / eff).coerceAtLeast(3f)
                                                 val snapped = vm.snapIndex()?.snap(wPt.x, wPt.y, snapWorldR, excludePlot = -1)
@@ -476,8 +424,6 @@ fun CadMapCanvas(
                                                     }
                                                 }
                                             }
-                                            CadMapMode.DELETE_LINE -> vm.deleteLineAt(wPt.x, wPt.y, (vertexHitPx / eff).coerceAtLeast(4f))
-                                            CadMapMode.EDIT_CORNERS -> Unit
                                         }
                                     },
                                 )
@@ -567,15 +513,15 @@ fun CadMapCanvas(
                 )
             }
 
-            // সম্পূর্ণ নকশা কোণা এডিটের ভাসমান টুলবার
-            if (mode == CadMapMode.EDIT_CORNERS && !settings.beforeAfter) {
+            // সম্পূর্ণ নকশা কোণা এডিটের ভাসমান টুলবার (শুধু কোণা সিলেক্ট হলে দেখায় যাতে ম্যাপ খোলা থাকে)
+            if (mode == CadMapMode.EDIT && selectedCorner != null && !settings.beforeAfter) {
                 val sel = selectedCorner
                 val selPlot = sel?.let { (pid, _) -> displayPlots.firstOrNull { it.id == pid } }
                 val selCluster = remember(sel, displayPlots) {
                     if (sel != null && selPlot != null && sel.second in 0 until selPlot.n) {
                         val ox = selPlot.pts[2 * sel.second]
                         val oy = selPlot.pts[2 * sel.second + 1]
-                        listOf(sel) + CornerEditor.sharedCorners(displayPlots, sel.first, ox, oy, tol = 2.5f)
+                        listOf(sel) + CornerEditor.sharedCorners(displayPlots, sel.first, ox, oy, tol = 3.5f)
                     } else emptyList()
                 }
                 val selLabel = if (selPlot != null) {
@@ -591,8 +537,9 @@ fun CadMapCanvas(
                     onToggleSnap = { editSnapOn = !editSnapOn },
                     onInsertCorner = {
                         if (sel != null && selPlot != null && sel.second in 0 until selPlot.n) {
-                            val (updated, nextSel) = CadMapGestureHelper.insertCorner(plots, selPlot, sel.second)
-                            vm.commitLivePlots(updated, "নতুন কোণা যোগ করা হয়েছে")
+                            val (updated, nextSel, sharedCnt) = CadMapGestureHelper.insertCorner(plots, selPlot, sel.second)
+                            val msg = if (sharedCnt > 0) "সাধারণ কোণা দুই পাশের প্লটে যোগ হয়েছে" else "নতুন কোণা যোগ করা হয়েছে"
+                            vm.commitLivePlots(updated, msg)
                             selectedCorner = nextSel
                         }
                     },
@@ -702,6 +649,11 @@ fun CadMapCanvas(
                 settings = settings,
                 hasScan = scanImage != null,
                 onChange = { settings = it },
+                onWeldBorders = {
+                    livePlots = null; dragCluster = emptyList(); dragWorld = null
+                    selectedCorner = null; drawStartPt = null; curveCtrlPt = null
+                    vm.weldSharedBorders()
+                },
                 onDone = { showSettingsSheet = false },
             )
         }
@@ -730,6 +682,14 @@ fun CadMapCanvas(
                 val id = activeSheetPlot.id
                 sheetPlotId = null
                 vm.openPlot(id)
+            },
+            onEditOnMap = {
+                val target = activeSheetPlot
+                sheetPlotId = null
+                mode = CadMapMode.EDIT
+                selectedCorner = target.id to 0
+                if (zoom < 2.2f && target.n >= 3) zoom = 2.8f
+                vm.showToast("ম্যাপেই কোণা বা বাহু টানুন—অটো-সেভ হবে")
             },
             currentIndex = activeIdx,
             totalCount = orderedPlots.size,

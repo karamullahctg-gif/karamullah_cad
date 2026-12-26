@@ -8,16 +8,24 @@ import com.mouza.vectorizer.core.Polyline
 import com.mouza.vectorizer.ui.theme.CadColors
 
 enum class CadMapMode(val bn: String, val hint: String) {
-    OPEN("খুলুন", "প্লটে ট্যাপ করলে তার মাপ ও এডিটর খুলবে"),
-    EDIT_CORNERS("কোণা এডিট", "কোণা টেনে সরান; ফাঁকা জায়গায় টানলে ম্যাপ সরবে"),
+    EDIT("তথ্য/এডিট", "প্লটে ট্যাপে তথ্য; কোণা বা বাহু টানলে জালের মতো এডিট হবে"),
     MULTI("বাছাই", "একাধিক প্লটে ট্যাপ করে বাছাই করুন; নিচে একসাথে এডিট করুন"),
     FILL("দাগ ফিল", "বাদ পড়া প্লটের ভেতরে ট্যাপ করুন; নতুন প্লট তৈরি হবে"),
-    MERGE("জোড়া", "প্রথমে একটি প্লটে, তারপর পাশের প্লটে ট্যাপ করুন"),
-    DRAW_EDGE("বাহু আঁকা", "এক পয়েন্ট থেকে আরেক পয়েন্টে ট্যাপ করলে নতুন বাহু তৈরি ও প্লট ভাগ হবে"),
-    DELETE_EDGE("বাহু মোছা", "মাঝের বাহুতে ট্যাপ করলে প্লট জোড়া হবে; বাইরের বাহু মুছলে পাশের বাহু জুড়ে যাবে"),
-    FREE_LINE("মুক্ত রেখা", "প্লটের ভেতরে বা বাইরে যেকোনো জায়গায় পরপর ট্যাপ করে রেখা আঁকুন"),
+    DRAW_EDGE("বাহু আঁকা", "এক সীমানা থেকে উল্টো সীমানায় ট্যাপ করলে প্লট ভাগ হবে"),
+    ERASE("মোছা", "বাহু বা রেখায় ট্যাপ করে মুছুন; মাঝের বাহু মুছলে প্লট জোড়া হবে"),
     CURVE_LINE("বক্র রেখা", "শুরু → মাঝের বাঁক → শেষ বিন্দুতে ট্যাপ করলে স্মুথ কার্ভ আঁকা হবে"),
-    DELETE_LINE("রেখা মোছা", "যেকোনো মুক্ত, বক্র বা মূল রেখায় ট্যাপ করে মুছে ফেলুন"),
+    FREE_LINE("মুক্ত রেখা", "প্লটের ভেতরে বা বাইরে যেকোনো জায়গায় পরপর ট্যাপ করে রেখা আঁকুন");
+
+    companion object {
+        val PRIMARY_MODES = listOf(EDIT, MULTI, FILL, DRAW_EDGE, ERASE)
+        val EXTRA_DRAW_MODES = listOf(CURVE_LINE, FREE_LINE)
+
+        fun fromSavedName(name: String): CadMapMode = when (name) {
+            "OPEN", "EDIT_CORNERS", "EDIT" -> EDIT
+            "DELETE_EDGE", "DELETE_LINE", "MERGE", "ERASE" -> ERASE
+            else -> entries.firstOrNull { it.name == name } ?: EDIT
+        }
+    }
 }
 
 data class CadCanvasSettings(

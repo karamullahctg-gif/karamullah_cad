@@ -184,11 +184,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _deleted.value = emptyList(); negatives = null; _report.value = null
             _scanPreview.value = loaded.scanPreview
             resetMapViewport()
-            mapModeName = "OPEN"
-            snapIndex = null; _preview.value = null
-            plotUndo.clear(); plotRedo.clear(); _canUndoPlots.value = false; _canRedoPlots.value = false
-            val preview = _preview.value ?: emptyPreview
-            _state.value = UiState.Done(loaded.result, preview)
+            mapModeName = "EDIT"; snapIndex = null; _preview.value = null
+            plotUndo.clear(); plotRedo.clear(); perPlotHistory.clear(); _canUndoPlots.value = false; _canRedoPlots.value = false
+            _state.value = UiState.Done(loaded.result, _preview.value ?: emptyPreview)
         }
     }
 
@@ -228,8 +226,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _selected.value = null; _needsScaleConfirmation.value = false; _state.value = UiState.Idle
         baseResult = null; gray = null; textMask = null; _scanPreview.value = null; _preview.value = null
         _dags.value = emptyList(); _plots.value = emptyList(); _lines.value = emptyList(); _customLines.value = emptyList()
-        plotUndo.clear(); plotRedo.clear(); _canUndoPlots.value = false; _canRedoPlots.value = false
-        snapIndex = null; currentProjectId = null; resetMapViewport(); mapModeName = "OPEN"; closeHrDecoder()
+        plotUndo.clear(); plotRedo.clear(); perPlotHistory.clear(); _canUndoPlots.value = false; _canRedoPlots.value = false
+        snapIndex = null; currentProjectId = null; resetMapViewport(); mapModeName = "EDIT"; closeHrDecoder()
         viewModelScope.launch(Dispatchers.IO) {
             if (r != null) runCatching {
                 projectStore.save(id, name, base ?: r, scan, MainViewModelIoHelper.buildHrWriter(g), custom)
@@ -263,10 +261,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _lines.value = out.result.lines
                 _customLines.value = emptyList()
                 snapIndex = null; _preview.value = null
-                plotUndo.clear(); plotRedo.clear(); _canUndoPlots.value = false; _canRedoPlots.value = false
-                currentProjectId = null
-                resetMapViewport()
-                mapModeName = "OPEN"
+                plotUndo.clear(); plotRedo.clear(); perPlotHistory.clear(); _canUndoPlots.value = false; _canRedoPlots.value = false
+                currentProjectId = null; resetMapViewport(); mapModeName = "EDIT"
                 _needsScaleConfirmation.value = true
                 _state.value = UiState.Done(out.result, emptyPreview)
                 scheduleProjectSave()
@@ -338,41 +334,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _canRedoPlots = MutableStateFlow(false)
     val canRedoPlots: StateFlow<Boolean> = _canRedoPlots
 
+    private val perPlotHistory = com.mouza.vectorizer.core.PerPlotHistory()
+    val perPlotHistoryVersion: StateFlow<Int> = perPlotHistory.version
     private fun pushSnapshot() {
         plotUndo.addLast(MapSnapshot(_plots.value, _lines.value, _customLines.value))
         while (plotUndo.size > 30) plotUndo.removeFirst()
-        plotRedo.clear()
-        _canUndoPlots.value = true
-        _canRedoPlots.value = false
+        plotRedo.clear(); _canUndoPlots.value = true; _canRedoPlots.value = false
     }
-
     private fun setPlots(list: List<Plot>) {
-        pushSnapshot()
-        _plots.value = list; snapIndex = null
-        refreshPreview()
-        scheduleProjectSave()
+        val before = _plots.value
+        pushSnapshot(); perPlotHistory.recordTransition(before, list)
+        _plots.value = list; snapIndex = null; refreshPreview(); scheduleProjectSave()
+    }
+    fun canUndoPlot(plotId: Int): Boolean = perPlotHistory.canUndo(plotId)
+    fun canRedoPlot(plotId: Int): Boolean = perPlotHistory.canRedo(plotId)
+    fun undoSinglePlot(plotId: Int): Boolean = applyPerPlotHistory(perPlotHistory.undo(plotId, _plots.value))
+    fun redoSinglePlot(plotId: Int): Boolean = applyPerPlotHistory(perPlotHistory.redo(plotId, _plots.value))
+    private fun applyPerPlotHistory(res: com.mouza.vectorizer.core.PerPlotHistory.Result): Boolean = when (res) {
+        is com.mouza.vectorizer.core.PerPlotHistory.Result.Conflict -> { _toast.value = res.reasonBn; false }
+        is com.mouza.vectorizer.core.PerPlotHistory.Result.Ok -> {
+            pushSnapshot(); _plots.value = res.plots; snapIndex = null; refreshPreview(); scheduleProjectSave()
+            _toast.value = res.message; true
+        }
     }
     fun undoPlots() {
         val prev = plotUndo.removeLastOrNull() ?: return
         plotRedo.addLast(MapSnapshot(_plots.value, _lines.value, _customLines.value))
-        _plots.value = prev.plots
-        _lines.value = prev.lines
-        _customLines.value = prev.customLines
-        snapIndex = null
+        _plots.value = prev.plots; _lines.value = prev.lines; _customLines.value = prev.customLines; snapIndex = null
         _canUndoPlots.value = plotUndo.isNotEmpty(); _canRedoPlots.value = plotRedo.isNotEmpty()
-        _toast.value = "আগের অবস্থায় ফেরানো হলো"; refreshPreview()
-        scheduleProjectSave()
+        _toast.value = "আগের অবস্থায় ফেরানো হলো"; refreshPreview(); scheduleProjectSave()
     }
     fun redoPlots() {
         val next = plotRedo.removeLastOrNull() ?: return
         plotUndo.addLast(MapSnapshot(_plots.value, _lines.value, _customLines.value))
-        _plots.value = next.plots
-        _lines.value = next.lines
-        _customLines.value = next.customLines
-        snapIndex = null
+        _plots.value = next.plots; _lines.value = next.lines; _customLines.value = next.customLines; snapIndex = null
         _canUndoPlots.value = plotUndo.isNotEmpty(); _canRedoPlots.value = plotRedo.isNotEmpty()
-        _toast.value = "পরের অবস্থায় নেওয়া হলো"; refreshPreview()
-        scheduleProjectSave()
+        _toast.value = "পরের অবস্থায় নেওয়া হলো"; refreshPreview(); scheduleProjectSave()
     }
 
     /** প্লটের ভেতরে বা বাইরে যেকোনো জায়গায় মুক্ত ভেক্টর রেখা যোগ করা (আনডু-যোগ্য) */

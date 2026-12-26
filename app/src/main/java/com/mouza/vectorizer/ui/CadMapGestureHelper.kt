@@ -20,6 +20,19 @@ internal object CadMapGestureHelper {
         )
     }
 
+    data class EdgeDragCluster(
+        val clusterA: List<Pair<Int, Int>>,
+        val clusterB: List<Pair<Int, Int>>,
+        val ax: Float,
+        val ay: Float,
+        val bx: Float,
+        val by: Float,
+        val primaryPlotId: Int,
+        val primaryEdgeIdx: Int,
+    ) {
+        val uniquePlotCount: Int = (clusterA + clusterB).map { it.first }.distinct().size
+    }
+
     fun hitVertexCluster(
         pos: Offset,
         list: List<Plot>,
@@ -49,10 +62,49 @@ internal object CadMapGestureHelper {
         val ox = targetPlot.pts[2 * bestVi]
         val oy = targetPlot.pts[2 * bestVi + 1]
         val cluster = mutableListOf(bestPid to bestVi)
-        for ((spid, svi) in CornerEditor.sharedCorners(list, bestPid, ox, oy, tol = 2.5f)) {
+        for ((spid, svi) in CornerEditor.sharedCorners(list, bestPid, ox, oy, tol = 3.5f)) {
             cluster.add(spid to svi)
         }
         return cluster
+    }
+
+    /** বাহুর মাঝখানে ট্যাপ/ড্র্যাগ ধরতে কাছের সাধারণ বাহু ও দুই প্রান্তের সব যুক্ত প্লট বের করে। */
+    fun hitEdgeCluster(
+        pos: Offset,
+        list: List<Plot>,
+        mapW: Float,
+        mapH: Float,
+        z: Float,
+        p: Offset,
+        vs: IntSize,
+        edgeHitPx: Float,
+    ): EdgeDragCluster? {
+        var bestPlot: Plot? = null
+        var bestEdge = -1
+        var bestD = edgeHitPx
+        for (pl in list) {
+            val n = pl.n
+            for (i in 0 until n) {
+                val j = (i + 1) % n
+                val sA = worldToScreen(pl.pts[2 * i], pl.pts[2 * i + 1], mapW, mapH, z, p, vs)
+                val sB = worldToScreen(pl.pts[2 * j], pl.pts[2 * j + 1], mapW, mapH, z, p, vs)
+                val (d, t) = CornerEditor.segDist(pos.x, pos.y, sA.x, sA.y, sB.x, sB.y)
+                if (d < bestD && t in 0.14f..0.86f) {
+                    bestD = d
+                    bestPlot = pl
+                    bestEdge = i
+                }
+            }
+        }
+        val pl = bestPlot ?: return null
+        val j = (bestEdge + 1) % pl.n
+        val ax = pl.pts[2 * bestEdge]; val ay = pl.pts[2 * bestEdge + 1]
+        val bx = pl.pts[2 * j]; val by = pl.pts[2 * j + 1]
+        val clusterA = mutableListOf(pl.id to bestEdge)
+        for (ref in CornerEditor.sharedCorners(list, pl.id, ax, ay, tol = 3.5f)) clusterA.add(ref)
+        val clusterB = mutableListOf(pl.id to j)
+        for (ref in CornerEditor.sharedCorners(list, pl.id, bx, by, tol = 3.5f)) clusterB.add(ref)
+        return EdgeDragCluster(clusterA.distinct(), clusterB.distinct(), ax, ay, bx, by, pl.id, bestEdge)
     }
 
     fun moveCluster(base: List<Plot>, cluster: List<Pair<Int, Int>>, nx: Float, ny: Float): List<Plot> {
@@ -70,10 +122,35 @@ internal object CadMapGestureHelper {
         }
     }
 
-    fun insertCorner(plots: List<Plot>, selPlot: Plot, edge: Int): Pair<List<Plot>, Pair<Int, Int>> {
+    /** একটি সাধারণ বাহুর দুই প্রান্তকে (ও যুক্ত সব পাশের প্লটকে) একসাথে (dx, dy) সরানো। */
+    fun moveEdgeCluster(
+        base: List<Plot>,
+        edge: EdgeDragCluster,
+        dx: Float,
+        dy: Float,
+        mapW: Float,
+        mapH: Float,
+    ): List<Plot> {
+        val nax = (edge.ax + dx).coerceIn(0f, mapW)
+        val nay = (edge.ay + dy).coerceIn(0f, mapH)
+        val nbx = (edge.bx + dx).coerceIn(0f, mapW)
+        val nby = (edge.by + dy).coerceIn(0f, mapH)
+        val step1 = moveCluster(base, edge.clusterA, nax, nay)
+        return moveCluster(step1, edge.clusterB, nbx, nby)
+    }
+
+    /**
+     * নতুন কোণা যোগ (জাল-সচেতন): নির্বাচিত বাহুটি যদি পাশের কোনো প্লটের সাথে ভাগ করা হয়,
+     * তাহলে দুই পাশের প্লটেই ঠিক একই মধ্যবিন্দুতে কোণা যুক্ত হয় যাতে টানলে জাল ছিঁড়ে না যায়।
+     */
+    fun insertCorner(plots: List<Plot>, selPlot: Plot, edge: Int): Triple<List<Plot>, Pair<Int, Int>, Int> {
         val j = (edge + 1) % selPlot.n
-        val mx = (selPlot.pts[2 * edge] + selPlot.pts[2 * j]) * 0.5f
-        val my = (selPlot.pts[2 * edge + 1] + selPlot.pts[2 * j + 1]) * 0.5f
+        val ax = selPlot.pts[2 * edge]; val ay = selPlot.pts[2 * edge + 1]
+        val bx = selPlot.pts[2 * j]; val by = selPlot.pts[2 * j + 1]
+        val mx = (ax + bx) * 0.5f
+        val my = (ay + by) * 0.5f
+        val tol = 3.5f
+        var sharedAdded = 0
         val updated = plots.map { pl ->
             if (pl.id == selPlot.id) {
                 pl.copy(
@@ -82,9 +159,33 @@ internal object CadMapGestureHelper {
                     diagOverrideFt = emptyMap(),
                     edited = true,
                 )
-            } else pl
+            } else {
+                val matchEdge = findMatchingEdge(pl.pts, ax, ay, bx, by, tol)
+                if (matchEdge >= 0) {
+                    sharedAdded++
+                    pl.copy(
+                        pts = CornerEditor.insertOnEdge(pl.pts, matchEdge, mx, my),
+                        sideOverrideFt = CornerEditor.remapSidesInsert(pl.sideOverrideFt, matchEdge),
+                        diagOverrideFt = emptyMap(),
+                        edited = true,
+                    )
+                } else pl
+            }
         }
-        return updated to (selPlot.id to (edge + 1))
+        return Triple(updated, selPlot.id to (edge + 1), sharedAdded)
+    }
+
+    private fun findMatchingEdge(pts: FloatArray, ax: Float, ay: Float, bx: Float, by: Float, tol: Float): Int {
+        val n = pts.size / 2
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            val px = pts[2 * i]; val py = pts[2 * i + 1]
+            val qx = pts[2 * j]; val qy = pts[2 * j + 1]
+            val fwd = hypot(px - ax, py - ay) <= tol && hypot(qx - bx, qy - by) <= tol
+            val rev = hypot(px - bx, py - by) <= tol && hypot(qx - ax, qy - ay) <= tol
+            if (fwd || rev) return i
+        }
+        return -1
     }
 
     data class CornerDeleteResult(val plots: List<Plot>, val nextSelection: Pair<Int, Int>?, val message: String)
@@ -110,7 +211,7 @@ internal object CadMapGestureHelper {
                 cur
             }
         }
-        val weldedRes = PlotTopology.weld(rawUpdated, vertexTol = 4.5f, edgeTol = 4.5f, markEdited = false)
+        val weldedRes = PlotTopology.weld(rawUpdated, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2)
         val updatedPlot = weldedRes.plots.firstOrNull { it.id == selPlot.id }
         val nextSel = if (updatedPlot != null && updatedPlot.n > 0) {
             var bestI = 0
@@ -137,6 +238,6 @@ internal object CadMapGestureHelper {
     ): List<Plot> {
         val nx = (selPlot.pts[2 * vi] + dx).coerceIn(0f, mapW)
         val ny = (selPlot.pts[2 * vi + 1] + dy).coerceIn(0f, mapH)
-        return PlotTopology.weld(moveCluster(plots, selCluster, nx, ny), vertexTol = 4.0f, edgeTol = 4.0f).plots
+        return PlotTopology.weld(moveCluster(plots, selCluster, nx, ny), vertexTol = 5.5f, edgeTol = 5.5f, passes = 2).plots
     }
 }

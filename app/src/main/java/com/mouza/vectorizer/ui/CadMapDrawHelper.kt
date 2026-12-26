@@ -181,8 +181,8 @@ internal fun DrawScope.drawCadMapScene(
             sheetPlotId = sheetPlotId,
         )
 
-        // সম্পূর্ণ নকশা কোণা এডিট মোডে কোণার হ্যান্ডেল ও ৪× ম্যাগনিফায়ার লেন্স
-        if (mode == CadMapMode.EDIT_CORNERS) {
+        // সম্পূর্ণ নকশা জাল-এডিট মোডে কোণার হ্যান্ডেল (জুম করলে বা কোণা বাছা থাকলে) ও ৪× ম্যাগনিফায়ার লেন্স
+        if (mode == CadMapMode.EDIT && (vp.zoom >= 1.5f || selectedCorner != null || dragWorld != null)) {
             drawEditCornerHandles(vp, scratch, cachedPlots, displayPlots, wMin, wMax, selectedCorner)
             val dPt = dragWorld
             if (dPt != null) {

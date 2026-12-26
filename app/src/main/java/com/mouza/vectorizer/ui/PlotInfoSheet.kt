@@ -13,10 +13,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,6 +52,7 @@ fun PlotInfoSheet(
     mapHeight: Int,
     onDismiss: () -> Unit,
     onOpenEditor: () -> Unit,
+    onEditOnMap: () -> Unit = onOpenEditor,
     currentIndex: Int = 0,
     totalCount: Int = 1,
     onPrev: (() -> Unit)? = null,
@@ -56,6 +60,9 @@ fun PlotInfoSheet(
 ) {
     val scaleState by vm.scale.collectAsState()
     val scanPreview by vm.scanPreview.collectAsState()
+    val historyVersion by vm.perPlotHistoryVersion.collectAsState()
+    val canUndoThisPlot = remember(plot.id, historyVersion) { vm.canUndoPlot(plot.id) }
+    val canRedoThisPlot = remember(plot.id, historyVersion) { vm.canRedoPlot(plot.id) }
     val ftPerPx = scaleState.ftPerPx(vm.mmPerPx)
     val meas = remember(plot, ftPerPx) { PlotMeasure.measure(plot, ftPerPx) }
     val perimeterFt = remember(meas) { meas.sidesFt.sum() }
@@ -145,6 +152,35 @@ fun PlotInfoSheet(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Outlined.Close, contentDescription = "বন্ধ করুন", tint = CadColors.TextSecondary)
+                }
+            }
+
+            // শুধু এই প্লটের আলাদা আনডু/রিডু (অন্য প্লটের কাজ নষ্ট না করে)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { vm.undoSinglePlot(plot.id) },
+                    enabled = canUndoThisPlot,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("plot_sheet_undo"),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "এই প্লট আনডু", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("এই প্লট আনডু", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { vm.redoSinglePlot(plot.id) },
+                    enabled = canRedoThisPlot,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("plot_sheet_redo"),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = "এই প্লট রিডু", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("রিডু", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
 
@@ -391,8 +427,8 @@ fun PlotInfoSheet(
                     Text("মুছুন", color = CadColors.Coral)
                 }
                 Button(
-                    onClick = onOpenEditor,
-                    modifier = Modifier.weight(1f).height(50.dp).testTag("plot_sheet_open_editor"),
+                    onClick = onEditOnMap,
+                    modifier = Modifier.weight(1f).height(50.dp).testTag("plot_sheet_edit_on_map"),
                     shape = RoundedCornerShape(14.dp),
                 ) {
                     Icon(
@@ -401,8 +437,16 @@ fun PlotInfoSheet(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("কোণা ও ভাগ এডিট করুন", fontWeight = FontWeight.Bold)
+                    Text("ম্যাপেই এডিট করুন", fontWeight = FontWeight.Bold)
                 }
+            }
+            TextButton(
+                onClick = onOpenEditor,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("plot_sheet_open_editor"),
+            ) {
+                Icon(Icons.Outlined.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("বিস্তারিত ফিতা-মাপ ও কর্ণ এডিটর খুলুন", style = MaterialTheme.typography.labelMedium)
             }
             Spacer(Modifier.height(10.dp))
         }

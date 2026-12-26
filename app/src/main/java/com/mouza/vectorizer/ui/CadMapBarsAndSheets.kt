@@ -19,6 +19,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,8 +50,10 @@ import kotlin.math.roundToInt
 internal fun CadModeStrip(
     mode: CadMapMode,
     onSelectMode: (CadMapMode) -> Unit,
-    onWeldBorders: () -> Unit,
 ) {
+    val extraActive = mode in CadMapMode.EXTRA_DRAW_MODES
+    var showMoreDrawMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
     Surface(
         color = CadColors.PureWhite,
         shadowElevation = 1.dp,
@@ -63,7 +68,7 @@ internal fun CadModeStrip(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CadMapMode.entries.forEach { m ->
+                CadMapMode.PRIMARY_MODES.forEach { m ->
                     val selected = mode == m
                     val bg by animateColorAsState(
                         targetValue = if (selected) CadColors.Navy else CadColors.SegmentedTrackBg,
@@ -101,23 +106,64 @@ internal fun CadModeStrip(
                         }
                     }
                 }
-                Surface(
-                    color = CadColors.EmeraldSoft,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, CadColors.EmeraldBorder),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onWeldBorders)
-                        .testTag("weld_shared_borders_chip"),
-                ) {
-                    Text(
-                        "সীমানা মেলান",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = CadColors.Emerald,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                Box {
+                    val moreBg by animateColorAsState(
+                        targetValue = if (extraActive) CadColors.Navy else CadColors.SegmentedTrackBg,
+                        animationSpec = tween(160),
+                        label = "more_draw_bg",
                     )
+                    val moreFg by animateColorAsState(
+                        targetValue = if (extraActive) CadColors.PureWhite else CadColors.TextPrimary,
+                        animationSpec = tween(160),
+                        label = "more_draw_fg",
+                    )
+                    Surface(
+                        color = moreBg,
+                        shape = RoundedCornerShape(50),
+                        shadowElevation = if (extraActive) 2.dp else 0.dp,
+                        border = BorderStroke(1.dp, if (extraActive) CadColors.Navy else CadColors.Border),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showMoreDrawMenu = true }
+                            .testTag("mode_more_draw_chip"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        ) {
+                            Text(
+                                if (extraActive) mode.bn else "আরও আঁকা",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (extraActive) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = moreFg,
+                                maxLines = 1,
+                            )
+                            Icon(
+                                Icons.Outlined.ArrowDropDown,
+                                contentDescription = "আরও আঁকার ধরন",
+                                tint = moreFg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showMoreDrawMenu,
+                        onDismissRequest = { showMoreDrawMenu = false },
+                    ) {
+                        CadMapMode.EXTRA_DRAW_MODES.forEach { em ->
+                            DropdownMenuItem(
+                                text = { Text(em.bn, fontWeight = if (mode == em) FontWeight.Bold else FontWeight.Normal) },
+                                onClick = {
+                                    showMoreDrawMenu = false
+                                    onSelectMode(em)
+                                },
+                                modifier = Modifier.testTag("mode_${em.name.lowercase()}"),
+                            )
+                        }
+                    }
                 }
             }
             HorizontalDivider(color = CadColors.Border, thickness = 0.8.dp)
@@ -606,6 +652,7 @@ internal fun CanvasSettingsSheetContent(
     settings: CadCanvasSettings,
     hasScan: Boolean,
     onChange: (CadCanvasSettings) -> Unit,
+    onWeldBorders: () -> Unit = {},
     onDone: () -> Unit,
 ) {
     Column(
@@ -677,6 +724,20 @@ internal fun CanvasSettingsSheetContent(
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("অমিলিত অতিরিক্ত রেখা দেখান", style = MaterialTheme.typography.bodyMedium, color = CadColors.TextPrimary)
             Switch(checked = settings.showRawLines, onCheckedChange = { onChange(settings.copy(showRawLines = it)) })
+        }
+        OutlinedButton(
+            onClick = {
+                onWeldBorders()
+                onDone()
+            },
+            border = BorderStroke(1.dp, CadColors.EmeraldBorder),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = CadColors.Emerald),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_weld_borders_button"),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Icon(Icons.Outlined.JoinFull, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("পুরো নকশার সীমানা মেলান (ডাবল বাহু ঠিক)", fontWeight = FontWeight.Bold)
         }
         Button(
             onClick = onDone,
