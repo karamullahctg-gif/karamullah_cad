@@ -90,6 +90,7 @@ fun CadMapCanvas(
     var eraseChain by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var freePoints by remember(result.width, result.height) { mutableStateOf<List<Offset>>(emptyList()) }
     var unmatchedEdges by remember(result.width, result.height) { mutableStateOf<List<Pair<Offset, Offset>>>(emptyList()) }
+    var hiddenEdges by remember(result.width, result.height) { mutableStateOf<List<Pair<Offset, Offset>>>(emptyList()) }
     var editOpRunning by remember { mutableStateOf(false) }
 
     LaunchedEffect(plots) {
@@ -483,8 +484,8 @@ fun CadMapCanvas(
                 ),
         ) {
             val activeChain = if (mode == CadMapMode.ERASE) eraseChain else if (mode == CadMapMode.EDIT && chainPickMode) vertexChain else emptyList()
-            val activeChainEdges = remember(displayPlots, activeChain) {
-                CadVertexChainHelper.findChainEdges(displayPlots, activeChain, tol = 4.5f)
+            val activeChainEdges = remember(displayPlots, activeChain, hiddenEdges) {
+                CadVertexChainHelper.findChainEdges(displayPlots, activeChain, tol = 4.5f, hiddenEdges = hiddenEdges)
             }
             // মূল ক্যানভাস আঁকা (drawScratch পুনঃব্যবহার ও splitState সরাসরি draw phase-এ পড়া হয়)
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -497,7 +498,7 @@ fun CadMapCanvas(
                     sheetPlotId = sheetPlotId, selectedCorner = selectedCorner, dragWorld = dragWorld,
                     dragFinger = dragFinger, drawStartPt = drawStartPt, curveCtrlPt = curveCtrlPt,
                     vertexChain = activeChain, chainEdges = activeChainEdges,
-                    chainIsErase = mode == CadMapMode.ERASE, freePoints = freePoints, unmatchedEdges = unmatchedEdges,
+                    chainIsErase = mode == CadMapMode.ERASE, freePoints = freePoints, unmatchedEdges = unmatchedEdges, hiddenEdges = hiddenEdges,
                 )
             }
 
@@ -612,30 +613,22 @@ fun CadMapCanvas(
                     },
                     onAddChainEdge = {
                         val snapWorldR = (snapScreenPx / effectiveScale).coerceIn(4f, 24f)
-                        val pSnap = plots; val dSnap = dags; val cSnap = vertexChain; val fSnap = freePoints; val rSnap = unmatchedEdges
-                        val nextId = (pSnap.maxOfOrNull { it.id } ?: -1) + 1
+                        val pSnap = plots; val dSnap = dags; val cSnap = vertexChain; val fSnap = freePoints; val rSnap = unmatchedEdges; val hSnap = hiddenEdges
                         runEditOp {
-                            val (res, nextFree, nextRed) = withContext(Dispatchers.Default) {
-                                val r = CadVertexChainHelper.addEdgesAlongChain(pSnap, dSnap, cSnap, snapWorldR, nextId, ftPerPx)
-                                if (r.updated != null) {
-                                    var red = rSnap; for (pt in cSnap) red = CadVertexChainHelper.clearNearUnmatched(red, pt.x, pt.y, 8f)
-                                    Triple(r, CadVertexChainHelper.pruneAttachedPoints(fSnap, r.updated), red)
-                                } else {
-                                    Triple(r, fSnap, CadVertexChainHelper.mergeUnmatchedEdges(rSnap, cSnap.zipWithNext()))
-                                }
-                            }
-                            unmatchedEdges = nextRed
-                            if (res.updated != null) { freePoints = nextFree; vm.commitLivePlots(res.updated, res.message); vertexChain = emptyList(); editCardOpen = true }
-                            else vm.showToast("! বাহু মেলেনি — লাল বাহু দেখে ঠিক করুন")
+                            val res = withContext(Dispatchers.Default) { CadVertexChainHelper.addOrRestoreChain(pSnap, dSnap, cSnap, snapWorldR, ftPerPx, fSnap, rSnap, hSnap) }
+                            unmatchedEdges = res.unmatchedEdges; hiddenEdges = res.hiddenEdges; freePoints = res.freePoints
+                            if (res.updatedPlots != null) vm.commitLivePlots(res.updatedPlots, res.message) else vm.showToast(res.message)
+                            if (res.changed) { vertexChain = emptyList(); editCardOpen = true }
                         }
                     },
                     onDeleteChainEdge = {
                         val hitR = (vertexHitPx / effectiveScale).coerceIn(6f, 24f)
-                        val pSnap = plots; val cSnap = vertexChain; val fSnap = freePoints
+                        val pSnap = plots; val cSnap = vertexChain; val fSnap = freePoints; val hSnap = hiddenEdges
                         runEditOp {
-                            val (res, nextFree) = withContext(Dispatchers.Default) { CadVertexChainHelper.deleteEdgesWithIsolated(pSnap, cSnap, hitR, ftPerPx, fSnap) }
-                            if (res.updated != null) { freePoints = nextFree; vm.commitLivePlots(res.updated, res.message); vertexChain = emptyList(); editCardOpen = true }
-                            else vm.showToast(res.message)
+                            val res = withContext(Dispatchers.Default) { CadVertexChainHelper.deleteEdgesOrHide(pSnap, cSnap, hitR, ftPerPx, fSnap, hSnap) }
+                            freePoints = res.freePoints; hiddenEdges = res.hiddenEdges
+                            if (res.updatedPlots != null) vm.commitLivePlots(res.updatedPlots, res.message) else vm.showToast(res.message)
+                            if (res.changed) { vertexChain = emptyList(); editCardOpen = true }
                         }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -649,12 +642,13 @@ fun CadMapCanvas(
                     onDelete = {
                         if (!editOpRunning) {
                             val hitR = (vertexHitPx / effectiveScale).coerceIn(6f, 24f)
-                            val pSnap = plots; val cSnap = eraseChain; val fSnap = freePoints; editOpRunning = true
+                            val pSnap = plots; val cSnap = eraseChain; val fSnap = freePoints; val hSnap = hiddenEdges; editOpRunning = true
                             uiScope.launch {
                                 try {
-                                    val (res, nextFree) = withContext(Dispatchers.Default) { CadVertexChainHelper.deleteEdgesWithIsolated(pSnap, cSnap, hitR, ftPerPx, fSnap) }
-                                    if (res.updated != null) { freePoints = nextFree; vm.commitLivePlots(res.updated, res.message); eraseChain = emptyList() }
-                                    else vm.showToast(res.message)
+                                    val res = withContext(Dispatchers.Default) { CadVertexChainHelper.deleteEdgesOrHide(pSnap, cSnap, hitR, ftPerPx, fSnap, hSnap) }
+                                    freePoints = res.freePoints; hiddenEdges = res.hiddenEdges
+                                    if (res.updatedPlots != null) vm.commitLivePlots(res.updatedPlots, res.message) else vm.showToast(res.message)
+                                    if (res.changed) eraseChain = emptyList()
                                 } finally { editOpRunning = false }
                             }
                         }

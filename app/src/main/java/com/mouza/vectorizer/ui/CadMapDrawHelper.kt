@@ -129,6 +129,7 @@ internal fun DrawScope.drawCadMapScene(
     chainIsErase: Boolean = false,
     freePoints: List<Offset> = emptyList(),
     unmatchedEdges: List<Pair<Offset, Offset>> = emptyList(),
+    hiddenEdges: List<Pair<Offset, Offset>> = emptyList(),
 ) {
     scratch.syncStrokes(strokePx)
     val splitX = if (settings.beforeAfter) size.width * splitFraction.coerceIn(0.05f, 0.95f) else 0f
@@ -184,6 +185,7 @@ internal fun DrawScope.drawCadMapScene(
             selectedPlotIds = selectedPlotIds,
             mergeFirstId = mergeFirstId,
             sheetPlotId = sheetPlotId,
+            hiddenEdges = hiddenEdges,
         )
 
         // সম্পূর্ণ নকশা জাল-এডিট মোডে কোণার হ্যান্ডেল (জুম করলে বা কোণা বাছা থাকলে) ও ৪× ম্যাগনিফায়ার লেন্স
@@ -282,6 +284,7 @@ private fun DrawScope.drawCadPlotsAndLabels(
     selectedPlotIds: Set<Int>,
     mergeFirstId: Int?,
     sheetPlotId: Int?,
+    hiddenEdges: List<Pair<Offset, Offset>> = emptyList(),
 ) {
     val dagPaint = scratch.dagPaint.apply { color = settings.dagColor.toArgb() }
     val areaPaint = scratch.areaPaint.apply { color = settings.areaColor.toArgb() }
@@ -309,27 +312,53 @@ private fun DrawScope.drawCadPlotsAndLabels(
         for (i in 1 until n) polyPath.lineTo(vp.toScreenX(xy[2 * i]), vp.toScreenY(xy[2 * i + 1]))
         polyPath.close()
 
+        val plotHidden = if (hiddenEdges.isEmpty()) emptyList() else hiddenEdges.filter { (a, b) ->
+            minOf(a.x, b.x) <= cp.maxX + 3f && maxOf(a.x, b.x) >= cp.minX - 3f &&
+                minOf(a.y, b.y) <= cp.maxY + 3f && maxOf(a.y, b.y) >= cp.minY - 3f
+        }
         val isMultiSelected = cp.plot.id in selectedPlotIds
         val isHighlighted = cp.plot.id == mergeFirstId || cp.plot.id == sheetPlotId
         val kindColor = CadCanvasSettings.plotKindColor(cp.plot.kind)
-        if (isMultiSelected) {
-            drawPath(polyPath, CadColors.Navy.copy(alpha = 0.24f))
-            drawPath(polyPath, CadColors.MapRed, style = scratch.multiStroke)
-        } else if (isHighlighted) {
-            drawPath(polyPath, CadColors.Cyan.copy(alpha = 0.26f))
-            drawPath(polyPath, CadColors.Cyan, style = scratch.highlightStroke)
-        } else if (kindColor != null) {
-            drawPath(polyPath, kindColor.copy(alpha = if (settings.isLightBg) 0.22f else 0.28f))
-            drawPath(polyPath, kindColor.copy(alpha = 0.95f), style = scratch.kindStroke)
-        } else if (settings.colorizePlots) {
-            val tint = CadCanvasSettings.plotTint(cp.plot.id)
-            drawPath(polyPath, tint.copy(alpha = if (settings.isLightBg) 0.16f else 0.22f))
-            drawPath(polyPath, tint.copy(alpha = if (settings.isLightBg) 0.88f else 0.85f), style = scratch.borderStroke)
-        } else if (cp.plot.edited) {
-            drawPath(polyPath, CadColors.Emerald.copy(alpha = 0.12f))
-            drawPath(polyPath, settings.lineColor, style = scratch.borderStroke)
+        if (plotHidden.isEmpty()) {
+            if (isMultiSelected) {
+                drawPath(polyPath, CadColors.Navy.copy(alpha = 0.24f))
+                drawPath(polyPath, CadColors.MapRed, style = scratch.multiStroke)
+            } else if (isHighlighted) {
+                drawPath(polyPath, CadColors.Cyan.copy(alpha = 0.26f))
+                drawPath(polyPath, CadColors.Cyan, style = scratch.highlightStroke)
+            } else if (kindColor != null) {
+                drawPath(polyPath, kindColor.copy(alpha = if (settings.isLightBg) 0.22f else 0.28f))
+                drawPath(polyPath, kindColor.copy(alpha = 0.95f), style = scratch.kindStroke)
+            } else if (settings.colorizePlots) {
+                val tint = CadCanvasSettings.plotTint(cp.plot.id)
+                drawPath(polyPath, tint.copy(alpha = if (settings.isLightBg) 0.16f else 0.22f))
+                drawPath(polyPath, tint.copy(alpha = if (settings.isLightBg) 0.88f else 0.85f), style = scratch.borderStroke)
+            } else if (cp.plot.edited) {
+                drawPath(polyPath, CadColors.Emerald.copy(alpha = 0.12f))
+                drawPath(polyPath, settings.lineColor, style = scratch.borderStroke)
+            } else {
+                drawPath(polyPath, settings.lineColor, style = scratch.borderStroke)
+            }
         } else {
-            drawPath(polyPath, settings.lineColor, style = scratch.borderStroke)
+            val fillColor: Color?
+            val borderColor: Color
+            val borderStroke: Stroke
+            when {
+                isMultiSelected -> { fillColor = CadColors.Navy.copy(alpha = 0.24f); borderColor = CadColors.MapRed; borderStroke = scratch.multiStroke }
+                isHighlighted -> { fillColor = CadColors.Cyan.copy(alpha = 0.26f); borderColor = CadColors.Cyan; borderStroke = scratch.highlightStroke }
+                kindColor != null -> { fillColor = kindColor.copy(alpha = if (settings.isLightBg) 0.22f else 0.28f); borderColor = kindColor.copy(alpha = 0.95f); borderStroke = scratch.kindStroke }
+                settings.colorizePlots -> { val tint = CadCanvasSettings.plotTint(cp.plot.id); fillColor = tint.copy(alpha = if (settings.isLightBg) 0.16f else 0.22f); borderColor = tint.copy(alpha = if (settings.isLightBg) 0.88f else 0.85f); borderStroke = scratch.borderStroke }
+                cp.plot.edited -> { fillColor = CadColors.Emerald.copy(alpha = 0.12f); borderColor = settings.lineColor; borderStroke = scratch.borderStroke }
+                else -> { fillColor = null; borderColor = settings.lineColor; borderStroke = scratch.borderStroke }
+            }
+            if (fillColor != null) drawPath(polyPath, fillColor)
+            for (i in 0 until n) {
+                val j = (i + 1) % n
+                val ax = xy[2 * i]; val ay = xy[2 * i + 1]
+                val bx = xy[2 * j]; val by = xy[2 * j + 1]
+                if (CadVertexChainHelper.isEdgeHidden(Offset(ax, ay), Offset(bx, by), plotHidden, 2.5f)) continue
+                drawLine(borderColor, Offset(vp.toScreenX(ax), vp.toScreenY(ay)), Offset(vp.toScreenX(bx), vp.toScreenY(by)), strokeWidth = borderStroke.width)
+            }
         }
 
         val minDim = minOf((cp.maxX - cp.minX) * vp.effectiveScale, (cp.maxY - cp.minY) * vp.effectiveScale)
@@ -354,6 +383,7 @@ private fun DrawScope.drawCadPlotsAndLabels(
         if (showSidesNow) {
             for (i in 0 until n) {
                 val j = (i + 1) % n
+                if (plotHidden.isNotEmpty() && CadVertexChainHelper.isEdgeHidden(Offset(xy[2 * i], xy[2 * i + 1]), Offset(xy[2 * j], xy[2 * j + 1]), plotHidden, 2.5f)) continue
                 val sx0 = vp.toScreenX(xy[2 * i])
                 val sy0 = vp.toScreenY(xy[2 * i + 1])
                 val sx1 = vp.toScreenX(xy[2 * j])

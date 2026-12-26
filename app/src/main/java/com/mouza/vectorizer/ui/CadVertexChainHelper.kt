@@ -37,25 +37,130 @@ import kotlin.math.hypot
  */
 internal object CadVertexChainHelper {
 
-    /** সিলেক্ট করা পরপর বিন্দুগুলোর মাঝে যে আসল প্লট বাহুগুলো বিদ্যমান আছে, সেগুলো খুঁজে বের করে। */
-    fun findChainEdges(plots: List<Plot>, chain: List<Offset>, tol: Float = 4.5f): List<Pair<Offset, Offset>> {
+    /** সিলেক্ট করা পরপর বিন্দুগুলোর মাঝে যে আসল প্লট বাহুগুলো বিদ্যমান (ও লুকানো নয়) আছে, সেগুলো খুঁজে বের করে। */
+    fun findChainEdges(
+        plots: List<Plot>,
+        chain: List<Offset>,
+        tol: Float = 4.5f,
+        hiddenEdges: List<Pair<Offset, Offset>> = emptyList(),
+    ): List<Pair<Offset, Offset>> {
         if (chain.size < 2) return emptyList()
         val found = ArrayList<Pair<Offset, Offset>>()
         for (k in 0 until chain.size - 1) {
             val a = chain[k]; val b = chain[k + 1]
+            if (hiddenEdges.isNotEmpty() && isEdgeHidden(a, b, hiddenEdges, tol + 1f)) continue
             val hasEdge = plots.any { pl ->
                 val n = pl.n
                 (0 until n).any { i ->
                     val j = (i + 1) % n
                     val px = pl.pts[2 * i]; val py = pl.pts[2 * i + 1]
                     val qx = pl.pts[2 * j]; val qy = pl.pts[2 * j + 1]
-                    (hypot(px - a.x, py - a.y) <= tol && hypot(qx - b.x, qy - b.y) <= tol) ||
+                    val match = (hypot(px - a.x, py - a.y) <= tol && hypot(qx - b.x, qy - b.y) <= tol) ||
                         (hypot(px - b.x, py - b.y) <= tol && hypot(qx - a.x, qy - a.y) <= tol)
+                    match && (hiddenEdges.isEmpty() || !isEdgeHidden(Offset(px, py), Offset(qx, qy), hiddenEdges, 3.0f))
                 }
             }
             if (hasEdge) found.add(a to b)
         }
         return found
+    }
+
+    fun isEdgeHidden(a: Offset, b: Offset, hiddenEdges: List<Pair<Offset, Offset>>, tol: Float = 2.5f): Boolean =
+        hiddenEdges.any { sameEdge(it, a to b, tol) }
+
+    data class RestoreHiddenResult(
+        val remainingHidden: List<Pair<Offset, Offset>>,
+        val remainingPairs: List<Pair<Offset, Offset>>,
+        val restoredEdges: List<Pair<Offset, Offset>>,
+    )
+
+    fun restoreHiddenEdges(
+        hiddenEdges: List<Pair<Offset, Offset>>,
+        chain: List<Offset>,
+        tol: Float = 8f,
+    ): RestoreHiddenResult {
+        val pairs = chain.zipWithNext()
+        if (hiddenEdges.isEmpty() || pairs.isEmpty()) return RestoreHiddenResult(hiddenEdges, pairs, emptyList())
+        val remHidden = ArrayList<Pair<Offset, Offset>>(hiddenEdges)
+        val remPairs = ArrayList<Pair<Offset, Offset>>()
+        val restored = ArrayList<Pair<Offset, Offset>>()
+        for (pair in pairs) {
+            val idx = remHidden.indexOfFirst { sameEdge(it, pair, tol) }
+            if (idx >= 0) { restored.add(remHidden.removeAt(idx)) } else remPairs.add(pair)
+        }
+        return RestoreHiddenResult(remHidden, remPairs, restored)
+    }
+
+    fun addEdgesForPairs(
+        plots: List<Plot>,
+        dags: List<DagNumber>,
+        pairs: List<Pair<Offset, Offset>>,
+        snapTolPx: Float,
+        initialNextId: Int,
+        ftPerPx: Double,
+    ): MainViewModelPlotOpsHelper.BatchUpdateResult {
+        var curPlots = plots
+        var nextId = initialNextId
+        var addedSegs = 0
+        var lastErr = "বিন্দুগুলো প্লটের সীমানায় রেখে চেষ্টা করুন"
+        for ((a, b) in pairs) {
+            val res = MainViewModelPlotOpsHelper.computeDrawEdge(curPlots, dags, a.x, a.y, b.x, b.y, snapTolPx, nextId, ftPerPx, autoWeld = false)
+            if (res.updated != null) {
+                curPlots = res.updated
+                nextId = (curPlots.maxOfOrNull { it.id } ?: nextId) + 1
+                addedSegs++
+            } else {
+                lastErr = res.message
+            }
+        }
+        if (addedSegs == 0) return MainViewModelPlotOpsHelper.BatchUpdateResult(null, lastErr)
+        return MainViewModelPlotOpsHelper.BatchUpdateResult(curPlots, "✓ ${BanglaDigits.toBn(addedSegs.toString())}টি নতুন বাহু মিলে গেছে")
+    }
+
+    data class AddOrRestoreResult(
+        val updatedPlots: List<Plot>?,
+        val freePoints: List<Offset>,
+        val unmatchedEdges: List<Pair<Offset, Offset>>,
+        val hiddenEdges: List<Pair<Offset, Offset>>,
+        val message: String,
+        val changed: Boolean,
+    )
+
+    fun addOrRestoreChain(
+        plots: List<Plot>,
+        dags: List<DagNumber>,
+        chain: List<Offset>,
+        snapTolPx: Float,
+        ftPerPx: Double,
+        existingFree: List<Offset>,
+        existingRed: List<Pair<Offset, Offset>>,
+        existingHidden: List<Pair<Offset, Offset>>,
+    ): AddOrRestoreResult {
+        val nextId = (plots.maxOfOrNull { it.id } ?: -1) + 1
+        val rest = restoreHiddenEdges(existingHidden, chain, tol = maxOf(snapTolPx, 6f))
+        if (rest.restoredEdges.isNotEmpty()) {
+            var red = existingRed
+            for ((a, b) in rest.restoredEdges) {
+                red = clearNearUnmatched(clearNearUnmatched(red, a.x, a.y, 8f), b.x, b.y, 8f)
+            }
+            val rn = BanglaDigits.toBn(rest.restoredEdges.size.toString())
+            if (rest.remainingPairs.isEmpty()) {
+                return AddOrRestoreResult(null, existingFree, red, rest.remainingHidden, "✓ ${rn}টি বাহু আবার যুক্ত করা হয়েছে", true)
+            }
+            val r = addEdgesForPairs(plots, dags, rest.remainingPairs, snapTolPx, nextId, ftPerPx)
+            if (r.updated != null) {
+                for (pt in chain) red = clearNearUnmatched(red, pt.x, pt.y, 8f)
+                return AddOrRestoreResult(r.updated, pruneAttachedPoints(existingFree, r.updated), red, rest.remainingHidden, "✓ ${rn}টি বাহু ফিরে এসেছে · ${r.message}", true)
+            }
+            return AddOrRestoreResult(null, existingFree, mergeUnmatchedEdges(red, rest.remainingPairs), rest.remainingHidden, "✓ ${rn}টি বাহু ফিরে এসেছে · বাকিটি মেলেনি", true)
+        }
+        val r = addEdgesAlongChain(plots, dags, chain, snapTolPx, nextId, ftPerPx)
+        return if (r.updated != null) {
+            var red = existingRed; for (pt in chain) red = clearNearUnmatched(red, pt.x, pt.y, 8f)
+            AddOrRestoreResult(r.updated, pruneAttachedPoints(existingFree, r.updated), red, existingHidden, r.message, true)
+        } else {
+            AddOrRestoreResult(null, existingFree, mergeUnmatchedEdges(existingRed, chain.zipWithNext()), existingHidden, "! বাহু মেলেনি — লাল বাহু দেখে ঠিক করুন", false)
+        }
     }
 
     /**
@@ -198,25 +303,120 @@ internal object CadVertexChainHelper {
         return MainViewModelPlotOpsHelper.BatchUpdateResult(curPlots, msg)
     }
 
-    /** বাহু মোছার পর কেবল যে বিন্দুগুলো আর কোনো প্লটের কোণা বা বাহুর সাথে যুক্ত নেই (সত্যিই একা) সেগুলো বের করে। */
-    fun deleteEdgesWithIsolated(
+    data class DeleteOrHideResult(
+        val updatedPlots: List<Plot>?,
+        val freePoints: List<Offset>,
+        val hiddenEdges: List<Pair<Offset, Offset>>,
+        val message: String,
+        val changed: Boolean,
+    )
+
+    private fun findMatchingPlotEdges(
+        plots: List<Plot>,
+        a: Offset,
+        b: Offset,
+        tol: Float,
+    ): List<Pair<Int, Pair<Offset, Offset>>> {
+        val exact = ArrayList<Pair<Int, Pair<Offset, Offset>>>()
+        val mx = (a.x + b.x) * 0.5f; val my = (a.y + b.y) * 0.5f
+        for (pl in plots) {
+            val pts = pl.pts; val n = pl.n
+            var bestD = Float.MAX_VALUE
+            var bestSeg: Pair<Offset, Offset>? = null
+            for (i in 0 until n) {
+                val j = (i + 1) % n
+                val px = pts[2 * i]; val py = pts[2 * i + 1]
+                val qx = pts[2 * j]; val qy = pts[2 * j + 1]
+                val d1 = hypot(px - a.x, py - a.y) + hypot(qx - b.x, qy - b.y)
+                val d2 = hypot(px - b.x, py - b.y) + hypot(qx - a.x, qy - a.y)
+                val endOk = (hypot(px - a.x, py - a.y) <= tol && hypot(qx - b.x, qy - b.y) <= tol) ||
+                    (hypot(px - b.x, py - b.y) <= tol && hypot(qx - a.x, qy - a.y) <= tol)
+                if (endOk) {
+                    val d = minOf(d1, d2)
+                    if (d < bestD) { bestD = d; bestSeg = Offset(px, py) to Offset(qx, qy) }
+                }
+            }
+            if (bestSeg != null) exact.add(pl.id to bestSeg)
+        }
+        if (exact.isNotEmpty()) return exact
+        val nearMid = ArrayList<Pair<Int, Pair<Offset, Offset>>>()
+        for (pl in plots) {
+            val pts = pl.pts; val n = pl.n
+            if (n < 2) continue
+            val (edgeIdx, dist) = CornerEditor.nearestEdge(pts, mx, my)
+            if (dist <= tol && edgeIdx in 0 until n) {
+                val j = (edgeIdx + 1) % n
+                nearMid.add(pl.id to (Offset(pts[2 * edgeIdx], pts[2 * edgeIdx + 1]) to Offset(pts[2 * j], pts[2 * j + 1])))
+            }
+        }
+        return nearMid
+    }
+
+    /**
+     * Option 2:
+     * - দুইটি প্লটের মাঝের সাধারণ বাহু হলে আগের মতোই দুই প্লট জোড়া লাগিয়ে দেয় (computeDeleteEdgeAt)।
+     * - একটি মাত্র প্লটের বাইরের বাহু হলে কোনো বিন্দু না সরিয়ে ও ক্ষেত্রফল অপরিবর্তিত রেখে শুধু রেখাটি লুকিয়ে রাখে।
+     */
+    fun deleteEdgesOrHide(
         plots: List<Plot>,
         chain: List<Offset>,
         hitTolPx: Float,
         ftPerPx: Double,
         existingFree: List<Offset>,
-    ): Pair<MainViewModelPlotOpsHelper.BatchUpdateResult, List<Offset>> {
+        existingHidden: List<Pair<Offset, Offset>>,
+    ): DeleteOrHideResult {
+        if (chain.size < 2) {
+            return DeleteOrHideResult(null, existingFree, existingHidden, "কমপক্ষে ২টি বিন্দু বাছাই করুন", false)
+        }
         val safeTol = hitTolPx.coerceIn(6.0f, 22.0f)
+        var curPlots = plots
+        val nextHidden = ArrayList<Pair<Offset, Offset>>(existingHidden)
         val candidates = ArrayList<Offset>(chain.size + 4)
         for (pt in chain) candidates.add(pt)
-        val matched = findChainEdges(plots, chain, tol = safeTol)
-        for ((a, b) in matched) { candidates.add(a); candidates.add(b) }
-        val res = deleteEdgesAlongChain(plots, chain, safeTol, ftPerPx)
-        val updated = res.updated ?: return res to existingFree
-        val nextFree = mergeIsolatedPoints(existingFree, candidates, updated)
-        val addedCount = (nextFree.size - pruneAttachedPoints(existingFree, updated).size).coerceAtLeast(0)
-        val finalMsg = if (addedCount > 0) "${res.message} · ${BanglaDigits.toBn(addedCount.toString())}টি একা বিন্দু রাখা হয়েছে" else res.message
-        return res.copy(message = finalMsg) to nextFree
+        var mergedCount = 0
+        var hiddenCount = 0
+        var alreadyHidden = 0
+        for (k in 0 until chain.size - 1) {
+            val a = chain[k]; val b = chain[k + 1]
+            val matches = findMatchingPlotEdges(curPlots, a, b, safeTol)
+            if (matches.isEmpty()) continue
+            val uniquePlotIds = matches.map { it.first }.toSet()
+            val refEdge = matches[0].second
+            if (isEdgeHidden(refEdge.first, refEdge.second, nextHidden, 2.5f)) {
+                alreadyHidden++
+                continue
+            }
+            if (uniquePlotIds.size >= 2) {
+                val mx = (refEdge.first.x + refEdge.second.x) * 0.5f
+                val my = (refEdge.first.y + refEdge.second.y) * 0.5f
+                val res = MainViewModelPlotOpsHelper.computeDeleteEdgeAt(curPlots, mx, my, safeTol, { null }, ftPerPx, autoWeld = false)
+                if (res.updated != null) {
+                    curPlots = res.updated
+                    candidates.add(refEdge.first); candidates.add(refEdge.second)
+                    nextHidden.removeAll { sameEdge(it, refEdge, 2.5f) }
+                    mergedCount++
+                }
+            } else {
+                // বাইরের একক বাহু: কোনো বিন্দু না সরিয়ে ও প্লট বিকৃত না করে শুধু লাইনটি লুকানো
+                nextHidden.add(refEdge)
+                hiddenCount++
+            }
+        }
+        val changed = mergedCount > 0 || hiddenCount > 0
+        if (!changed) {
+            val msg = if (alreadyHidden > 0) "এই বাহুটি আগেই মুছে ফেলা হয়েছে" else "সিলেক্ট করা বিন্দুগুলোর মাঝে মোছার মতো বাহু পাওয়া যায়নি"
+            return DeleteOrHideResult(null, existingFree, existingHidden, msg, false)
+        }
+        val updated = if (mergedCount > 0) curPlots else null
+        val nextFree = if (updated != null) mergeIsolatedPoints(existingFree, candidates, updated) else existingFree
+        val addedFree = if (updated != null) (nextFree.size - pruneAttachedPoints(existingFree, updated).size).coerceAtLeast(0) else 0
+        val msg = when {
+            mergedCount > 0 && hiddenCount > 0 -> "${BanglaDigits.toBn(mergedCount.toString())}টি জোড়া, ${BanglaDigits.toBn(hiddenCount.toString())}টি বাহু মুছেছে (কোনো বিন্দু সরেনি)"
+            hiddenCount > 0 -> "${BanglaDigits.toBn(hiddenCount.toString())}টি বাহু মুছে ফেলা হয়েছে (কোনো বিন্দু সরেনি)"
+            addedFree > 0 -> "${BanglaDigits.toBn(mergedCount.toString())}টি জোড়া বাহু মুছে ফেলা হয়েছে · ${BanglaDigits.toBn(addedFree.toString())}টি একা বিন্দু রাখা হয়েছে"
+            else -> "${BanglaDigits.toBn(mergedCount.toString())}টি জোড়া বাহু মুছে ফেলা হয়েছে"
+        }
+        return DeleteOrHideResult(updated, nextFree, nextHidden, msg, true)
     }
 
     fun mergeIsolatedPoints(existingFree: List<Offset>, candidates: List<Offset>, plots: List<Plot>, tol: Float = 4.0f): List<Offset> {
