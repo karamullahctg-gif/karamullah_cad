@@ -95,9 +95,8 @@ internal object CadVertexChainHelper {
             }
         }
         if (addedSegs == 0) return MainViewModelPlotOpsHelper.BatchUpdateResult(null, lastErr)
-        val welded = PlotTopology.weld(curPlots, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots
-        val msg = "${BanglaDigits.toBn(addedSegs.toString())}টি নতুন বাহু যুক্ত ও জাল মেলানো হয়েছে"
-        return MainViewModelPlotOpsHelper.BatchUpdateResult(welded, msg)
+        val msg = "✓ ${BanglaDigits.toBn(addedSegs.toString())}টি নতুন বাহু মিলে গেছে"
+        return MainViewModelPlotOpsHelper.BatchUpdateResult(curPlots, msg)
     }
 
     private fun trySplitSinglePlotByPolyline(
@@ -129,9 +128,8 @@ internal object CadVertexChainHelper {
         )
         val p2 = Plot(nextId, polyB, d2, MainViewModelPlotOpsHelper.kindOf(polyB, d2), edited = true)
         val raw = plots.flatMap { if (it.id == candidate.id) listOf(p1, p2) else listOf(it) }
-        val welded = PlotTopology.weld(raw, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots
-        val msg = "ভাঁজযুক্ত বাহু দিয়ে ভাগ: ${MainViewModelPlotOpsHelper.formatDec(PlotMeasure.measure(p1, ftPerPx).decimal)} + ${MainViewModelPlotOpsHelper.formatDec(PlotMeasure.measure(p2, ftPerPx).decimal)} শতাংশ"
-        return MainViewModelPlotOpsHelper.BatchUpdateResult(welded, msg)
+        val msg = "✓ ভাঁজযুক্ত বাহু মিলে গেছে: ${MainViewModelPlotOpsHelper.formatDec(PlotMeasure.measure(p1, ftPerPx).decimal)} + ${MainViewModelPlotOpsHelper.formatDec(PlotMeasure.measure(p2, ftPerPx).decimal)} শতাংশ"
+        return MainViewModelPlotOpsHelper.BatchUpdateResult(raw, msg)
     }
 
     private fun splitByPolyline(
@@ -196,9 +194,8 @@ internal object CadVertexChainHelper {
             }
         }
         if (removed == 0) return MainViewModelPlotOpsHelper.BatchUpdateResult(null, "সিলেক্ট করা বিন্দুগুলোর মাঝে মোছার মতো বাহু পাওয়া যায়নি")
-        val welded = PlotTopology.weld(curPlots, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots
-        val msg = "${BanglaDigits.toBn(removed.toString())}টি বাহু একসাথে মুছে ও জোড়া হয়েছে"
-        return MainViewModelPlotOpsHelper.BatchUpdateResult(welded, msg)
+        val msg = "${BanglaDigits.toBn(removed.toString())}টি বাহু মুছে ফেলা হয়েছে"
+        return MainViewModelPlotOpsHelper.BatchUpdateResult(curPlots, msg)
     }
 
     /** বাহু মোছার পর কেবল যে বিন্দুগুলো আর কোনো প্লটের কোণা বা বাহুর সাথে যুক্ত নেই (সত্যিই একা) সেগুলো বের করে। */
@@ -272,6 +269,136 @@ internal object CadVertexChainHelper {
             scope.drawCircle(Color.White, 10f, sc)
             scope.drawCircle(accent, 9f, sc, style = Stroke(width = 3f))
             scope.drawCircle(accent, 4f, sc)
+        }
+    }
+
+    data class JoinFeedback(val unmatched: List<Pair<Offset, Offset>>, val toast: String)
+
+    private fun nearDistToOtherPlots(px: Float, py: Float, plots: List<Plot>, excludeIds: Set<Int>, maxSearch: Float = 20f): Float {
+        var best = Float.MAX_VALUE
+        for (pl in plots) {
+            if (pl.id in excludeIds) continue
+            val pts = pl.pts; val n = pl.n
+            for (i in 0 until n) {
+                val vx = pts[2 * i]; val vy = pts[2 * i + 1]
+                if (abs(vx - px) <= maxSearch && abs(vy - py) <= maxSearch) {
+                    val d = hypot(vx - px, vy - py)
+                    if (d < best) best = d
+                }
+            }
+            if (n >= 2) {
+                for (i in 0 until n) {
+                    val j = (i + 1) % n
+                    val ax = pts[2 * i]; val ay = pts[2 * i + 1]
+                    val bx = pts[2 * j]; val by = pts[2 * j + 1]
+                    if (px < minOf(ax, bx) - maxSearch || px > maxOf(ax, bx) + maxSearch ||
+                        py < minOf(ay, by) - maxSearch || py > maxOf(ay, by) + maxSearch
+                    ) continue
+                    val d = CornerEditor.segDist(px, py, ax, ay, bx, by).first
+                    if (d < best) best = d
+                }
+            }
+        }
+        return best
+    }
+
+    private fun sameEdge(e1: Pair<Offset, Offset>, e2: Pair<Offset, Offset>, tol: Float = 2.5f): Boolean =
+        (hypot(e1.first.x - e2.first.x, e1.first.y - e2.first.y) <= tol && hypot(e1.second.x - e2.second.x, e1.second.y - e2.second.y) <= tol) ||
+            (hypot(e1.first.x - e2.second.x, e1.first.y - e2.second.y) <= tol && hypot(e1.second.x - e2.first.x, e1.second.y - e2.first.y) <= tol)
+
+    fun mergeUnmatchedEdges(existing: List<Pair<Offset, Offset>>, added: List<Pair<Offset, Offset>>): List<Pair<Offset, Offset>> {
+        if (added.isEmpty()) return existing
+        val out = ArrayList<Pair<Offset, Offset>>(existing)
+        for (e in added) {
+            if (hypot(e.second.x - e.first.x, e.second.y - e.first.y) < 1f) continue
+            if (out.none { sameEdge(it, e) }) out.add(e)
+        }
+        return out
+    }
+
+    /** যে লাল বাহুগুলোর দুপ্রান্ত এখন অন্য প্লটের সাথে মিলে গেছে সেগুলো আপনাআপনি সরিয়ে দেয়। */
+    fun clearNearUnmatched(existing: List<Pair<Offset, Offset>>, px: Float, py: Float, tol: Float = 6.0f): List<Pair<Offset, Offset>> {
+        if (existing.isEmpty()) return emptyList()
+        return existing.filterNot { (a, b) -> hypot(a.x - px, a.y - py) <= tol || hypot(b.x - px, b.y - py) <= tol }
+    }
+
+    fun checkCornerJoin(
+        plots: List<Plot>,
+        cluster: List<Pair<Int, Int>>,
+        fx: Float,
+        fy: Float,
+        wasSnapped: Boolean,
+        snapLabel: String,
+        existingUnmatched: List<Pair<Offset, Offset>>,
+        matchTol: Float = 2.2f,
+        warnTol: Float = 18f,
+    ): JoinFeedback {
+        val excludeIds = cluster.map { it.first }.toSet()
+        val bestD = nearDistToOtherPlots(fx, fy, plots, excludeIds, maxSearch = warnTol)
+        val joined = wasSnapped || bestD <= matchTol
+        val baseCleaned = clearNearUnmatched(existingUnmatched, fx, fy, tol = 8f)
+        if (joined) {
+            val msg = if (snapLabel.isNotEmpty()) "✓ মিলে গেছে$snapLabel" else "✓ পাশের প্লটের সাথে মিলে গেছে"
+            return JoinFeedback(baseCleaned, msg)
+        }
+        if (bestD in (matchTol + 0.01f)..warnTol) {
+            val adj = ArrayList<Pair<Offset, Offset>>()
+            val (pid, vi) = cluster[0]
+            plots.firstOrNull { it.id == pid }?.let { pl ->
+                if (vi in 0 until pl.n && pl.n >= 2) {
+                    val c = Offset(pl.pts[2 * vi], pl.pts[2 * vi + 1])
+                    val pPrev = (vi - 1 + pl.n) % pl.n
+                    val pNext = (vi + 1) % pl.n
+                    adj.add(Offset(pl.pts[2 * pPrev], pl.pts[2 * pPrev + 1]) to c)
+                    adj.add(c to Offset(pl.pts[2 * pNext], pl.pts[2 * pNext + 1]))
+                }
+            }
+            return JoinFeedback(mergeUnmatchedEdges(baseCleaned, adj), "! সীমানা মেলেনি — লাল বাহু ঠিক করে মিলিয়ে নিন")
+        }
+        val msg = if (cluster.size > 1) "${BanglaDigits.toBn(cluster.size.toString())}টি প্লটের সাধারণ কোণা সরানো হয়েছে" else "কোণা সরানো হয়েছে"
+        return JoinFeedback(baseCleaned, msg)
+    }
+
+    fun checkEdgeJoin(
+        plots: List<Plot>,
+        edgeHit: CadMapGestureHelper.EdgeDragCluster,
+        dx: Float,
+        dy: Float,
+        mapW: Float,
+        mapH: Float,
+        existingUnmatched: List<Pair<Offset, Offset>>,
+        matchTol: Float = 2.2f,
+        warnTol: Float = 18f,
+    ): JoinFeedback {
+        val na = Offset((edgeHit.ax + dx).coerceIn(0f, mapW), (edgeHit.ay + dy).coerceIn(0f, mapH))
+        val nb = Offset((edgeHit.bx + dx).coerceIn(0f, mapW), (edgeHit.by + dy).coerceIn(0f, mapH))
+        val mid = Offset((na.x + nb.x) * 0.5f, (na.y + nb.y) * 0.5f)
+        val excludeIds = (edgeHit.clusterA + edgeHit.clusterB).map { it.first }.toSet()
+        val da = nearDistToOtherPlots(na.x, na.y, plots, excludeIds, maxSearch = warnTol)
+        val db = nearDistToOtherPlots(nb.x, nb.y, plots, excludeIds, maxSearch = warnTol)
+        val dm = nearDistToOtherPlots(mid.x, mid.y, plots, excludeIds, maxSearch = warnTol)
+        val minD = minOf(da, db, dm)
+        val cleaned = clearNearUnmatched(clearNearUnmatched(existingUnmatched, na.x, na.y, 8f), nb.x, nb.y, 8f)
+        return when {
+            (da <= matchTol && db <= matchTol) || dm <= matchTol ->
+                JoinFeedback(cleaned, "✓ পাশের বাহুর সাথে মিলে গেছে")
+            minD in (matchTol + 0.01f)..warnTol ->
+                JoinFeedback(mergeUnmatchedEdges(cleaned, listOf(na to nb)), "! বাহু মেলেনি — লাল বাহু ঠিক করে মিলিয়ে নিন")
+            else ->
+                JoinFeedback(cleaned, "সাধারণ বাহু সরে গেছে (${BanglaDigits.toBn(edgeHit.uniquePlotCount.toString())}টি প্লট)")
+        }
+    }
+
+    fun drawUnmatchedEdges(scope: DrawScope, vp: CadDrawViewport, edges: List<Pair<Offset, Offset>>) {
+        if (edges.isEmpty()) return
+        val red = CadColors.MapRed
+        for ((a, b) in edges) {
+            val sa = Offset(vp.toScreenX(a.x), vp.toScreenY(a.y))
+            val sb = Offset(vp.toScreenX(b.x), vp.toScreenY(b.y))
+            scope.drawLine(red.copy(alpha = 0.28f), sa, sb, strokeWidth = 12f)
+            scope.drawLine(red, sa, sb, strokeWidth = 4.2f)
+            scope.drawCircle(red, 5f, sa)
+            scope.drawCircle(red, 5f, sb)
         }
     }
 

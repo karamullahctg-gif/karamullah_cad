@@ -89,6 +89,7 @@ fun CadMapCanvas(
     var editCardOpen by remember { mutableStateOf(false) }
     var eraseChain by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var freePoints by remember(result.width, result.height) { mutableStateOf<List<Offset>>(emptyList()) }
+    var unmatchedEdges by remember(result.width, result.height) { mutableStateOf<List<Pair<Offset, Offset>>>(emptyList()) }
     var editOpRunning by remember { mutableStateOf(false) }
 
     LaunchedEffect(plots) {
@@ -222,6 +223,7 @@ fun CadMapCanvas(
         val latestVertexChain by rememberUpdatedState(vertexChain)
         val latestEraseChain by rememberUpdatedState(eraseChain)
         val latestFreePoints by rememberUpdatedState(freePoints)
+        val latestUnmatched by rememberUpdatedState(unmatchedEdges)
 
         fun hitVertexCluster(pos: Offset, list: List<Plot>, z: Float, p: Offset, vs: IntSize) =
             CadMapGestureHelper.hitVertexCluster(pos, list, mapW, mapH, z, p, vs, vertexHitPx)
@@ -305,29 +307,27 @@ fun CadMapCanvas(
                                     val baseX = curWorld.x; val baseY = curWorld.y
                                     val bs = if (viewSize.width == 0 || viewSize.height == 0) 1f else minOf(viewSize.width / mapW, viewSize.height / mapH) * 0.96f
                                     val eff = (bs * zoom).coerceAtLeast(1e-4f)
-                                    val snapOnNow = latestSnapOn; val snapR = (snapScreenPx / eff).coerceIn(1.5f, 12f)
+                                    val snapOnNow = latestSnapOn; val snapR = (snapScreenPx / eff).coerceIn(1.5f, 12f); val prevRed = latestUnmatched
                                     val provisional = moveCluster(startPlots, cluster, baseX, baseY)
                                     livePlots = provisional; dragCluster = emptyList(); dragWorld = null
                                     uiScope.launch {
-                                        val (weldedRes, snapLabel) = withContext(Dispatchers.Default) {
-                                            var fx = baseX; var fy = baseY; var sLbl = ""
+                                        val (finalPlots, fb) = withContext(Dispatchers.Default) {
+                                            var fx = baseX; var fy = baseY; var sLbl = ""; var snapped = false
                                             if (snapOnNow) {
                                                 val sn = vm.snapIndex()?.snap(fx, fy, snapR, excludePlot = cluster[0].first)
-                                                if (sn != null && sn.kind != CornerEditor.SnapKind.NONE) { fx = sn.x; fy = sn.y; sLbl = " · স্ন্যাপ: ${sn.kind.bn}" }
+                                                if (sn != null && sn.kind != CornerEditor.SnapKind.NONE) { fx = sn.x; fy = sn.y; sLbl = " (${sn.kind.bn})"; snapped = true }
                                             }
-                                            val snappedPlots = if (fx != baseX || fy != baseY) moveCluster(startPlots, cluster, fx, fy) else provisional
-                                            com.mouza.vectorizer.core.PlotTopology.weld(snappedPlots, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2) to sLbl
+                                            val outPlots = if (fx != baseX || fy != baseY) moveCluster(startPlots, cluster, fx, fy) else provisional
+                                            outPlots to CadVertexChainHelper.checkCornerJoin(outPlots, cluster, fx, fy, snapped, sLbl, prevRed)
                                         }
-                                        val juncNote = if (weldedRes.insertedJunctions > 0) " · ${BanglaDigits.toBn(weldedRes.insertedJunctions.toString())} T-জংশন" else ""
-                                        val msg = if (cluster.size > 1) "${BanglaDigits.toBn(cluster.size.toString())}টি প্লটের সাধারণ কোণা অ্যাডজাস্ট$snapLabel$juncNote" else "কোণা অ্যাডজাস্ট হয়েছে$snapLabel$juncNote"
-                                        if (livePlots === provisional) { livePlots = null; vm.commitLivePlots(weldedRes.plots, msg) }
+                                        if (livePlots === provisional) { unmatchedEdges = fb.unmatched; livePlots = null; vm.commitLivePlots(finalPlots, fb.toast) }
                                     }
                                 } else if (draggingEdge && edgeHit != null) {
-                                    val moved = CadMapGestureHelper.moveEdgeCluster(startPlots, edgeHit, edgeDx, edgeDy, mapW, mapH)
+                                    val moved = CadMapGestureHelper.moveEdgeCluster(startPlots, edgeHit, edgeDx, edgeDy, mapW, mapH); val prevRed = latestUnmatched
                                     livePlots = moved; dragCluster = emptyList(); dragWorld = null
                                     uiScope.launch {
-                                        val weldedRes = withContext(Dispatchers.Default) { com.mouza.vectorizer.core.PlotTopology.weld(moved, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2) }
-                                        if (livePlots === moved) { livePlots = null; vm.commitLivePlots(weldedRes.plots, "সাধারণ বাহু সরে গেছে (${BanglaDigits.toBn(edgeHit.uniquePlotCount.toString())}টি প্লট)") }
+                                        val fb = withContext(Dispatchers.Default) { CadVertexChainHelper.checkEdgeJoin(moved, edgeHit, edgeDx, edgeDy, mapW, mapH, prevRed) }
+                                        if (livePlots === moved) { unmatchedEdges = fb.unmatched; livePlots = null; vm.commitLivePlots(moved, fb.toast) }
                                     }
                                 } else if (!moved && !multi) {
                                     val now = android.os.SystemClock.uptimeMillis()
@@ -497,7 +497,7 @@ fun CadMapCanvas(
                     sheetPlotId = sheetPlotId, selectedCorner = selectedCorner, dragWorld = dragWorld,
                     dragFinger = dragFinger, drawStartPt = drawStartPt, curveCtrlPt = curveCtrlPt,
                     vertexChain = activeChain, chainEdges = activeChainEdges,
-                    chainIsErase = mode == CadMapMode.ERASE, freePoints = freePoints,
+                    chainIsErase = mode == CadMapMode.ERASE, freePoints = freePoints, unmatchedEdges = unmatchedEdges,
                 )
             }
 
@@ -526,8 +526,8 @@ fun CadMapCanvas(
                 canUndo = canUndo,
                 canRedo = canRedo,
                 showFitButton = zoom > 1.05f || pan != Offset.Zero,
-                onUndo = { vm.undoPlots(); mergeFirstId = null; drawStartPt = null; curveCtrlPt = null; vertexChain = emptyList(); eraseChain = emptyList(); chainPickMode = false },
-                onRedo = { vm.redoPlots(); mergeFirstId = null; drawStartPt = null; curveCtrlPt = null; vertexChain = emptyList(); eraseChain = emptyList(); chainPickMode = false },
+                onUndo = { vm.undoPlots(); mergeFirstId = null; drawStartPt = null; curveCtrlPt = null; vertexChain = emptyList(); eraseChain = emptyList(); unmatchedEdges = emptyList(); chainPickMode = false },
+                onRedo = { vm.redoPlots(); mergeFirstId = null; drawStartPt = null; curveCtrlPt = null; vertexChain = emptyList(); eraseChain = emptyList(); unmatchedEdges = emptyList(); chainPickMode = false },
                 onZoomIn = { zoom = (zoom * 1.38f).coerceIn(0.8f, 80f) },
                 onZoomOut = { zoom = (zoom * 0.72f).coerceIn(0.8f, 80f) },
                 onFit = { zoom = 1f; pan = Offset.Zero },
@@ -607,23 +607,26 @@ fun CadMapCanvas(
                     chainMode = chainPickMode,
                     chainCount = if (chainPickMode) vertexChain.size else 0,
                     onToggleChainMode = {
-                        val next = !chainPickMode; chainPickMode = next; editCardOpen = true
-                        vertexChain = if (next && selPlot != null && sel != null && sel.second in 0 until selPlot.n) {
-                            listOf(Offset(selPlot.pts[2 * sel.second], selPlot.pts[2 * sel.second + 1]))
-                        } else emptyList()
-                        if (next) vm.showToast("পরের বিন্দুগুলোতে ট্যাপ করুন—২+ হলে বাহু যোগ/মোছা যাবে")
+                        val next = !chainPickMode; chainPickMode = next; editCardOpen = true; vertexChain = emptyList()
+                        if (next) vm.showToast("নিজের পছন্দের বিন্দুগুলোতে ট্যাপ করুন—২+ হলে বাহু যোগ/মোছা যাবে")
                     },
                     onAddChainEdge = {
                         val snapWorldR = (snapScreenPx / effectiveScale).coerceIn(4f, 24f)
-                        val pSnap = plots; val dSnap = dags; val cSnap = vertexChain; val fSnap = freePoints
+                        val pSnap = plots; val dSnap = dags; val cSnap = vertexChain; val fSnap = freePoints; val rSnap = unmatchedEdges
                         val nextId = (pSnap.maxOfOrNull { it.id } ?: -1) + 1
                         runEditOp {
-                            val (res, nextFree) = withContext(Dispatchers.Default) {
+                            val (res, nextFree, nextRed) = withContext(Dispatchers.Default) {
                                 val r = CadVertexChainHelper.addEdgesAlongChain(pSnap, dSnap, cSnap, snapWorldR, nextId, ftPerPx)
-                                r to (r.updated?.let { CadVertexChainHelper.pruneAttachedPoints(fSnap, it) } ?: fSnap)
+                                if (r.updated != null) {
+                                    var red = rSnap; for (pt in cSnap) red = CadVertexChainHelper.clearNearUnmatched(red, pt.x, pt.y, 8f)
+                                    Triple(r, CadVertexChainHelper.pruneAttachedPoints(fSnap, r.updated), red)
+                                } else {
+                                    Triple(r, fSnap, CadVertexChainHelper.mergeUnmatchedEdges(rSnap, cSnap.zipWithNext()))
+                                }
                             }
+                            unmatchedEdges = nextRed
                             if (res.updated != null) { freePoints = nextFree; vm.commitLivePlots(res.updated, res.message); vertexChain = emptyList(); editCardOpen = true }
-                            else vm.showToast(res.message)
+                            else vm.showToast("! বাহু মেলেনি — লাল বাহু দেখে ঠিক করুন")
                         }
                     },
                     onDeleteChainEdge = {
@@ -676,36 +679,20 @@ fun CadMapCanvas(
                 }
 
                 // স্ট্যাটাস স্ট্রিপ: মোট প্লট ও মোট শতক
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = CadColors.SoftCanvasTint,
-                    border = BorderStroke(0.5.dp, CadColors.Border),
-                ) {
+                Surface(modifier = Modifier.fillMaxWidth(), color = CadColors.SoftCanvasTint, border = BorderStroke(0.5.dp, CadColors.Border)) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
                             "${BanglaDigits.toBn(plots.size.toString())}টি প্লট · মোট ${BanglaDigits.toBn(String.format(Locale.US, "%,.2f", totalDecimal))} শতক",
-                            color = CadColors.Navy,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
+                            color = CadColors.Navy, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                         )
                         if (settings.beforeAfter) {
-                            Text(
-                                "আগে-পরে চালু",
-                                color = CadColors.Emerald,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            )
+                            Text("আগে-পরে চালু", color = CadColors.Emerald, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                         } else {
-                            Text(
-                                "জুম ${BanglaDigits.toBn(String.format(Locale.US, "%.1f", zoom))}×",
-                                color = CadColors.TextMuted,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
+                            Text("জুম ${BanglaDigits.toBn(String.format(Locale.US, "%.1f", zoom))}×", color = CadColors.TextMuted, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -750,9 +737,8 @@ fun CadMapCanvas(
                 hasScan = scanImage != null,
                 onChange = { settings = it },
                 onWeldBorders = {
-                    livePlots = null; dragCluster = emptyList(); dragWorld = null
-                    selectedCorner = null; drawStartPt = null; curveCtrlPt = null
-                    vm.weldSharedBorders()
+                    livePlots = null; dragCluster = emptyList(); dragWorld = null; unmatchedEdges = emptyList()
+                    selectedCorner = null; drawStartPt = null; curveCtrlPt = null; vm.weldSharedBorders()
                 },
                 onDone = { showSettingsSheet = false },
             )

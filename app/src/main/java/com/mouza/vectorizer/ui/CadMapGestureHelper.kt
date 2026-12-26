@@ -285,8 +285,7 @@ internal object CadMapGestureHelper {
                 cur
             }
         }
-        val weldedRes = PlotTopology.weld(rawUpdated, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2)
-        val updatedPlot = weldedRes.plots.firstOrNull { it.id == selPlot.id }
+        val updatedPlot = rawUpdated.firstOrNull { it.id == selPlot.id }
         val nextSel = if (updatedPlot != null && updatedPlot.n > 0) {
             var bestI = 0
             var bestD = Float.MAX_VALUE
@@ -296,8 +295,7 @@ internal object CadMapGestureHelper {
             }
             updatedPlot.id to bestI
         } else null
-        val juncNote = if (weldedRes.insertedJunctions > 0) " (${BanglaDigits.toBn(weldedRes.insertedJunctions.toString())} T-জংশন)" else ""
-        return CornerDeleteResult(weldedRes.plots, nextSel, "কোণা বাদ ও অটো-অ্যাডজাস্ট হয়েছে$juncNote")
+        return CornerDeleteResult(rawUpdated, nextSel, "কোণা বাদ দেওয়া হয়েছে")
     }
 
     fun nudgeCorner(
@@ -312,6 +310,6 @@ internal object CadMapGestureHelper {
     ): List<Plot> {
         val nx = (selPlot.pts[2 * vi] + dx).coerceIn(0f, mapW)
         val ny = (selPlot.pts[2 * vi + 1] + dy).coerceIn(0f, mapH)
-        return PlotTopology.weld(moveCluster(plots, selCluster, nx, ny), vertexTol = 5.5f, edgeTol = 5.5f, passes = 2).plots
+        return moveCluster(plots, selCluster, nx, ny)
     }
 }
