@@ -89,6 +89,7 @@ fun CadMapCanvas(
     var editCardOpen by remember { mutableStateOf(false) }
     var eraseChain by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var freePoints by remember(result.width, result.height) { mutableStateOf<List<Offset>>(emptyList()) }
+    var editOpRunning by remember { mutableStateOf(false) }
 
     LaunchedEffect(plots) {
         val valid = plots.map { it.id }.toSet()
@@ -141,7 +142,7 @@ fun CadMapCanvas(
             if (zoom < 1.5f) hrTile = null
             return@LaunchedEffect
         }
-        kotlinx.coroutines.delay(140)
+        kotlinx.coroutines.delay(180)
         val w0 = toWorld(0f, 0f)
         val w1 = toWorld(viewSize.width.toFloat(), viewSize.height.toFloat())
         val padX = (w1.x - w0.x) * 0.12f
@@ -301,20 +302,25 @@ fun CadMapCanvas(
                                     }
                                 }
                                 if (draggingVertex && curWorld != null) {
-                                    var finalX = curWorld.x; var finalY = curWorld.y; var snapLabel = ""
-                                    if (latestSnapOn) {
-                                        val bs = if (viewSize.width == 0 || viewSize.height == 0) 1f else minOf(viewSize.width / mapW, viewSize.height / mapH) * 0.96f
-                                        val eff = (bs * zoom).coerceAtLeast(1e-4f)
-                                        val snap = vm.snapIndex()?.snap(finalX, finalY, (snapScreenPx / eff).coerceIn(1.5f, 12f), excludePlot = cluster[0].first)
-                                        if (snap != null && snap.kind != CornerEditor.SnapKind.NONE) { finalX = snap.x; finalY = snap.y; snapLabel = " · স্ন্যাপ: ${snap.kind.bn}" }
-                                    }
-                                    val moved = moveCluster(startPlots, cluster, finalX, finalY)
-                                    livePlots = moved; dragCluster = emptyList(); dragWorld = null
+                                    val baseX = curWorld.x; val baseY = curWorld.y
+                                    val bs = if (viewSize.width == 0 || viewSize.height == 0) 1f else minOf(viewSize.width / mapW, viewSize.height / mapH) * 0.96f
+                                    val eff = (bs * zoom).coerceAtLeast(1e-4f)
+                                    val snapOnNow = latestSnapOn; val snapR = (snapScreenPx / eff).coerceIn(1.5f, 12f)
+                                    val provisional = moveCluster(startPlots, cluster, baseX, baseY)
+                                    livePlots = provisional; dragCluster = emptyList(); dragWorld = null
                                     uiScope.launch {
-                                        val weldedRes = withContext(Dispatchers.Default) { com.mouza.vectorizer.core.PlotTopology.weld(moved, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2) }
+                                        val (weldedRes, snapLabel) = withContext(Dispatchers.Default) {
+                                            var fx = baseX; var fy = baseY; var sLbl = ""
+                                            if (snapOnNow) {
+                                                val sn = vm.snapIndex()?.snap(fx, fy, snapR, excludePlot = cluster[0].first)
+                                                if (sn != null && sn.kind != CornerEditor.SnapKind.NONE) { fx = sn.x; fy = sn.y; sLbl = " · স্ন্যাপ: ${sn.kind.bn}" }
+                                            }
+                                            val snappedPlots = if (fx != baseX || fy != baseY) moveCluster(startPlots, cluster, fx, fy) else provisional
+                                            com.mouza.vectorizer.core.PlotTopology.weld(snappedPlots, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2) to sLbl
+                                        }
                                         val juncNote = if (weldedRes.insertedJunctions > 0) " · ${BanglaDigits.toBn(weldedRes.insertedJunctions.toString())} T-জংশন" else ""
                                         val msg = if (cluster.size > 1) "${BanglaDigits.toBn(cluster.size.toString())}টি প্লটের সাধারণ কোণা অ্যাডজাস্ট$snapLabel$juncNote" else "কোণা অ্যাডজাস্ট হয়েছে$snapLabel$juncNote"
-                                        if (livePlots === moved) { livePlots = null; vm.commitLivePlots(weldedRes.plots, msg) }
+                                        if (livePlots === provisional) { livePlots = null; vm.commitLivePlots(weldedRes.plots, msg) }
                                     }
                                 } else if (draggingEdge && edgeHit != null) {
                                     val moved = CadMapGestureHelper.moveEdgeCluster(startPlots, edgeHit, edgeDx, edgeDy, mapW, mapH)
@@ -563,6 +569,11 @@ fun CadMapCanvas(
                     if (selPlot.dag.isNotEmpty()) "দাগ ${BanglaDigits.toBn(selPlot.dag)}" else "প্লট ${BanglaDigits.toBn(selPlot.id.toString())}"
                 } else ""
 
+                fun runEditOp(block: suspend () -> Unit) {
+                    if (editOpRunning) return; editOpRunning = true
+                    uiScope.launch { try { block() } finally { editOpRunning = false } }
+                }
+
                 CadVertexEditBar(
                     hasSelection = sel != null && selPlot != null,
                     selectedPlotLabel = selLabel,
@@ -579,45 +590,50 @@ fun CadMapCanvas(
                     },
                     onDeleteCorner = {
                         if (sel != null && selPlot != null && selPlot.n > 3 && sel.second in 0 until selPlot.n) {
-                            val res = CadMapGestureHelper.deleteCorner(plots, selPlot, sel.second, selCluster)
-                            selectedCorner = res.nextSelection; editCardOpen = true
-                            vm.commitLivePlots(res.plots, res.message)
+                            val pSnap = plots; val cSnap = selCluster
+                            runEditOp {
+                                val res = withContext(Dispatchers.Default) { CadMapGestureHelper.deleteCorner(pSnap, selPlot, sel.second, cSnap) }
+                                selectedCorner = res.nextSelection; editCardOpen = true; vm.commitLivePlots(res.plots, res.message)
+                            }
                         }
                     },
                     onNudge = { dx, dy ->
                         if (selCluster.isNotEmpty() && selPlot != null && sel != null && sel.second in 0 until selPlot.n) {
-                            vm.commitLivePlots(CadMapGestureHelper.nudgeCorner(plots, selCluster, selPlot, sel.second, dx, dy, mapW, mapH))
+                            val pSnap = plots; val cSnap = selCluster
+                            runEditOp { vm.commitLivePlots(withContext(Dispatchers.Default) { CadMapGestureHelper.nudgeCorner(pSnap, cSnap, selPlot, sel.second, dx, dy, mapW, mapH) }) }
                         }
                     },
                     onClearSelection = { selectedCorner = null; vertexChain = emptyList(); chainPickMode = false; editCardOpen = false },
                     chainMode = chainPickMode,
                     chainCount = if (chainPickMode) vertexChain.size else 0,
                     onToggleChainMode = {
-                        val next = !chainPickMode
-                        chainPickMode = next; editCardOpen = true
+                        val next = !chainPickMode; chainPickMode = next; editCardOpen = true
                         vertexChain = if (next && selPlot != null && sel != null && sel.second in 0 until selPlot.n) {
                             listOf(Offset(selPlot.pts[2 * sel.second], selPlot.pts[2 * sel.second + 1]))
                         } else emptyList()
                         if (next) vm.showToast("পরের বিন্দুগুলোতে ট্যাপ করুন—২+ হলে বাহু যোগ/মোছা যাবে")
                     },
                     onAddChainEdge = {
-                        val snapWorldR = (snapScreenPx / effectiveScale).coerceAtLeast(4f)
-                        val nextId = (plots.maxOfOrNull { it.id } ?: -1) + 1
-                        val res = CadVertexChainHelper.addEdgesAlongChain(plots, dags, vertexChain, snapWorldR, nextId, ftPerPx)
-                        if (res.updated != null) {
-                            freePoints = CadVertexChainHelper.pruneAttachedPoints(freePoints, res.updated)
-                            vm.commitLivePlots(res.updated, res.message)
-                            vertexChain = emptyList(); editCardOpen = true
-                        } else vm.showToast(res.message)
+                        val snapWorldR = (snapScreenPx / effectiveScale).coerceIn(4f, 24f)
+                        val pSnap = plots; val dSnap = dags; val cSnap = vertexChain; val fSnap = freePoints
+                        val nextId = (pSnap.maxOfOrNull { it.id } ?: -1) + 1
+                        runEditOp {
+                            val (res, nextFree) = withContext(Dispatchers.Default) {
+                                val r = CadVertexChainHelper.addEdgesAlongChain(pSnap, dSnap, cSnap, snapWorldR, nextId, ftPerPx)
+                                r to (r.updated?.let { CadVertexChainHelper.pruneAttachedPoints(fSnap, it) } ?: fSnap)
+                            }
+                            if (res.updated != null) { freePoints = nextFree; vm.commitLivePlots(res.updated, res.message); vertexChain = emptyList(); editCardOpen = true }
+                            else vm.showToast(res.message)
+                        }
                     },
                     onDeleteChainEdge = {
-                        val hitR = (vertexHitPx / effectiveScale).coerceAtLeast(6f)
-                        val (res, nextFree) = CadVertexChainHelper.deleteEdgesWithIsolated(plots, vertexChain, hitR, ftPerPx, freePoints)
-                        if (res.updated != null) {
-                            freePoints = nextFree
-                            vm.commitLivePlots(res.updated, res.message)
-                            vertexChain = emptyList(); editCardOpen = true
-                        } else vm.showToast(res.message)
+                        val hitR = (vertexHitPx / effectiveScale).coerceIn(6f, 24f)
+                        val pSnap = plots; val cSnap = vertexChain; val fSnap = freePoints
+                        runEditOp {
+                            val (res, nextFree) = withContext(Dispatchers.Default) { CadVertexChainHelper.deleteEdgesWithIsolated(pSnap, cSnap, hitR, ftPerPx, fSnap) }
+                            if (res.updated != null) { freePoints = nextFree; vm.commitLivePlots(res.updated, res.message); vertexChain = emptyList(); editCardOpen = true }
+                            else vm.showToast(res.message)
+                        }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -628,13 +644,17 @@ fun CadMapCanvas(
                     pointCount = eraseChain.size,
                     edgeCount = activeChainEdges.size,
                     onDelete = {
-                        val hitR = (vertexHitPx / effectiveScale).coerceAtLeast(6f)
-                        val (res, nextFree) = CadVertexChainHelper.deleteEdgesWithIsolated(plots, eraseChain, hitR, ftPerPx, freePoints)
-                        if (res.updated != null) {
-                            freePoints = nextFree
-                            vm.commitLivePlots(res.updated, res.message)
-                            eraseChain = emptyList()
-                        } else vm.showToast(res.message)
+                        if (!editOpRunning) {
+                            val hitR = (vertexHitPx / effectiveScale).coerceIn(6f, 24f)
+                            val pSnap = plots; val cSnap = eraseChain; val fSnap = freePoints; editOpRunning = true
+                            uiScope.launch {
+                                try {
+                                    val (res, nextFree) = withContext(Dispatchers.Default) { CadVertexChainHelper.deleteEdgesWithIsolated(pSnap, cSnap, hitR, ftPerPx, fSnap) }
+                                    if (res.updated != null) { freePoints = nextFree; vm.commitLivePlots(res.updated, res.message); eraseChain = emptyList() }
+                                    else vm.showToast(res.message)
+                                } finally { editOpRunning = false }
+                            }
+                        }
                     },
                     onClear = { eraseChain = emptyList(); vm.clearToast() },
                 )

@@ -441,10 +441,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** পাশাপাশি প্লটের ডাবল বাহু মিলিয়ে একক সীমানা ও স্বয়ংক্রিয় T-জংশন তৈরি (আনডু-যোগ্য) */
-    fun weldSharedBorders() {
-        val res = MainViewModelPlotOpsHelper.computeWeldSharedBorders(_plots.value)
-        if (res.updated != null) setPlots(res.updated)
-        _toast.value = res.message
+    fun weldSharedBorders() = viewModelScope.launch {
+        val snap = _plots.value
+        val res = withContext(Dispatchers.Default) { MainViewModelPlotOpsHelper.computeWeldSharedBorders(snap) }
+        if (res.updated != null && _plots.value === snap) setPlots(res.updated); _toast.value = res.message
     }
 
     /** একাধিক প্লট একসাথে মুছে ফেলা (এক আনডু ধাপে) */
@@ -565,12 +565,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- কোণা এডিট ----------
-    private var snapIndex: CornerEditor.SnapIndex? = null
+    @Volatile private var snapIndex: CornerEditor.SnapIndex? = null
 
     /** স্ন্যাপের লক্ষ্য: ভেক্টর রেখার সংযোগ/বাঁক/রেখা + বর্তমান সব প্লটের কোণা (প্রথমবার তৈরি, পরে ক্যাশ) */
     fun snapIndex(): CornerEditor.SnapIndex? {
         snapIndex?.let { return it }
-        val b = baseResult ?: return null
+        if (baseResult == null) return null
         return CornerEditor.SnapIndex(_lines.value + _customLines.value, _plots.value).also { snapIndex = it }
     }
 

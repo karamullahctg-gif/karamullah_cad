@@ -85,7 +85,7 @@ internal object CadVertexChainHelper {
         var lastErr = "বিন্দুগুলো প্লটের সীমানায় রেখে চেষ্টা করুন"
         for (k in 0 until chain.size - 1) {
             val a = chain[k]; val b = chain[k + 1]
-            val res = MainViewModelPlotOpsHelper.computeDrawEdge(curPlots, dags, a.x, a.y, b.x, b.y, snapTolPx, nextId, ftPerPx)
+            val res = MainViewModelPlotOpsHelper.computeDrawEdge(curPlots, dags, a.x, a.y, b.x, b.y, snapTolPx, nextId, ftPerPx, autoWeld = false)
             if (res.updated != null) {
                 curPlots = res.updated
                 nextId = (curPlots.maxOfOrNull { it.id } ?: nextId) + 1
@@ -185,11 +185,11 @@ internal object CadVertexChainHelper {
         if (chain.size < 2) return MainViewModelPlotOpsHelper.BatchUpdateResult(null, "কমপক্ষে ২টি বিন্দু বাছাই করুন")
         var curPlots = plots
         var removed = 0
-        val tol = maxOf(hitTolPx, 6.0f)
+        val tol = hitTolPx.coerceIn(6.0f, 22.0f)
         for (k in 0 until chain.size - 1) {
             val a = chain[k]; val b = chain[k + 1]
             val mx = (a.x + b.x) * 0.5f; val my = (a.y + b.y) * 0.5f
-            val res = MainViewModelPlotOpsHelper.computeDeleteEdgeAt(curPlots, mx, my, tol, { null }, ftPerPx)
+            val res = MainViewModelPlotOpsHelper.computeDeleteEdgeAt(curPlots, mx, my, tol, { null }, ftPerPx, autoWeld = false)
             if (res.updated != null) {
                 curPlots = res.updated
                 removed++
@@ -209,11 +209,12 @@ internal object CadVertexChainHelper {
         ftPerPx: Double,
         existingFree: List<Offset>,
     ): Pair<MainViewModelPlotOpsHelper.BatchUpdateResult, List<Offset>> {
+        val safeTol = hitTolPx.coerceIn(6.0f, 22.0f)
         val candidates = ArrayList<Offset>(chain.size + 4)
         for (pt in chain) candidates.add(pt)
-        val matched = findChainEdges(plots, chain, tol = maxOf(hitTolPx, 6.0f))
+        val matched = findChainEdges(plots, chain, tol = safeTol)
         for ((a, b) in matched) { candidates.add(a); candidates.add(b) }
-        val res = deleteEdgesAlongChain(plots, chain, hitTolPx, ftPerPx)
+        val res = deleteEdgesAlongChain(plots, chain, safeTol, ftPerPx)
         val updated = res.updated ?: return res to existingFree
         val nextFree = mergeIsolatedPoints(existingFree, candidates, updated)
         val addedCount = (nextFree.size - pruneAttachedPoints(existingFree, updated).size).coerceAtLeast(0)

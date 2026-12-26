@@ -151,8 +151,9 @@ object PlotTopology {
 
         val m = refs.size
         val parent = IntArray(m) { it }
-        // প্রতিটি ক্লাস্টারে কোন কোন প্লট আছে (একই প্লটের দুটি আলাদা কোণা যেন কখনো মিশে না যায়)
-        val compPlots = Array(m) { HashSet<Int>(2).apply { add(refs[it].pIdx) } }
+        // প্রতিটি ক্লাস্টারে কোন কোন প্লট আছে (একক প্লটের জন্য কোনো HashSet অ্যালোকেট করা হয় না)
+        val compSingle = IntArray(m) { refs[it].pIdx }
+        val compSets = arrayOfNulls<HashSet<Int>>(m)
 
         fun find(a: Int): Int {
             var r = a
@@ -170,15 +171,34 @@ object PlotTopology {
             val ra = find(a)
             val rb = find(b)
             if (ra == rb) return false
-            // একই প্লটের দুই কোণা একই ক্লাস্টারে গেলে সরু প্লট বা বাহু চুপসে যেতে পারে — তাই বাধা
-            val small = if (compPlots[ra].size <= compPlots[rb].size) ra else rb
-            val large = if (small == ra) rb else ra
-            for (pid in compPlots[small]) {
-                if (pid in compPlots[large]) return false
+            val setA = compSets[ra]
+            val setB = compSets[rb]
+            if (setA == null && setB == null) {
+                if (compSingle[ra] == compSingle[rb]) return false
+                parent[rb] = ra
+                compSets[ra] = HashSet<Int>(4).apply { add(compSingle[ra]); add(compSingle[rb]) }
+                return true
             }
+            if (setA != null && setB == null) {
+                if (compSingle[rb] in setA) return false
+                parent[rb] = ra
+                setA.add(compSingle[rb])
+                return true
+            }
+            if (setA == null && setB != null) {
+                if (compSingle[ra] in setB) return false
+                parent[ra] = rb
+                setB.add(compSingle[ra])
+                return true
+            }
+            val small = if (setA!!.size <= setB!!.size) ra else rb
+            val large = if (small == ra) rb else ra
+            val sSet = compSets[small]!!
+            val lSet = compSets[large]!!
+            for (pid in sSet) { if (pid in lSet) return false }
             parent[small] = large
-            compPlots[large].addAll(compPlots[small])
-            compPlots[small].clear()
+            lSet.addAll(sSet)
+            compSets[small] = null
             return true
         }
 
@@ -232,11 +252,12 @@ object PlotTopology {
         origAreas: DoubleArray,
         edgeTol: Float,
     ): Int {
-        val cell = maxOf(edgeTol * 4f, 24f)
+        val cell = maxOf(edgeTol * 6f, 48f)
         val cellI = cell.toInt()
         val edgeGrid = HashMap<Long, MutableList<ERef>>()
+        val longEdges = ArrayList<ERef>()
 
-        // সব প্লটের বাহু গ্রিডে রাখা
+        // সব প্লটের বাহু গ্রিডে রাখা (খুব লম্বা বাহু আলাদা তালিকায় যাতে হাজারো বাকেট তৈরি না হয়)
         for (pi in workPts.indices) {
             val p = workPts[pi]
             val n = p.size / 2
@@ -251,8 +272,12 @@ object PlotTopology {
                 val x1 = Math.floorDiv((maxOf(ax, bx) + edgeTol).toInt(), cellI)
                 val y0 = Math.floorDiv((minOf(ay, by) - edgeTol).toInt(), cellI)
                 val y1 = Math.floorDiv((maxOf(ay, by) + edgeTol).toInt(), cellI)
-                for (gx in x0..x1) for (gy in y0..y1) {
-                    edgeGrid.getOrPut(cellKey(gx, gy)) { ArrayList() }.add(ref)
+                if ((x1 - x0) > 16 || (y1 - y0) > 16 || (x1 - x0 + 1L) * (y1 - y0 + 1L) > 64L) {
+                    longEdges.add(ref)
+                } else {
+                    for (gx in x0..x1) for (gy in y0..y1) {
+                        edgeGrid.getOrPut(cellKey(gx, gy)) { ArrayList() }.add(ref)
+                    }
                 }
             }
         }
@@ -272,31 +297,29 @@ object PlotTopology {
             }
         }
 
-        // প্রতিটি প্লটের প্রতিটি বাহুতে যোগ করার মতো T-জংশন তালিকা
         val pending = HashMap<Int, HashMap<Int, MutableList<SplitPt>>>()
+        val endGuard = minOf(edgeTol * 0.45f, 1.5f)
+        fun testEdge(e: ERef, px: Float, py: Float, owners: Set<Int>) {
+            if (e.pIdx in owners) return
+            if (px < minOf(e.ax, e.bx) - edgeTol || px > maxOf(e.ax, e.bx) + edgeTol ||
+                py < minOf(e.ay, e.by) - edgeTol || py > maxOf(e.ay, e.by) + edgeTol
+            ) return
+            if (hypot(px - e.ax, py - e.ay) <= endGuard || hypot(px - e.bx, py - e.by) <= endGuard) return
+            val (dist, t) = CornerEditor.segDist(px, py, e.ax, e.ay, e.bx, e.by)
+            if (dist > edgeTol || t <= 0.01f || t >= 0.99f) return
+            val edgeMap = pending.getOrPut(e.pIdx) { HashMap() }
+            val list = edgeMap.getOrPut(e.eIdx) { ArrayList() }
+            if (list.any { hypot(it.x - px, it.y - py) < 1.0f }) return
+            list.add(SplitPt(px, py, t))
+        }
 
         for ((uk, pos) in uniquePos) {
             val (px, py) = pos
             val owners = uniqueOwners[uk] ?: continue
             val gx = Math.floorDiv(px.toInt(), cellI)
             val gy = Math.floorDiv(py.toInt(), cellI)
-            val bucket = edgeGrid[cellKey(gx, gy)] ?: continue
-            for (e in bucket) {
-                if (e.pIdx in owners) continue
-                val da = hypot(px - e.ax, py - e.ay)
-                val db = hypot(px - e.bx, py - e.by)
-                val endGuard = minOf(edgeTol * 0.45f, 1.5f)
-                if (da <= endGuard || db <= endGuard) continue
-
-                val (dist, t) = CornerEditor.segDist(px, py, e.ax, e.ay, e.bx, e.by)
-                if (dist > edgeTol || t <= 0.01f || t >= 0.99f) continue
-
-                val edgeMap = pending.getOrPut(e.pIdx) { HashMap() }
-                val list = edgeMap.getOrPut(e.eIdx) { ArrayList() }
-                // একই জায়গায় দুবার কোণা যোগ না করা
-                if (list.any { hypot(it.x - px, it.y - py) < 1.0f }) continue
-                list.add(SplitPt(px, py, t))
-            }
+            edgeGrid[cellKey(gx, gy)]?.forEach { testEdge(it, px, py, owners) }
+            for (e in longEdges) testEdge(e, px, py, owners)
         }
 
         var insertedTotal = 0

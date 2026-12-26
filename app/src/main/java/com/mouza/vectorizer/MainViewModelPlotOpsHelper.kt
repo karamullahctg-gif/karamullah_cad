@@ -256,6 +256,7 @@ internal object MainViewModelPlotOpsHelper {
         snapTolPx: Float,
         initialNextId: Int,
         ftPerPx: Double,
+        autoWeld: Boolean = true,
     ): BatchUpdateResult {
         if (hypot(bx - ax, by - ay) < 2f) {
             return BatchUpdateResult(null, "দুটি বিন্দু খুব কাছাকাছি; আরেকটু দূরে ট্যাপ করুন")
@@ -299,7 +300,7 @@ internal object MainViewModelPlotOpsHelper {
                     )
                     val p2 = Plot(initialNextId, r.b, d2, kindOf(r.b, d2), edited = true)
                     val rawUpdated = current.flatMap { if (it.id == plot.id) listOf(p1, p2) else listOf(it) }
-                    val welded = PlotTopology.weld(rawUpdated, vertexTol = 2.5f, edgeTol = 2.5f, markEdited = false).plots
+                    val welded = if (autoWeld) PlotTopology.weld(rawUpdated, vertexTol = 2.5f, edgeTol = 2.5f, markEdited = false).plots else rawUpdated
                     val msg = "নতুন বাহু যুক্ত: ${formatDec(PlotMeasure.measure(p1, ftPerPx).decimal)} + ${formatDec(PlotMeasure.measure(p2, ftPerPx).decimal)} শতাংশ"
                     return BatchUpdateResult(welded, msg)
                 }
@@ -340,7 +341,7 @@ internal object MainViewModelPlotOpsHelper {
         }
         if (splitCount > 0) {
             val rawUpdated = current.flatMap { replacements[it.id] ?: listOf(it) }
-            val welded = PlotTopology.weld(rawUpdated, vertexTol = 3.0f, edgeTol = 3.0f, markEdited = false).plots
+            val welded = if (autoWeld) PlotTopology.weld(rawUpdated, vertexTol = 3.0f, edgeTol = 3.0f, markEdited = false).plots else rawUpdated
             return BatchUpdateResult(welded, "${BanglaDigits.toBn(splitCount.toString())}টি প্লটে নতুন বাহু যুক্ত হয়েছে")
         }
         return BatchUpdateResult(null, lastErr)
@@ -353,6 +354,7 @@ internal object MainViewModelPlotOpsHelper {
         hitTolPx: Float,
         snapIndexProvider: () -> CornerEditor.SnapIndex?,
         ftPerPx: Double,
+        autoWeld: Boolean = true,
     ): BatchUpdateResult {
         val tol = hitTolPx.coerceAtLeast(4f)
         val hits = ArrayList<Pair<Plot, Float>>()
@@ -392,9 +394,13 @@ internal object MainViewModelPlotOpsHelper {
             }
             val updatedPlot = plot.copy(pts = newPts, sideOverrideFt = emptyMap(), diagOverrideFt = emptyMap(), edited = true)
             val rawUpdated = current.map { if (it.id == plot.id) updatedPlot else it }
-            val welded = PlotTopology.weld(rawUpdated, vertexTol = 6.0f, edgeTol = 6.0f, markEdited = false, passes = 2)
-            val juncNote = if (welded.insertedJunctions > 0) " (${BanglaDigits.toBn(welded.insertedJunctions.toString())} T-জংশন)" else ""
-            return BatchUpdateResult(welded.plots, "বাহু মুছে পাশের বাহু জোড়া হয়েছে$snapLabel$juncNote")
+            return if (autoWeld) {
+                val welded = PlotTopology.weld(rawUpdated, vertexTol = 6.0f, edgeTol = 6.0f, markEdited = false, passes = 2)
+                val juncNote = if (welded.insertedJunctions > 0) " (${BanglaDigits.toBn(welded.insertedJunctions.toString())} T-জংশন)" else ""
+                BatchUpdateResult(welded.plots, "বাহু মুছে পাশের বাহু জোড়া হয়েছে$snapLabel$juncNote")
+            } else {
+                BatchUpdateResult(rawUpdated, "বাহু মুছে পাশের বাহু জোড়া হয়েছে$snapLabel")
+            }
         }
         val a = sorted[0].first
         val b = sorted[1].first
@@ -420,7 +426,7 @@ internal object MainViewModelPlotOpsHelper {
                     sideOverrideFt = emptyMap(), diagOverrideFt = emptyMap(), edited = true,
                 )
                 val rawUpdated = current.filterNot { it.id == b.id }.map { if (it.id == a.id) merged else it }
-                val updated = PlotTopology.weld(rawUpdated, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots
+                val updated = if (autoWeld) PlotTopology.weld(rawUpdated, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots else rawUpdated
                 val finalMerged = updated.firstOrNull { it.id == a.id } ?: merged
                 val dec = formatDec(PlotMeasure.measure(finalMerged, ftPerPx).decimal)
                 BatchUpdateResult(updated, "বাহু মুছে জোড়া হলো: ${plotLabel(finalMerged)} · $dec শতাংশ")

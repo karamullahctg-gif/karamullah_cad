@@ -120,14 +120,16 @@ object CornerEditor {
      * বিন্দু-লক্ষ্য (সংযোগস্থল, অন্য প্লটের কোণা, রেখার বাঁক) দূরত্ব অনুযায়ী, সংযোগ/কোণা সামান্য বেশি পছন্দ;
  * কোনো বিন্দু না থাকলে রেখার ওপরের নিকটতম বিন্দু।
      */
-    class SnapIndex(lines: List<Polyline>, plots: List<Plot>, private val cell: Float = 32f) {
+    class SnapIndex(lines: List<Polyline>, plots: List<Plot>, private val cell: Float = 64f) {
         private class Pt(val x: Float, val y: Float, val kind: SnapKind, val plotId: Int)
         private class Seg(val ax: Float, val ay: Float, val bx: Float, val by: Float)
         private val pts = HashMap<Long, MutableList<Pt>>()
         private val segs = HashMap<Long, MutableList<Seg>>()
+        private val longSegs = ArrayList<Seg>()
+        private val cellI = maxOf(cell.toInt(), 16)
 
         private fun key(cx: Int, cy: Int) = (cx.toLong() shl 32) xor (cy.toLong() and 0xffffffffL)
-        private fun cx(v: Float) = Math.floorDiv(v.toInt(), cell.toInt())
+        private fun cellOf(v: Float) = Math.floorDiv(v.toInt(), cellI)
 
         init {
             for (l in lines) {
@@ -147,10 +149,14 @@ object CornerEditor {
             for (p in plots) for (i in 0 until p.n) addPt(Pt(p.pts[2 * i], p.pts[2 * i + 1], SnapKind.CORNER, p.id))
         }
 
-        private fun addPt(p: Pt) { pts.getOrPut(key(cx(p.x), cx(p.y))) { ArrayList() }.add(p) }
+        private fun addPt(p: Pt) { pts.getOrPut(key(cellOf(p.x), cellOf(p.y))) { ArrayList() }.add(p) }
         private fun addSeg(s: Seg) {
-            val x0 = cx(minOf(s.ax, s.bx)); val x1 = cx(maxOf(s.ax, s.bx))
-            val y0 = cx(minOf(s.ay, s.by)); val y1 = cx(maxOf(s.ay, s.by))
+            val x0 = cellOf(minOf(s.ax, s.bx)); val x1 = cellOf(maxOf(s.ax, s.bx))
+            val y0 = cellOf(minOf(s.ay, s.by)); val y1 = cellOf(maxOf(s.ay, s.by))
+            if ((x1 - x0) > 16 || (y1 - y0) > 16 || (x1 - x0 + 1L) * (y1 - y0 + 1L) > 64L) {
+                longSegs.add(s)
+                return
+            }
             for (gx in x0..x1) for (gy in y0..y1) segs.getOrPut(key(gx, gy)) { ArrayList() }.add(s)
         }
 
@@ -160,9 +166,8 @@ object CornerEditor {
          */
         fun snap(x: Float, y: Float, radius: Float, excludePlot: Int = -1): Snap {
             val r = (radius / cell).toInt() + 1
-            val gx = cx(x); val gy = cx(y)
+            val gx = cellOf(x); val gy = cellOf(y)
             var best: Snap? = null
-            // দূরত্বই মূল; সংযোগস্থল/কোণা একটু বেশি পছন্দ (ওজন কম মানে বেশি পছন্দ)
             fun weight(k: SnapKind) = when (k) { SnapKind.JUNCTION -> 0.75f; SnapKind.CORNER -> 0.85f; else -> 1f }
             var bestScore = Float.MAX_VALUE
             for (ix in gx - r..gx + r) for (iy in gy - r..gy + r) {
@@ -175,7 +180,6 @@ object CornerEditor {
                 }
             }
             best?.let { return it }
-            // রেখার ওপরের নিকটতম বিন্দু
             var bd = radius; var sx = x; var sy = y; var found = false
             val seen = HashSet<Seg>()
             for (ix in gx - r..gx + r) for (iy in gy - r..gy + r) {
@@ -184,6 +188,13 @@ object CornerEditor {
                     val (d, t) = segDist(x, y, s.ax, s.ay, s.bx, s.by)
                     if (d < bd) { bd = d; sx = s.ax + t * (s.bx - s.ax); sy = s.ay + t * (s.by - s.ay); found = true }
                 }
+            }
+            for (s in longSegs) {
+                if (x < minOf(s.ax, s.bx) - bd || x > maxOf(s.ax, s.bx) + bd ||
+                    y < minOf(s.ay, s.by) - bd || y > maxOf(s.ay, s.by) + bd
+                ) continue
+                val (d, t) = segDist(x, y, s.ax, s.ay, s.bx, s.by)
+                if (d < bd) { bd = d; sx = s.ax + t * (s.bx - s.ax); sy = s.ay + t * (s.by - s.ay); found = true }
             }
             return if (found) Snap(sx, sy, SnapKind.LINE, bd) else Snap(x, y, SnapKind.NONE, 0f)
         }

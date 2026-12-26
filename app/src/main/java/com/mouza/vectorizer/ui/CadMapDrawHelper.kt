@@ -187,7 +187,7 @@ internal fun DrawScope.drawCadMapScene(
 
         // সম্পূর্ণ নকশা জাল-এডিট মোডে কোণার হ্যান্ডেল (জুম করলে বা কোণা বাছা থাকলে) ও ৪× ম্যাগনিফায়ার লেন্স
         if (mode == CadMapMode.EDIT && (vp.zoom >= 1.5f || selectedCorner != null || dragWorld != null)) {
-            drawEditCornerHandles(vp, scratch, cachedPlots, displayPlots, wMin, wMax, selectedCorner)
+            drawEditCornerHandles(vp, scratch, cachedPlots, displayPlots, wMin, wMax, selectedCorner, onlySelected = vp.zoom < 1.5f && dragWorld == null)
             val dPt = dragWorld
             if (dPt != null) {
                 drawCornerLoupe(
@@ -377,17 +377,26 @@ private fun DrawScope.drawEditCornerHandles(
     wMin: Offset,
     wMax: Offset,
     selectedCorner: Pair<Int, Int>?,
+    onlySelected: Boolean = false,
 ) {
-    val seenCounts = scratch.seenCounts
-    val handlePos = scratch.handlePos
-    seenCounts.clear()
-    handlePos.clear()
-
     val selWorld = selectedCorner?.let { (pid, vi) ->
         displayPlots.firstOrNull { it.id == pid }?.let { pl ->
             if (vi in 0 until pl.n) Offset(pl.pts[2 * vi], pl.pts[2 * vi + 1]) else null
         }
     }
+    if (onlySelected) {
+        if (selWorld != null) {
+            val sc = Offset(vp.toScreenX(selWorld.x), vp.toScreenY(selWorld.y))
+            drawCircle(CadColors.MapRed, 15f, sc, style = Stroke(width = 3.2f))
+            drawCircle(Color.White, 8.5f, sc)
+            drawCircle(CadColors.MapRed, 6f, sc)
+        }
+        return
+    }
+    val seenCounts = scratch.seenCounts
+    val handlePos = scratch.handlePos
+    seenCounts.clear()
+    handlePos.clear()
     for (cp in cachedPlots) {
         if (cp.maxX < wMin.x || cp.minX > wMax.x || cp.maxY < wMin.y || cp.minY > wMax.y) continue
         val xy = cp.plot.pts
