@@ -98,6 +98,8 @@ fun CadMapCanvas(
     val displayPlots = livePlots ?: plots
     val ftPerPx = scaleState.ftPerPx(result.mmPerPx)
     val cachedPlots = remember(displayPlots, ftPerPx) { buildPlotCache(displayPlots, ftPerPx) }
+    val cachedMapLines = remember(mapLines) { buildLineCache(mapLines) }
+    val cachedCustomLines = remember(customLines) { buildLineCache(customLines) }
     val totalDecimal = remember(cachedPlots) { cachedPlots.sumOf { it.areaDecimal } }
     val uncertainCount = remember(dags) {
         dags.count { it.status == DagStatus.UNCERTAIN || it.status == DagStatus.FRAGMENT || it.issues.isNotEmpty() }
@@ -216,6 +218,11 @@ fun CadMapCanvas(
         val latestPan by rememberUpdatedState(pan)
         val latestViewSize by rememberUpdatedState(viewSize)
         val latestSnapOn by rememberUpdatedState(editSnapOn)
+        val latestMergeFirst by rememberUpdatedState(mergeFirstId)
+        val latestSelectedIds by rememberUpdatedState(selectedPlotIds)
+        val latestDrawStart by rememberUpdatedState(drawStartPt)
+        val latestCurveCtrl by rememberUpdatedState(curveCtrlPt)
+        val latestVp by rememberUpdatedState(vp)
 
         fun hitVertexCluster(pos: Offset, list: List<Plot>, z: Float, p: Offset, vs: IntSize) =
             CadMapGestureHelper.hitVertexCluster(pos, list, mapW, mapH, z, p, vs, vertexHitPx)
@@ -377,12 +384,12 @@ fun CadMapCanvas(
                                     zoom = newZoom
                                 }
                             }
-                            .pointerInput(mode, mergeFirstId, selectedPlotIds, drawStartPt, curveCtrlPt, viewSize, plots, zoom) {
+                            .pointerInput(mode) {
                                 detectTapGestures(
                                     onDoubleTap = {
                                         when (mode) {
                                             CadMapMode.DRAW_EDGE, CadMapMode.FREE_LINE, CadMapMode.CURVE_LINE -> {
-                                                if (drawStartPt != null || curveCtrlPt != null) {
+                                                if (latestDrawStart != null || latestCurveCtrl != null) {
                                                     val unitLabel = when (mode) {
                                                         CadMapMode.FREE_LINE -> "রেখা"
                                                         CadMapMode.CURVE_LINE -> "বক্র রেখা"
@@ -394,114 +401,82 @@ fun CadMapCanvas(
                                                 }
                                             }
                                             CadMapMode.DELETE_EDGE, CadMapMode.DELETE_LINE -> Unit
-                                            else -> {
-                                                zoom = 1f
-                                                pan = Offset.Zero
-                                            }
+                                            else -> { zoom = 1f; pan = Offset.Zero }
                                         }
                                     },
                                     onTap = { pos ->
-                                        val wPt = toWorld(pos.x, pos.y)
+                                        val curVp = latestVp
+                                        val wPt = curVp.toWorld(pos.x, pos.y)
                                         if (wPt.x !in 0f..mapW || wPt.y !in 0f..mapH) return@detectTapGestures
+                                        val eff = curVp.effectiveScale
                                         when (mode) {
-                                            CadMapMode.OPEN -> {
-                                                val hit = vm.plotAt(wPt.x, wPt.y)
-                                                sheetPlotId = hit?.id
-                                            }
+                                            CadMapMode.OPEN -> sheetPlotId = vm.plotAt(wPt.x, wPt.y)?.id
                                             CadMapMode.MULTI -> {
                                                 val hit = vm.plotAt(wPt.x, wPt.y)
                                                 if (hit != null) {
-                                                    selectedPlotIds = if (hit.id in selectedPlotIds) {
-                                                        selectedPlotIds - hit.id
-                                                    } else {
-                                                        selectedPlotIds + hit.id
-                                                    }
+                                                    val cur = latestSelectedIds
+                                                    selectedPlotIds = if (hit.id in cur) cur - hit.id else cur + hit.id
                                                     vm.clearToast()
                                                 }
                                             }
                                             CadMapMode.FILL -> vm.fillAt(wPt.x, wPt.y)
                                             CadMapMode.MERGE -> {
-                                                val first = mergeFirstId
+                                                val first = latestMergeFirst
                                                 if (first == null) {
                                                     val p = vm.plotAt(wPt.x, wPt.y)
-                                                    if (p == null) {
-                                                        vm.clearToast()
-                                                    } else {
+                                                    if (p == null) vm.clearToast() else {
                                                         mergeFirstId = p.id
                                                         vm.showToast("প্রথম প্লট বাছা হয়েছে; এবার পাশের প্লটে ট্যাপ করুন")
                                                     }
                                                 } else {
-                                                    vm.mergeAt(first, wPt.x, wPt.y)
-                                                    mergeFirstId = null
+                                                    vm.mergeAt(first, wPt.x, wPt.y); mergeFirstId = null
                                                 }
                                             }
                                             CadMapMode.DRAW_EDGE -> {
-                                                val snapWorldR = (snapScreenPx / effectiveScale).coerceAtLeast(3f)
+                                                val snapWorldR = (snapScreenPx / eff).coerceAtLeast(3f)
                                                 val snapped = vm.snapIndex()?.snap(wPt.x, wPt.y, snapWorldR, excludePlot = -1)
                                                 val sx = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) snapped.x else wPt.x
                                                 val sy = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) snapped.y else wPt.y
-                                                val start = drawStartPt
+                                                val start = latestDrawStart
                                                 if (start == null) {
-                                                    drawStartPt = Offset(sx, sy)
-                                                    drawChainCount = 0
+                                                    drawStartPt = Offset(sx, sy); drawChainCount = 0
                                                     val snapLabel = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) " (${snapped.kind.bn})" else ""
                                                     vm.showToast("১ম বিন্দু বসেছে$snapLabel; পরের বিন্দুতে ট্যাপ করুন")
-                                                } else {
-                                                    val ok = vm.drawEdge(start.x, start.y, sx, sy, snapWorldR)
-                                                    if (ok) {
-                                                        // একটানা একাধিক বাহু যোগ করার জন্য নতুন বিন্দুটিকে পরের শুরুর বিন্দু করা
-                                                        drawStartPt = Offset(sx, sy)
-                                                        drawChainCount += 1
-                                                    }
+                                                } else if (vm.drawEdge(start.x, start.y, sx, sy, snapWorldR)) {
+                                                    drawStartPt = Offset(sx, sy); drawChainCount += 1
                                                 }
                                             }
-                                            CadMapMode.DELETE_EDGE -> {
-                                                val hitWorldR = (vertexHitPx / effectiveScale).coerceAtLeast(4f)
-                                                vm.deleteEdgeAt(wPt.x, wPt.y, hitWorldR)
-                                            }
+                                            CadMapMode.DELETE_EDGE -> vm.deleteEdgeAt(wPt.x, wPt.y, (vertexHitPx / eff).coerceAtLeast(4f))
                                             CadMapMode.FREE_LINE -> {
-                                                val snapWorldR = (snapScreenPx / effectiveScale).coerceAtLeast(3f)
+                                                val snapWorldR = (snapScreenPx / eff).coerceAtLeast(3f)
                                                 val snapped = vm.snapIndex()?.snap(wPt.x, wPt.y, snapWorldR, excludePlot = -1)
                                                 val sx = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) snapped.x else wPt.x
                                                 val sy = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) snapped.y else wPt.y
-                                                val start = drawStartPt
+                                                val start = latestDrawStart
                                                 if (start == null) {
-                                                    drawStartPt = Offset(sx, sy)
-                                                    drawChainCount = 0
+                                                    drawStartPt = Offset(sx, sy); drawChainCount = 0
                                                     val snapLabel = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) " (${snapped.kind.bn})" else ""
                                                     vm.showToast("১ম বিন্দু বসেছে$snapLabel; পরের বিন্দুতে ট্যাপ করুন")
-                                                } else {
-                                                    if (vm.addFreeLine(start.x, start.y, sx, sy)) {
-                                                        drawStartPt = Offset(sx, sy)
-                                                        drawChainCount += 1
-                                                    }
+                                                } else if (vm.addFreeLine(start.x, start.y, sx, sy)) {
+                                                    drawStartPt = Offset(sx, sy); drawChainCount += 1
                                                 }
                                             }
                                             CadMapMode.CURVE_LINE -> {
-                                                val snapWorldR = (snapScreenPx / effectiveScale).coerceAtLeast(3f)
+                                                val snapWorldR = (snapScreenPx / eff).coerceAtLeast(3f)
                                                 val snapped = vm.snapIndex()?.snap(wPt.x, wPt.y, snapWorldR, excludePlot = -1)
                                                 val pt = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) Offset(snapped.x, snapped.y) else wPt
                                                 val snapNote = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) " (${snapped.kind.bn})" else ""
+                                                val start = latestDrawStart; val ctrl = latestCurveCtrl
                                                 when {
-                                                    drawStartPt == null -> {
-                                                        drawStartPt = pt; curveCtrlPt = null
-                                                        vm.showToast("১ম বিন্দু বসেছে$snapNote; মাঝের বাঁকে ট্যাপ করুন")
-                                                    }
-                                                    curveCtrlPt == null -> {
-                                                        curveCtrlPt = pt
-                                                        vm.showToast("বাঁক বসেছে$snapNote; শেষ বিন্দুতে ট্যাপ করুন")
-                                                    }
+                                                    start == null -> { drawStartPt = pt; curveCtrlPt = null; vm.showToast("১ম বিন্দু বসেছে$snapNote; মাঝের বাঁকে ট্যাপ করুন") }
+                                                    ctrl == null -> { curveCtrlPt = pt; vm.showToast("বাঁক বসেছে$snapNote; শেষ বিন্দুতে ট্যাপ করুন") }
                                                     else -> {
-                                                        val xy = CadCurveHelper.sampleQuadraticBezier(drawStartPt!!, curveCtrlPt!!, pt, 24)
-                                                        if (vm.addFreeCurve(xy)) drawChainCount += 1
+                                                        if (vm.addFreeCurve(CadCurveHelper.sampleQuadraticBezier(start, ctrl, pt, 24))) drawChainCount += 1
                                                         drawStartPt = null; curveCtrlPt = null
                                                     }
                                                 }
                                             }
-                                            CadMapMode.DELETE_LINE -> {
-                                                val hitWorldR = (vertexHitPx / effectiveScale).coerceAtLeast(4f)
-                                                vm.deleteLineAt(wPt.x, wPt.y, hitWorldR)
-                                            }
+                                            CadMapMode.DELETE_LINE -> vm.deleteLineAt(wPt.x, wPt.y, (vertexHitPx / eff).coerceAtLeast(4f))
                                             CadMapMode.EDIT_CORNERS -> Unit
                                         }
                                     },
@@ -523,8 +498,8 @@ fun CadMapCanvas(
                     scanImage = scanImage,
                     hrTile = hrTile,
                     loupeTile = loupeTile,
-                    mapLines = mapLines,
-                    customLines = customLines,
+                    cachedMapLines = cachedMapLines,
+                    cachedCustomLines = cachedCustomLines,
                     cachedPlots = cachedPlots,
                     displayPlots = displayPlots,
                     selectedPlotIds = selectedPlotIds,

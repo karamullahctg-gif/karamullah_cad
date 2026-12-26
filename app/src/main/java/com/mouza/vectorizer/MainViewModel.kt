@@ -187,7 +187,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             mapModeName = "OPEN"
             snapIndex = null; _preview.value = null
             plotUndo.clear(); plotRedo.clear(); _canUndoPlots.value = false; _canRedoPlots.value = false
-            val preview = withContext(Dispatchers.Default) { PreviewRenderer.render(loaded.result, 2400) }
+            val preview = _preview.value ?: emptyPreview
             _state.value = UiState.Done(loaded.result, preview)
         }
     }
@@ -213,8 +213,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelProcess() {
         processJob?.cancel()
         processJob = null
-        _state.value = if (baseResult != null && _preview.value != null) {
-            UiState.Done(current() ?: baseResult!!, _preview.value!!)
+        _state.value = if (baseResult != null) {
+            UiState.Done(current() ?: baseResult!!, _preview.value ?: emptyPreview)
         } else {
             UiState.Idle
         }
@@ -249,8 +249,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 resetMapViewport()
                 mapModeName = "OPEN"
                 _needsScaleConfirmation.value = true
-                val preview = withContext(Dispatchers.Default) { PreviewRenderer.render(out.result, 2400) }
-                _state.value = UiState.Done(out.result, preview)
+                _state.value = UiState.Done(out.result, emptyPreview)
                 scheduleProjectSave()
             } catch (_: kotlinx.coroutines.CancellationException) {
                 _needsScaleConfirmation.value = false
@@ -305,17 +304,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearToast() { _toast.value = null }
     fun showToast(m: String) { _toast.value = m }
 
+    private val emptyPreview: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565) }
     private val _preview = MutableStateFlow<Bitmap?>(null)
-    /** প্লট বদলালে নতুন করে আঁকা নকশা (null হলে প্রথমবারের ছবি) */
     val preview: StateFlow<Bitmap?> = _preview
-    private var previewJob: kotlinx.coroutines.Job? = null
-    private fun refreshPreview() {
-        val r = current() ?: return
-        previewJob?.cancel()
-        previewJob = viewModelScope.launch {
-            _preview.value = withContext(Dispatchers.Default) { PreviewRenderer.render(r, 2400) }
-        }
-    }
+    private fun refreshPreview() { /* লাইভ ভেক্টর ক্যানভাসে ২৪০০px বিটম্যাপের প্রয়োজন নেই — প্রতি এডিটে RAM/CPU বাঁচানো হয়েছে */ }
 
     private data class MapSnapshot(val plots: List<Plot>, val lines: List<Polyline>, val customLines: List<Polyline>)
 

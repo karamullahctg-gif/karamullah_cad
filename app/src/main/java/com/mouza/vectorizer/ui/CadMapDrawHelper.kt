@@ -18,11 +18,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.mouza.vectorizer.core.Plot
-import com.mouza.vectorizer.core.PlotTopology
-import com.mouza.vectorizer.core.Polyline
-import com.mouza.vectorizer.ocr.BanglaDigits
 import com.mouza.vectorizer.ui.theme.CadColors
-import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -35,7 +31,7 @@ internal class CadDrawScratch {
     val linePath = Path()
     val polyPath = Path()
     val loupeClip = Path()
-    val drawnSideKeys = HashSet<String>(128)
+    val drawnSideKeys = HashSet<Long>(256)
     val seenCounts = HashMap<Long, Int>(256)
     val handlePos = HashMap<Long, Offset>(256)
 
@@ -116,8 +112,8 @@ internal fun DrawScope.drawCadMapScene(
     scanImage: ImageBitmap?,
     hrTile: Pair<ImageBitmap, IntArray>?,
     loupeTile: Pair<ImageBitmap, IntArray>?,
-    mapLines: List<Polyline>,
-    customLines: List<Polyline>,
+    cachedMapLines: List<CachedLineGeom>,
+    cachedCustomLines: List<CachedLineGeom>,
     cachedPlots: List<CachedPlotGeom>,
     displayPlots: List<Plot>,
     selectedPlotIds: Set<Int>,
@@ -161,15 +157,15 @@ internal fun DrawScope.drawCadMapScene(
         val wMin = vp.toWorld(0f, 0f)
         val wMax = vp.toWorld(size.width, size.height)
 
-        // প্লট-বহির্ভূত মূল রেখা
-        if (settings.showRawLines) {
+        // প্লট-বহির্ভূত মূল রেখা (একটিমাত্র ব্যাচড drawPath + viewport culling)
+        if (settings.showRawLines && cachedMapLines.isNotEmpty()) {
             val rawColor = settings.lineColor.copy(alpha = if (settings.isLightBg) 0.24f else 0.28f)
-            drawPolylines(vp, mapLines, rawColor, scratch.rawStroke, scratch.linePath)
+            drawPolylinesBatched(vp, cachedMapLines, wMin, wMax, rawColor, scratch.rawStroke, scratch.linePath)
         }
 
-        // ব্যবহারকারীর আঁকা মুক্ত রেখা
-        if (customLines.isNotEmpty()) {
-            drawPolylines(vp, customLines, CadColors.Cyan, scratch.customStroke, scratch.linePath)
+        // ব্যবহারকারীর আঁকা মুক্ত ও বক্র রেখা (ব্যাচড drawPath + viewport culling)
+        if (cachedCustomLines.isNotEmpty()) {
+            drawPolylinesBatched(vp, cachedCustomLines, wMin, wMax, CadColors.Cyan, scratch.customStroke, scratch.linePath)
         }
 
         // প্লট বহুভুজ ও লেবেল
@@ -237,25 +233,29 @@ private fun DrawScope.drawTileImage(vp: CadDrawViewport, img: ImageBitmap, r: In
     )
 }
 
-private fun DrawScope.drawPolylines(
+private fun DrawScope.drawPolylinesBatched(
     vp: CadDrawViewport,
-    lines: List<Polyline>,
+    lines: List<CachedLineGeom>,
+    wMin: Offset,
+    wMax: Offset,
     color: Color,
     stroke: Stroke,
     pth: Path,
 ) {
-    for (pl in lines) {
-        val xy = pl.xy
-        if (xy.size < 4) continue
-        pth.reset()
+    pth.reset()
+    var any = false
+    for (lg in lines) {
+        if (lg.maxX < wMin.x || lg.minX > wMax.x || lg.maxY < wMin.y || lg.minY > wMax.y) continue
+        val xy = lg.xy
         pth.moveTo(vp.toScreenX(xy[0]), vp.toScreenY(xy[1]))
         var i = 2
         while (i < xy.size) {
             pth.lineTo(vp.toScreenX(xy[i]), vp.toScreenY(xy[i + 1]))
             i += 2
         }
-        drawPath(pth, color, style = stroke)
+        any = true
     }
+    if (any) drawPath(pth, color, style = stroke)
 }
 
 private fun DrawScope.drawCadPlotsAndLabels(
@@ -322,19 +322,16 @@ private fun DrawScope.drawCadPlotsAndLabels(
             val cx = vp.toScreenX(cp.cx)
             val cy = vp.toScreenY(cp.cy)
             val dagTextSize = (minDim * 0.24f).coerceIn(13f, 40f)
-            val kindTag = if (cp.plot.kind != com.mouza.vectorizer.core.PlotKind.PLOT) " [${cp.plot.kind.shortBn}]" else ""
-            val showDagNow = settings.showDags && (cp.plot.dag.isNotEmpty() || kindTag.isNotEmpty())
+            val showDagNow = settings.showDags && cp.dagLabel.isNotEmpty()
             val showAreaNow = settings.showArea && minDim > 42f
             if (showDagNow) {
                 dagPaint.textSize = dagTextSize
-                val label = BanglaDigits.toBn(cp.plot.dag) + kindTag
-                nc.drawText(label, cx, cy + if (showAreaNow) -dagTextSize * 0.15f else dagTextSize * 0.35f, dagPaint)
+                nc.drawText(cp.dagLabel, cx, cy + if (showAreaNow) -dagTextSize * 0.15f else dagTextSize * 0.35f, dagPaint)
             }
             if (showAreaNow) {
                 val areaSize = (dagTextSize * 0.62f).coerceIn(11f, 24f)
                 areaPaint.textSize = areaSize
-                val decText = BanglaDigits.toBn(String.format(Locale.US, "%.2f", cp.areaDecimal)) + " শতক"
-                nc.drawText(decText, cx, cy + if (showDagNow) areaSize * 1.15f else areaSize * 0.35f, areaPaint)
+                nc.drawText(cp.areaLabel, cx, cy + if (showDagNow) areaSize * 1.15f else areaSize * 0.35f, areaPaint)
             }
         }
 
@@ -346,16 +343,14 @@ private fun DrawScope.drawCadPlotsAndLabels(
                 val sx1 = vp.toScreenX(xy[2 * j])
                 val sy1 = vp.toScreenY(xy[2 * j + 1])
                 if (hypot(sx1 - sx0, sy1 - sy0) < 64f) continue
-                val eKey = PlotTopology.edgeKey(xy[2 * i], xy[2 * i + 1], xy[2 * j], xy[2 * j + 1])
-                if (!drawnSideKeys.add(eKey)) continue
+                if (!drawnSideKeys.add(cp.edgeKeys[i])) continue
                 var deg = Math.toDegrees(atan2((sy1 - sy0).toDouble(), (sx1 - sx0).toDouble())).toFloat()
                 if (deg > 90f || deg < -90f) deg += 180f
                 val mx = (sx0 + sx1) * 0.5f
                 val my = (sy0 + sy1) * 0.5f
-                val txt = BanglaDigits.toBn(String.format(Locale.US, "%.1f'", cp.sideFt[i]))
                 nc.save()
                 nc.rotate(deg, mx, my)
-                nc.drawText(txt, mx, my - 7f, sidePaint)
+                nc.drawText(cp.sideLabels[i], mx, my - 7f, sidePaint)
                 nc.restore()
             }
         }

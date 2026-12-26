@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import com.mouza.vectorizer.core.Plot
+import com.mouza.vectorizer.core.Polyline
 import com.mouza.vectorizer.ui.theme.CadColors
 
 enum class CadMapMode(val bn: String, val hint: String) {
@@ -110,7 +111,7 @@ data class CadCanvasSettings(
     }
 }
 
-/** প্রাক-গণনা করা প্লটের বাউন্ডিং বক্স ও সেন্ট্রয়েড — দ্রুত রেন্ডার ও ভিউপোর্ট কালিংয়ের জন্য */
+/** প্রাক-গণনা করা প্লটের বাউন্ডিং বক্স, সেন্ট্রয়েড, বাংলা লেবেল ও বাহু-কী — শূন্য per-frame অ্যালোকেশনে দ্রুত রেন্ডার ও ভিউপোর্ট কালিংয়ের জন্য */
 class CachedPlotGeom(
     val plot: Plot,
     val minX: Float,
@@ -121,7 +122,57 @@ class CachedPlotGeom(
     val cy: Float,
     val areaDecimal: Double,
     val sideFt: DoubleArray,
+    val dagLabel: String,
+    val areaLabel: String,
+    val sideLabels: Array<String>,
+    val edgeKeys: LongArray,
 )
+
+/** মূল ও মুক্ত রেখার বাউন্ডিং বক্স ক্যাশ — দ্রুত ভিউপোর্ট কালিং ও ব্যাচড drawPath-এর জন্য */
+class CachedLineGeom(
+    val xy: FloatArray,
+    val minX: Float,
+    val minY: Float,
+    val maxX: Float,
+    val maxY: Float,
+)
+
+fun buildLineCache(lines: List<Polyline>): List<CachedLineGeom> {
+    val out = ArrayList<CachedLineGeom>(lines.size)
+    for (pl in lines) {
+        val xy = pl.xy
+        if (xy.size < 4) continue
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        var i = 0
+        while (i < xy.size) {
+            val x = xy[i]
+            val y = xy[i + 1]
+            if (x < minX) minX = x
+            if (y < minY) minY = y
+            if (x > maxX) maxX = x
+            if (y > maxY) maxY = y
+            i += 2
+        }
+        out.add(CachedLineGeom(xy, minX, minY, maxX, maxY))
+    }
+    return out
+}
+
+private fun packedEdgeKey(ax: Float, ay: Float, bx: Float, by: Float): Long {
+    val x0 = kotlin.math.round(ax * 2f).toInt().coerceIn(0, 0xFFFF)
+    val y0 = kotlin.math.round(ay * 2f).toInt().coerceIn(0, 0xFFFF)
+    val x1 = kotlin.math.round(bx * 2f).toInt().coerceIn(0, 0xFFFF)
+    val y1 = kotlin.math.round(by * 2f).toInt().coerceIn(0, 0xFFFF)
+    val swap = (x0 > x1) || (x0 == x1 && y0 > y1)
+    val lx0 = (if (swap) x1 else x0).toLong()
+    val ly0 = (if (swap) y1 else y0).toLong()
+    val lx1 = (if (swap) x0 else x1).toLong()
+    val ly1 = (if (swap) y0 else y1).toLong()
+    return (lx0 shl 48) or (ly0 shl 32) or (lx1 shl 16) or ly1
+}
 
 fun buildPlotCache(plots: List<Plot>, ftPerPx: Double): List<CachedPlotGeom> {
     return plots.map { p ->
@@ -135,6 +186,8 @@ fun buildPlotCache(plots: List<Plot>, ftPerPx: Double): List<CachedPlotGeom> {
         var sy = 0.0
         var signedArea = 0.0
         val sides = DoubleArray(n)
+        val sideLabels = Array(n) { "" }
+        val edgeKeys = LongArray(n)
         for (i in 0 until n) {
             val x0 = xy[2 * i]
             val y0 = xy[2 * i + 1]
@@ -150,7 +203,10 @@ fun buildPlotCache(plots: List<Plot>, ftPerPx: Double): List<CachedPlotGeom> {
             sx += (x0 + x1) * cross
             sy += (y0 + y1) * cross
             val pxLen = kotlin.math.hypot((x1 - x0).toDouble(), (y1 - y0).toDouble())
-            sides[i] = p.sideOverrideFt[i] ?: (pxLen * ftPerPx)
+            val ft = p.sideOverrideFt[i] ?: (pxLen * ftPerPx)
+            sides[i] = ft
+            sideLabels[i] = com.mouza.vectorizer.ocr.BanglaDigits.toBn(String.format(java.util.Locale.US, "%.1f'", ft))
+            edgeKeys[i] = packedEdgeKey(x0, y0, x1, y1)
         }
         val areaPx = kotlin.math.abs(signedArea) * 0.5
         val cx: Float
@@ -163,6 +219,9 @@ fun buildPlotCache(plots: List<Plot>, ftPerPx: Double): List<CachedPlotGeom> {
             cy = (minY + maxY) * 0.5f
         }
         val decimal = areaPx * ftPerPx * ftPerPx / 435.6
-        CachedPlotGeom(p, minX, minY, maxX, maxY, cx, cy, decimal, sides)
+        val kindTag = if (p.kind != com.mouza.vectorizer.core.PlotKind.PLOT) " [${p.kind.shortBn}]" else ""
+        val dagLabel = com.mouza.vectorizer.ocr.BanglaDigits.toBn(p.dag) + kindTag
+        val areaLabel = com.mouza.vectorizer.ocr.BanglaDigits.toBn(String.format(java.util.Locale.US, "%.2f", decimal)) + " শতক"
+        CachedPlotGeom(p, minX, minY, maxX, maxY, cx, cy, decimal, sides, dagLabel, areaLabel, sideLabels, edgeKeys)
     }
 }
