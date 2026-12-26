@@ -158,7 +158,7 @@ fun ScaleSettingsSheet(
             )
 
             Text(
-                "টিপস: কোনো একটি প্লটের বাহুর মাঠের আসল মাপ জানা থাকলে প্লট এডিটর থেকে ক্যালিব্রেশন করলে সবচেয়ে নিখুঁত ফল পাবেন।",
+                "টিপস: কোনো একটি প্লটের বাহুর মাঠের আসল মাপ জানা থাকলে প্লট এডিটর থেকে ক্যালিব্রেশন করলে সবচেয়ে নিখুঁত ফল পাবেন।",
                 style = MaterialTheme.typography.bodySmall,
                 color = CadColors.TextSecondary,
             )
@@ -178,7 +178,6 @@ fun ScaleSettingsSheet(
                 Button(
                     onClick = {
                         vm.setScale(feetPerInch)
-                        vm.showToast("স্কেল আপডেট হয়েছে (১ : ${BanglaDigits.toBn(ratio.toString())})")
                         onDismiss()
                     },
                     modifier = Modifier.weight(1.3f).height(50.dp).testTag("scale_apply_button"),
@@ -194,7 +193,7 @@ fun ScaleSettingsSheet(
 
 /**
  * নতুন মৌজা নকশা ওপেন হলে বাধ্যতামূলক স্কেল নির্বাচন উইন্ডো।
- * কোনো স্কেল নির্বাচন না করা পর্যন্ত এটি বন্ধ করা বা নকশায় প্রবেশ করা যাবে না।
+ * কোনো স্কেল নির্বাচন না করা পর্যন্ত এটি বন্ধ করা বা নকশায় প্রবেশ করা যাবে না।
  */
 @Composable
 fun ScaleGateDialog(
@@ -206,12 +205,12 @@ fun ScaleGateDialog(
 
     val presets = remember {
         listOf(
-            Triple("১৬″ = ১ মাইল", "CS / RS (সবচেয়ে বেশি)", 330.0),
+            Triple("১৬″ = ১ মাইল", "CS / RS (সবচেয়ে বেশি)", 330.0),
             Triple("৩২″ = ১ মাইল", "বিস্তারিত নকশা", 165.0),
             Triple("৬৪″ = ১ মাইল", "শহর / ছোট দাগ", 82.5),
-            Triple("৮″ = ১ মাইল", "বড় মৌজা", 660.0),
+            Triple("৮″ = ১ মাইল", "বড় মৌজা", 660.0),
             Triple("৪৮″ = ১ মাইল", "বিশেষ নকশা", 110.0),
-            Triple("৪″ = ১ মাইল", "খুব বড় এলাকা", 1320.0),
+            Triple("৪″ = ১ মাইল", "খুব বড় এলাকা", 1320.0),
         )
     }
 
@@ -380,12 +379,6 @@ fun ScaleGateDialog(
                         fontWeight = FontWeight.Bold,
                     )
                 }
-
-                Text(
-                    "পরে চাইলে উপরের স্কেল ব্যাজ থেকে বদলানো বা মাঠের মাপ দিয়ে ক্যালিব্রেট করা যাবে।",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CadColors.TextMuted,
-                )
             }
         }
     }

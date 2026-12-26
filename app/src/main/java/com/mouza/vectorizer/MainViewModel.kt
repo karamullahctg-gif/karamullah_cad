@@ -634,6 +634,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         scheduleProjectSave()
     }
 
+    private var previousCalibration: Double? = null
+    fun workWidth(): Int = baseResult?.width ?: 0
+    fun canRestoreScale(): Boolean = previousCalibration != null
+
+    fun nearestCorner(x: Float, y: Float, r: Float): Pair<Float, Float>? =
+        _plots.value.asSequence().flatMap { p -> (0 until p.n).asSequence().map { p.pts[2 * it] to p.pts[2 * it + 1] } }
+            .map { it to kotlin.math.hypot(it.first - x, it.second - y) }
+            .filter { it.second <= r }.minByOrNull { it.second }?.first
+
+    fun calibrateByPoints(distPx: Double, actualFt: Double) {
+        val s = _scale.value
+        if (distPx <= 0 || actualFt <= 0 || ftPerPx() <= 0) return
+        previousCalibration = s.calibration
+        _scale.value = s.copy(calibration = s.calibration * actualFt / (distPx * ftPerPx()))
+        scheduleProjectSave()
+    }
+
+    fun restoreScale() {
+        val c = previousCalibration ?: return
+        _scale.value = _scale.value.copy(calibration = c)
+        previousCalibration = null
+        scheduleProjectSave()
+    }
+
     fun resetCalibration() { _scale.value = _scale.value.copy(calibration = 1.0); scheduleProjectSave() }
 
     fun deleteDag(id: Int) {
