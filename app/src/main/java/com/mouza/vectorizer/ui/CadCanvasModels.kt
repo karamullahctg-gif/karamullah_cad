@@ -15,14 +15,15 @@ enum class CadMapMode(val bn: String, val hint: String) {
     DRAW_EDGE("বাহু আঁকা", "এক পয়েন্ট থেকে আরেক পয়েন্টে ট্যাপ করলে নতুন বাহু তৈরি ও প্লট ভাগ হবে"),
     DELETE_EDGE("বাহু মোছা", "মাঝের বাহুতে ট্যাপ করলে প্লট জোড়া হবে; বাইরের বাহু মুছলে পাশের বাহু জুড়ে যাবে"),
     FREE_LINE("মুক্ত রেখা", "প্লটের ভেতরে বা বাইরে যেকোনো জায়গায় পরপর ট্যাপ করে রেখা আঁকুন"),
-    DELETE_LINE("রেখা মোছা", "যেকোনো মুক্ত বা মূল রেখায় ট্যাপ করে মুছে ফেলুন"),
+    CURVE_LINE("বক্র রেখা", "শুরু → মাঝের বাঁক → শেষ বিন্দুতে ট্যাপ করলে স্মুথ কার্ভ আঁকা হবে"),
+    DELETE_LINE("রেখা মোছা", "যেকোনো মুক্ত, বক্র বা মূল রেখায় ট্যাপ করে মুছে ফেলুন"),
 }
 
 data class CadCanvasSettings(
-    val backgroundColor: Color = CadColors.CanvasBlack,
-    val lineColor: Color = CadColors.Gold,
-    val dagColor: Color = Color(0xFFFFE58F),
-    val areaColor: Color = Color(0xFF94A3B8),
+    val backgroundColor: Color = CadColors.CanvasWhite,
+    val lineColor: Color = CadColors.Navy,
+    val dagColor: Color = CadColors.TextPrimary,
+    val areaColor: Color = CadColors.Emerald,
     val sideColor: Color = CadColors.Cyan,
     val scanOpacity: Float = 0.45f,
     val showScan: Boolean = false,
@@ -32,14 +33,13 @@ data class CadCanvasSettings(
     val showRawLines: Boolean = true,
     val strokeWidth: Float = 1.4f,
     val beforeAfter: Boolean = false,
-    val splitFraction: Float = 0.5f,
     val colorizePlots: Boolean = true,
 ) {
     val isLightBg: Boolean
         get() = (backgroundColor.red * 0.299f + backgroundColor.green * 0.587f + backgroundColor.blue * 0.114f) > 0.6f
 
     companion object {
-        /** ম্যাগনিফাইং গ্লাসে মূল নকশার কালি ও দাগ নম্বর ঝকঝকে/চকচকে দেখানোর GPU কনট্রাস্ট ফিল্টার */
+        /** ম্যাগনিফাইং গ্লাসে মূল নকশার কালি ও দাগ নম্বর ঝকঝকে দেখানোর GPU কনট্রাস্ট ফিল্টার */
         val LOUPE_INK_BOOST: ColorFilter = ColorFilter.colorMatrix(
             ColorMatrix(
                 floatArrayOf(
@@ -52,60 +52,60 @@ data class CadCanvasSettings(
         )
 
         val PLOT_PALETTE = listOf(
-            Color(0xFF38BDF8), // আকাশী নীল
-            Color(0xFFFBBF24), // সোনালি
-            Color(0xFF34D399), // সবুজাভ পান্না
-            Color(0xFFFB7185), // হালকা গোলাপি
-            Color(0xFFA78BFA), // ল্যাভেন্ডার
-            Color(0xFFFB923C), // কমলা
-            Color(0xFF2DD4BF), // টিল
-            Color(0xFFF472B6), // রোজ
-            Color(0xFF60A5FA), // ক্লিয়ার ব্লু
-            Color(0xFFA3E635), // লাইম সবুজ
-            Color(0xFFE879F9), // ফুশিয়া
-            Color(0xFFFCD34D), // হলুদ
-            Color(0xFF4ADE80), // ফ্রেশ গ্রিন
-            Color(0xFFFF8A80), // কোরাল
-            Color(0xFF22D3EE), // সায়ান
-            Color(0xFFC084FC), // হালকা বেগুনি
+            Color(0xFF0284C7), // আকাশী নীল
+            Color(0xFFD97706), // সোনালি
+            Color(0xFF059669), // পান্না সবুজ
+            Color(0xFFE11D48), // গোলাপি লাল
+            Color(0xFF7C3AED), // বেগুনি
+            Color(0xFFEA580C), // কমলা
+            Color(0xFF0D9488), // টিল
+            Color(0xFFDB2777), // রোজ
+            Color(0xFF2563EB), // ক্লিয়ার ব্লু
+            Color(0xFF65A30D), // লাইম সবুজ
+            Color(0xFFC026D3), // ফুশিয়া
+            Color(0xFFB45309), // ব্রোঞ্জ
+            Color(0xFF16A34A), // ফ্রেশ গ্রিন
+            Color(0xFFDC2626), // কোরাল লাল
+            Color(0xFF0891B2), // সায়ান
+            Color(0xFF9333EA), // গাঢ় বেগুনি
         )
 
-        /** একই প্লট আইডির জন্য সবসময় ভিন্ন কিন্তু স্থির রঙ (পাশের প্লটগুলো আলাদা দেখাতে prime step) */
+        /** একই প্লট আইডির জন্য সবসময় ভিন্ন কিন্তু স্থির রঙ */
         fun plotTint(plotId: Int): Color {
             val n = PLOT_PALETTE.size
             val idx = ((plotId * 7 + 3) % n + n) % n
             return PLOT_PALETTE[idx]
         }
 
-        /** প্লটের ধরন অনুযায়ী আলাদা চেনার রঙ (পুকুর = নীল, বাড়ি = উষ্ণ হলুদ/কমলা, পাড় = টিল, রাস্তা/খাল = ধূসর)। */
+        /** প্লটের ধরন অনুযায়ী আলাদা চেনার রঙ (পুকুর = নীল, বাড়ি = উষ্ণ কমলা, পাড় = টিল, রাস্তা/খাল = ধূসর)। */
         fun plotKindColor(kind: com.mouza.vectorizer.core.PlotKind): Color? = when (kind) {
-            com.mouza.vectorizer.core.PlotKind.POND -> Color(0xFF0EA5E9)
-            com.mouza.vectorizer.core.PlotKind.POND_BANK -> Color(0xFF14B8A6)
-            com.mouza.vectorizer.core.PlotKind.HOUSE -> Color(0xFFF59E0B)
-            com.mouza.vectorizer.core.PlotKind.STRIP -> Color(0xFF94A3B8)
+            com.mouza.vectorizer.core.PlotKind.POND -> Color(0xFF0284C7)
+            com.mouza.vectorizer.core.PlotKind.POND_BANK -> Color(0xFF0D9488)
+            com.mouza.vectorizer.core.PlotKind.HOUSE -> Color(0xFFD97706)
+            com.mouza.vectorizer.core.PlotKind.STRIP -> Color(0xFF64748B)
             com.mouza.vectorizer.core.PlotKind.PLOT -> null
         }
 
         val BG_SWATCHES = listOf(
-            "কালো" to CadColors.CanvasBlack,
-            "স্লেট" to CadColors.CanvasSlate,
+            "সাদা" to CadColors.CanvasWhite,
             "কাগজ" to CadColors.CanvasPaper,
+            "কালো" to CadColors.CanvasBlack,
         )
         val LINE_SWATCHES = listOf(
-            CadColors.Gold,
-            Color(0xFFFF5252),
+            CadColors.Navy,
+            CadColors.MapRed,
             CadColors.Cyan,
             CadColors.Emerald,
-            Color(0xFFE2E8F0),
+            CadColors.CadGoldLine,
             Color(0xFF111827),
         )
         val TEXT_SWATCHES = listOf(
+            Color(0xFF132033),
+            CadColors.Navy,
+            CadColors.Emerald,
+            CadColors.MapRed,
             Color(0xFFFFE58F),
             Color(0xFFFFFFFF),
-            CadColors.Cyan,
-            CadColors.Emerald,
-            Color(0xFFFF8A80),
-            Color(0xFF1E293B),
         )
     }
 }

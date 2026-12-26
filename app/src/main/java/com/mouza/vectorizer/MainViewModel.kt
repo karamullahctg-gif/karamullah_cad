@@ -97,9 +97,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _storeCounts = MutableStateFlow(store.counts())
     val storeCounts: StateFlow<Map<String, Int>> = _storeCounts
     val plotStore = com.mouza.vectorizer.training.PlotTrainingStore(app)
+    val hatchStore = com.mouza.vectorizer.training.PlotHatchStore(app)
     val hasPlotKindModel: Boolean = MainViewModelPlotTrainHelper.hasPlotKindModel(app)
+    val hasPondHatchModel: Boolean = MainViewModelPlotTrainHelper.hasPondHatchModel(app)
     private val _plotStoreCounts = MutableStateFlow(plotStore.counts())
     val plotStoreCounts: StateFlow<Map<String, Int>> = _plotStoreCounts
+    private val _hatchStoreCounts = MutableStateFlow(hatchStore.counts())
+    val hatchStoreCounts: StateFlow<Map<String, Int>> = _hatchStoreCounts
     private val _busy = MutableStateFlow<String?>(null)
     val busy: StateFlow<String?> = _busy
     private val _report = MutableStateFlow<ModelEvaluator.Report?>(null)
@@ -391,6 +395,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    /** ৩-বিন্দু Quadratic Bézier বক্র রেখা সংরক্ষণ (আনডু-যোগ্য; DXF/SVG/PDF-এ পলিলাইন হিসেবে যায়) */
+    fun addFreeCurve(xy: FloatArray): Boolean {
+        if (xy.size < 6) return false
+        pushSnapshot()
+        _customLines.value = _customLines.value + Polyline(xy, closed = false)
+        snapIndex = null; refreshPreview(); scheduleProjectSave()
+        _toast.value = "নতুন বক্র রেখা যোগ হয়েছে (মোট ${BanglaDigits.toBn(_customLines.value.size.toString())}টি)"
+        return true
+    }
+
     /** যেকোনো মুক্ত রেখা, মূল রেখা বা দুই প্লটের মাঝের সাধারণ বাহু এক ট্যাপে মুছে ফেলা (আনডু-যোগ্য) */
     fun deleteLineAt(x: Float, y: Float, hitTolPx: Float): Boolean {
         val tol = hitTolPx.coerceAtLeast(4f)
@@ -454,8 +468,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (res.updated != null) {
             setPlots(res.updated)
             val saved = MainViewModelPlotTrainHelper.saveManualLabel(plotStore, before, ids, kind, gray, textMask)
+            val savedH = MainViewModelPlotTrainHelper.saveManualHatchForPlots(hatchStore, before, ids, kind, gray)
             if (saved > 0) _plotStoreCounts.value = plotStore.counts()
-            val extra = if (saved > 0) " (ডেটায় $saved টি যোগ)" else ""
+            if (savedH > 0) _hatchStoreCounts.value = hatchStore.counts()
+            val extra = if (saved > 0 || savedH > 0) " (ডেটায় $saved প্লট/$savedH হ্যাচ)" else ""
             _toast.value = res.message + extra
         } else if (res.message.isNotEmpty()) {
             _toast.value = res.message
@@ -565,12 +581,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         var changed = 0
         if (withNeighbors) {
             val r = CornerEditor.propagate(list, p.id, moves)
-            val welded = com.mouza.vectorizer.core.PlotTopology.weld(
-                r.first,
-                vertexTol = 4.5f,
-                edgeTol = 4.5f,
-                markEdited = false,
-            )
+            val welded = com.mouza.vectorizer.core.PlotTopology.weld(r.first, vertexTol = 4.5f, edgeTol = 4.5f, markEdited = false)
             list = welded.plots
             changed = maxOf(r.second, welded.changedPlots)
         }
@@ -579,12 +590,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (auto != null && before != null && !auto.pts.contentEquals(p.pts)) saveCornerLabel(auto, p)
         return changed
     }
-
     private fun saveCornerLabel(auto: Plot, fixed: Plot) {
         val g = gray ?: return
-        if (MainViewModelIoHelper.saveCornerLabel(g, store, auto, fixed)) {
-            _storeCounts.value = store.counts()
-        }
+        if (MainViewModelIoHelper.saveCornerLabel(g, store, auto, fixed)) _storeCounts.value = store.counts()
     }
 
     /** এডিটরের পেছনে দেখানোর জন্য নকশার আসল ছবির অংশ (কাজের পিক্সেলে rect)। */
@@ -600,14 +608,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun resetPlot(id: Int): Plot? {
-        val orig = baseResult?.plots?.firstOrNull { it.id == id } ?: return null
+    fun resetPlot(id: Int): Plot? = baseResult?.plots?.firstOrNull { it.id == id }?.also { orig ->
         setPlots(_plots.value.map { if (it.id == id) orig else it })
-        return orig
     }
-
     fun deletePlot(id: Int) { setPlots(_plots.value.filterNot { it.id == id }); _selected.value = null }
-
     fun setScale(feetPerMapInch: Double) { _scale.value = MapScale(feetPerMapInch, 1.0); scheduleProjectSave() }
 
     fun confirmScale(feetPerMapInch: Double) {
@@ -721,14 +725,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------- প্লটের ধরন (পুকুর/বাড়ি/রাস্তা) অফলাইন TFLite ট্রেনিং ----------
+    // ---------- প্লটের ধরন ও পুকুর পাড়ের হ্যাচ অফলাইন TFLite ট্রেনিং ----------
     private fun workPlot(msg: String, block: suspend () -> String) = viewModelScope.launch {
         _busy.value = msg
         val res = withContext(Dispatchers.Default) { block() }
         _plotStoreCounts.value = plotStore.counts()
+        _hatchStoreCounts.value = hatchStore.counts()
         _busy.value = null; _lastMsg.value = res
     }
-
     fun reclassifyAllPlots() {
         val currentPlots = _plots.value; if (currentPlots.isEmpty()) return
         viewModelScope.launch {
@@ -737,20 +741,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             setPlots(updated); _busy.value = null; _lastMsg.value = msg; _toast.value = msg
         }
     }
-
     fun savePlotTrainingFromMap(includeAuto: Boolean) = workPlot("প্লট প্যাচ সংরক্ষণ হচ্ছে…") {
         MainViewModelPlotTrainHelper.saveAllPlotsToTraining(getApplication(), plotStore, _plots.value, gray, textMask, includeAuto)
     }
-
-    fun clearPlotTraining(prefix: String?) = workPlot("প্লট ডেটা মুছে ফেলা হচ্ছে…") {
-        plotStore.clear(prefix); "প্লট ট্রেনিং ডেটা মুছে ফেলা হয়েছে"
-    }
-
+    fun clearPlotTraining(prefix: String?) = workPlot("প্লট ডেটা মুছে ফেলা হচ্ছে…") { plotStore.clear(prefix); "প্লট ট্রেনিং ডেটা মুছে ফেলা হয়েছে" }
     fun sharePlotTrainingData(onIntent: (Intent) -> Unit) = viewModelScope.launch {
         _busy.value = "প্লট ডেটা ZIP তৈরি হচ্ছে…"
         val intent = withContext(Dispatchers.IO) { MainViewModelPlotTrainHelper.buildSharePlotTrainingIntent(getApplication(), plotStore) }
-        _busy.value = null
-        onIntent(Intent.createChooser(intent, "প্লট ট্রেনিং ডেটা শেয়ার"))
+        _busy.value = null; onIntent(Intent.createChooser(intent, "প্লট ট্রেনিং ডেটা শেয়ার"))
+    }
+    fun saveHatchTrainingFromMap(includeAuto: Boolean) = workPlot("হ্যাচ স্ট্রিপ (64×32) সংরক্ষণ হচ্ছে…") {
+        MainViewModelPlotTrainHelper.saveHatchStripsFromMap(hatchStore, _plots.value, gray, includeAuto)
+    }
+    fun clearHatchTraining(prefix: String?) = workPlot("হ্যাচ ডেটা মুছে ফেলা হচ্ছে…") { hatchStore.clear(prefix); "হ্যাচ ট্রেনিং ডেটা মুছে ফেলা হয়েছে" }
+    fun shareHatchTrainingData(onIntent: (Intent) -> Unit) = viewModelScope.launch {
+        _busy.value = "হ্যাচ ডেটা ZIP তৈরি হচ্ছে…"
+        val intent = withContext(Dispatchers.IO) { MainViewModelPlotTrainHelper.buildShareHatchTrainingIntent(getApplication(), hatchStore) }
+        _busy.value = null; onIntent(Intent.createChooser(intent, "হ্যাচ ট্রেনিং ডেটা শেয়ার"))
     }
 
     /** তালিকায় দেখানোর জন্য বক্সের আশপাশের ছোট ছবি */

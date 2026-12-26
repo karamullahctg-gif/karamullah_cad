@@ -27,6 +27,59 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+/**
+ * প্রতি ফ্রেমে নতুন Paint/Path/Map তৈরি এড়াতে পুনঃব্যবহৃত স্ক্র্যাচ ক্যাশ।
+ * এতে আগে-পরে স্লাইডার, জুম ও প্যান ৬০ fps স্মুথ থাকে।
+ */
+internal class CadDrawScratch {
+    val linePath = Path()
+    val polyPath = Path()
+    val loupeClip = Path()
+    val drawnSideKeys = HashSet<String>(128)
+    val seenCounts = HashMap<Long, Int>(256)
+    val handlePos = HashMap<Long, Offset>(256)
+
+    val dagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+    val areaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+    }
+    val sidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+    }
+
+    private var cachedStrokeWidth = -1f
+    private var cachedBorderStroke = Stroke(width = 1.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    private var cachedRawStroke = Stroke(width = 1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    private var cachedCustomStroke = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    private var cachedMultiStroke = Stroke(width = 2.8f, join = StrokeJoin.Round)
+    private var cachedHighlightStroke = Stroke(width = 2.5f, join = StrokeJoin.Round)
+    private var cachedKindStroke = Stroke(width = 1.7f, join = StrokeJoin.Round)
+    private var cachedLoupeStroke = Stroke(width = 1f)
+
+    fun syncStrokes(strokePx: Float) {
+        if (strokePx == cachedStrokeWidth) return
+        cachedStrokeWidth = strokePx
+        cachedBorderStroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        cachedRawStroke = Stroke(width = (strokePx * 0.7f).coerceAtLeast(1f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        cachedCustomStroke = Stroke(width = (strokePx * 1.45f).coerceAtLeast(2.2f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        cachedMultiStroke = Stroke(width = strokePx * 2.1f, join = StrokeJoin.Round)
+        cachedHighlightStroke = Stroke(width = strokePx * 1.9f, join = StrokeJoin.Round)
+        cachedKindStroke = Stroke(width = strokePx * 1.25f, join = StrokeJoin.Round)
+        cachedLoupeStroke = Stroke(width = (strokePx * 0.75f).coerceAtLeast(0.6f))
+    }
+
+    val borderStroke get() = cachedBorderStroke
+    val rawStroke get() = cachedRawStroke
+    val customStroke get() = cachedCustomStroke
+    val multiStroke get() = cachedMultiStroke
+    val highlightStroke get() = cachedHighlightStroke
+    val kindStroke get() = cachedKindStroke
+    val loupeStroke get() = cachedLoupeStroke
+}
+
 internal class CadDrawViewport(
     val mapW: Float,
     val mapH: Float,
@@ -56,8 +109,10 @@ internal class CadDrawViewport(
 internal fun DrawScope.drawCadMapScene(
     vp: CadDrawViewport,
     settings: CadCanvasSettings,
+    splitFraction: Float,
     mode: CadMapMode,
     strokePx: Float,
+    scratch: CadDrawScratch,
     scanImage: ImageBitmap?,
     hrTile: Pair<ImageBitmap, IntArray>?,
     loupeTile: Pair<ImageBitmap, IntArray>?,
@@ -72,17 +127,19 @@ internal fun DrawScope.drawCadMapScene(
     dragWorld: Offset?,
     dragFinger: Offset,
     drawStartPt: Offset?,
+    curveCtrlPt: Offset? = null,
 ) {
-    val splitX = if (settings.beforeAfter) size.width * settings.splitFraction else 0f
+    scratch.syncStrokes(strokePx)
+    val splitX = if (settings.beforeAfter) size.width * splitFraction.coerceIn(0.05f, 0.95f) else 0f
     val drawLeft = vp.toScreenX(0f).roundToInt()
     val drawTop = vp.toScreenY(0f).roundToInt()
     val drawW = (vp.mapW * vp.effectiveScale).roundToInt().coerceAtLeast(1)
     val drawH = (vp.mapH * vp.effectiveScale).roundToInt().coerceAtLeast(1)
 
-    // ১. যদি আগে-পরে মোড চালু থাকে, বাঁ পাশে ১০০% মূল স্ক্যান (+ হাই-রেজ টাইল)
+    // ১. আগে-পরে মোড চালু থাকলে বাঁ পাশে ১০০% মূল স্ক্যান (+ হাই-রেজ টাইল)
     if (settings.beforeAfter && scanImage != null) {
         clipRect(left = 0f, top = 0f, right = splitX, bottom = size.height) {
-            drawRect(Color(0xFF1A1612))
+            drawRect(CadColors.CanvasPaper)
             drawImage(scanImage, dstOffset = IntOffset(drawLeft, drawTop), dstSize = IntSize(drawW, drawH), alpha = 1f)
             hrTile?.let { (img, r) ->
                 drawTileImage(vp, img, r, alpha = 1f)
@@ -90,7 +147,7 @@ internal fun DrawScope.drawCadMapScene(
         }
     }
 
-    // ২. ডান পাশ (বা পুরো পর্দা): ডার্ক CAD ভেক্টর নকশা
+    // ২. ডান পাশ (বা পুরো পর্দা): ডিজিটাল ভেক্টর নকশা
     clipRect(left = if (settings.beforeAfter) splitX else 0f, top = 0f, right = size.width, bottom = size.height) {
         drawRect(settings.backgroundColor)
 
@@ -106,22 +163,20 @@ internal fun DrawScope.drawCadMapScene(
 
         // প্লট-বহির্ভূত মূল রেখা
         if (settings.showRawLines) {
-            val rawColor = settings.lineColor.copy(alpha = 0.28f)
-            val rawStroke = Stroke(width = (strokePx * 0.7f).coerceAtLeast(1f), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            drawPolylines(vp, mapLines, rawColor, rawStroke)
+            val rawColor = settings.lineColor.copy(alpha = if (settings.isLightBg) 0.24f else 0.28f)
+            drawPolylines(vp, mapLines, rawColor, scratch.rawStroke, scratch.linePath)
         }
 
         // ব্যবহারকারীর আঁকা মুক্ত রেখা
         if (customLines.isNotEmpty()) {
-            val customStroke = Stroke(width = (strokePx * 1.45f).coerceAtLeast(2.2f), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            drawPolylines(vp, customLines, CadColors.Cyan, customStroke)
+            drawPolylines(vp, customLines, CadColors.Cyan, scratch.customStroke, scratch.linePath)
         }
 
-        // প্লট বহুভুজ
-        val polyPath = drawCadPlotsAndLabels(
+        // প্লট বহুভুজ ও লেবেল
+        drawCadPlotsAndLabels(
             vp = vp,
             settings = settings,
-            strokePx = strokePx,
+            scratch = scratch,
             cachedPlots = cachedPlots,
             wMin = wMin,
             wMax = wMax,
@@ -132,13 +187,13 @@ internal fun DrawScope.drawCadMapScene(
 
         // সম্পূর্ণ নকশা কোণা এডিট মোডে কোণার হ্যান্ডেল ও ৪× ম্যাগনিফায়ার লেন্স
         if (mode == CadMapMode.EDIT_CORNERS) {
-            drawEditCornerHandles(vp, cachedPlots, displayPlots, wMin, wMax, selectedCorner)
+            drawEditCornerHandles(vp, scratch, cachedPlots, displayPlots, wMin, wMax, selectedCorner)
             val dPt = dragWorld
             if (dPt != null) {
                 drawCornerLoupe(
                     vp = vp,
                     settings = settings,
-                    strokePx = strokePx,
+                    scratch = scratch,
                     dPt = dPt,
                     dragFinger = dragFinger,
                     loupeBg = loupeTile ?: hrTile,
@@ -148,21 +203,22 @@ internal fun DrawScope.drawCadMapScene(
                     drawW = drawW,
                     drawH = drawH,
                     cachedPlots = cachedPlots,
-                    polyPath = polyPath,
                 )
             }
         }
     }
 
-    // নতুন বাহু / মুক্ত রেখা আঁকার প্রথম বিন্দু (A) চিহ্নিতকারী
+    // নতুন বাহু / মুক্ত রেখা / বক্র রেখা আঁকার বিন্দু (A / B) চিহ্নিতকারী
     val ds = drawStartPt
-    if ((mode == CadMapMode.DRAW_EDGE || mode == CadMapMode.FREE_LINE) && ds != null) {
+    if (mode == CadMapMode.CURVE_LINE && ds != null) {
+        CadCurveHelper.drawCurveMarkers(this, vp, ds, curveCtrlPt, scratch.linePath)
+    } else if ((mode == CadMapMode.DRAW_EDGE || mode == CadMapMode.FREE_LINE) && ds != null) {
         val sp = Offset(vp.toScreenX(ds.x), vp.toScreenY(ds.y))
-        drawCircle(CadColors.Cyan.copy(alpha = 0.25f), radius = 22f, center = sp)
+        drawCircle(CadColors.Cyan.copy(alpha = 0.22f), radius = 22f, center = sp)
         drawCircle(CadColors.Cyan, radius = 12f, center = sp, style = Stroke(width = 3f))
         drawLine(CadColors.Cyan, sp - Offset(26f, 0f), sp + Offset(26f, 0f), strokeWidth = 2f)
         drawLine(CadColors.Cyan, sp - Offset(0f, 26f), sp + Offset(0f, 26f), strokeWidth = 2f)
-        drawCircle(CadColors.Gold, radius = 5f, center = sp)
+        drawCircle(CadColors.MapRed, radius = 5f, center = sp)
     }
 }
 
@@ -181,8 +237,13 @@ private fun DrawScope.drawTileImage(vp: CadDrawViewport, img: ImageBitmap, r: In
     )
 }
 
-private fun DrawScope.drawPolylines(vp: CadDrawViewport, lines: List<Polyline>, color: Color, stroke: Stroke) {
-    val pth = Path()
+private fun DrawScope.drawPolylines(
+    vp: CadDrawViewport,
+    lines: List<Polyline>,
+    color: Color,
+    stroke: Stroke,
+    pth: Path,
+) {
     for (pl in lines) {
         val xy = pl.xy
         if (xy.size < 4) continue
@@ -200,32 +261,27 @@ private fun DrawScope.drawPolylines(vp: CadDrawViewport, lines: List<Polyline>, 
 private fun DrawScope.drawCadPlotsAndLabels(
     vp: CadDrawViewport,
     settings: CadCanvasSettings,
-    strokePx: Float,
+    scratch: CadDrawScratch,
     cachedPlots: List<CachedPlotGeom>,
     wMin: Offset,
     wMax: Offset,
     selectedPlotIds: Set<Int>,
     mergeFirstId: Int?,
     sheetPlotId: Int?,
-): Path {
-    val borderStroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val dagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = settings.dagColor.toArgb()
-        textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
-    }
-    val areaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = settings.areaColor.toArgb()
-        textAlign = Paint.Align.CENTER
-    }
-    val sidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = settings.sideColor.toArgb()
-        textAlign = Paint.Align.CENTER
-    }
+) {
+    val dagPaint = scratch.dagPaint.apply { color = settings.dagColor.toArgb() }
+    val areaPaint = scratch.areaPaint.apply { color = settings.areaColor.toArgb() }
+    val sidePaint = scratch.sidePaint.apply { color = settings.sideColor.toArgb() }
 
-    val polyPath = Path()
+    val polyPath = scratch.polyPath
     val nc = drawContext.canvas.nativeCanvas
-    val drawnSideKeys = HashSet<String>()
+    val drawnSideKeys = scratch.drawnSideKeys
+    drawnSideKeys.clear()
+
+    val showSidesNow = settings.showSides && vp.zoom >= 2.2f
+    if (showSidesNow) {
+        sidePaint.textSize = (18f + (vp.zoom - 2f).coerceAtMost(6f) * 1.2f).coerceIn(18f, 26f)
+    }
 
     for (cp in cachedPlots) {
         if (cp.maxX < wMin.x || cp.minX > wMax.x || cp.maxY < wMin.y || cp.minY > wMax.y) continue
@@ -242,23 +298,23 @@ private fun DrawScope.drawCadPlotsAndLabels(
         val isHighlighted = cp.plot.id == mergeFirstId || cp.plot.id == sheetPlotId
         val kindColor = CadCanvasSettings.plotKindColor(cp.plot.kind)
         if (isMultiSelected) {
-            drawPath(polyPath, CadColors.Gold.copy(alpha = 0.30f))
-            drawPath(polyPath, CadColors.Gold, style = Stroke(width = strokePx * 2.1f, join = StrokeJoin.Round))
+            drawPath(polyPath, CadColors.Navy.copy(alpha = 0.24f))
+            drawPath(polyPath, CadColors.MapRed, style = scratch.multiStroke)
         } else if (isHighlighted) {
-            drawPath(polyPath, CadColors.Cyan.copy(alpha = 0.28f))
-            drawPath(polyPath, CadColors.Cyan, style = Stroke(width = strokePx * 1.9f, join = StrokeJoin.Round))
+            drawPath(polyPath, CadColors.Cyan.copy(alpha = 0.26f))
+            drawPath(polyPath, CadColors.Cyan, style = scratch.highlightStroke)
         } else if (kindColor != null) {
-            drawPath(polyPath, kindColor.copy(alpha = if (settings.isLightBg) 0.30f else 0.28f))
-            drawPath(polyPath, kindColor.copy(alpha = 0.95f), style = Stroke(width = strokePx * 1.25f, join = StrokeJoin.Round))
+            drawPath(polyPath, kindColor.copy(alpha = if (settings.isLightBg) 0.22f else 0.28f))
+            drawPath(polyPath, kindColor.copy(alpha = 0.95f), style = scratch.kindStroke)
         } else if (settings.colorizePlots) {
             val tint = CadCanvasSettings.plotTint(cp.plot.id)
-            drawPath(polyPath, tint.copy(alpha = if (settings.isLightBg) 0.26f else 0.22f))
-            drawPath(polyPath, tint.copy(alpha = if (settings.isLightBg) 0.90f else 0.85f), style = borderStroke)
+            drawPath(polyPath, tint.copy(alpha = if (settings.isLightBg) 0.16f else 0.22f))
+            drawPath(polyPath, tint.copy(alpha = if (settings.isLightBg) 0.88f else 0.85f), style = scratch.borderStroke)
         } else if (cp.plot.edited) {
-            drawPath(polyPath, CadColors.Emerald.copy(alpha = 0.14f))
-            drawPath(polyPath, settings.lineColor, style = borderStroke)
+            drawPath(polyPath, CadColors.Emerald.copy(alpha = 0.12f))
+            drawPath(polyPath, settings.lineColor, style = scratch.borderStroke)
         } else {
-            drawPath(polyPath, settings.lineColor, style = borderStroke)
+            drawPath(polyPath, settings.lineColor, style = scratch.borderStroke)
         }
 
         val minDim = minOf((cp.maxX - cp.minX) * vp.effectiveScale, (cp.maxY - cp.minY) * vp.effectiveScale)
@@ -282,8 +338,7 @@ private fun DrawScope.drawCadPlotsAndLabels(
             }
         }
 
-        if (settings.showSides && vp.zoom >= 2.2f) {
-            sidePaint.textSize = (18f + (vp.zoom - 2f).coerceAtMost(6f) * 1.2f).coerceIn(18f, 26f)
+        if (showSidesNow) {
             for (i in 0 until n) {
                 val j = (i + 1) % n
                 val sx0 = vp.toScreenX(xy[2 * i])
@@ -305,19 +360,22 @@ private fun DrawScope.drawCadPlotsAndLabels(
             }
         }
     }
-    return polyPath
 }
 
 private fun DrawScope.drawEditCornerHandles(
     vp: CadDrawViewport,
+    scratch: CadDrawScratch,
     cachedPlots: List<CachedPlotGeom>,
     displayPlots: List<Plot>,
     wMin: Offset,
     wMax: Offset,
     selectedCorner: Pair<Int, Int>?,
 ) {
-    val seenCounts = HashMap<Long, Int>()
-    val handlePos = HashMap<Long, Offset>()
+    val seenCounts = scratch.seenCounts
+    val handlePos = scratch.handlePos
+    seenCounts.clear()
+    handlePos.clear()
+
     val selWorld = selectedCorner?.let { (pid, vi) ->
         displayPlots.firstOrNull { it.id == pid }?.let { pl ->
             if (vi in 0 until pl.n) Offset(pl.pts[2 * vi], pl.pts[2 * vi + 1]) else null
@@ -341,7 +399,7 @@ private fun DrawScope.drawEditCornerHandles(
         val isShared = cnt > 1
         if (isShared || isSel) {
             drawCircle(
-                color = if (isSel) CadColors.Cyan else CadColors.Emerald,
+                color = if (isSel) CadColors.MapRed else CadColors.Emerald,
                 radius = if (isSel) 15f else 11.5f,
                 center = sc,
                 style = Stroke(width = if (isSel) 3.2f else 2.4f),
@@ -350,9 +408,9 @@ private fun DrawScope.drawEditCornerHandles(
         drawCircle(Color.White, if (isSel) 8.5f else 6f, sc)
         drawCircle(
             color = when {
-                isSel -> CadColors.Cyan
+                isSel -> CadColors.MapRed
                 isShared -> CadColors.Emerald
-                else -> CadColors.Gold
+                else -> CadColors.Navy
             },
             radius = if (isSel) 6f else 4f,
             center = sc,
@@ -363,7 +421,7 @@ private fun DrawScope.drawEditCornerHandles(
 private fun DrawScope.drawCornerLoupe(
     vp: CadDrawViewport,
     settings: CadCanvasSettings,
-    strokePx: Float,
+    scratch: CadDrawScratch,
     dPt: Offset,
     dragFinger: Offset,
     loupeBg: Pair<ImageBitmap, IntArray>?,
@@ -373,13 +431,16 @@ private fun DrawScope.drawCornerLoupe(
     drawW: Int,
     drawH: Int,
     cachedPlots: List<CachedPlotGeom>,
-    polyPath: Path,
 ) {
     val q = Offset(vp.toScreenX(dPt.x), vp.toScreenY(dPt.y))
     val r = 120f
     val center = if (dragFinger.x < size.width / 2f) Offset(size.width - r - 18f, r + 18f) else Offset(r + 18f, r + 18f)
-    val clip = Path().apply { addOval(Rect(center, r)) }
-    drawCircle(Color(0xFF0E1219), r + 6f, center)
+    val clip = scratch.loupeClip
+    clip.reset()
+    clip.addOval(Rect(center, r))
+    val polyPath = scratch.polyPath
+
+    drawCircle(CadColors.Navy, r + 6f, center)
     clipPath(clip) {
         withTransform({ translate(center.x - q.x, center.y - q.y); scale(4f, 4f, pivot = q) }) {
             drawRect(settings.backgroundColor)
@@ -410,14 +471,14 @@ private fun DrawScope.drawCornerLoupe(
                 polyPath.moveTo(vp.toScreenX(xy[0]), vp.toScreenY(xy[1]))
                 for (i in 1 until n) polyPath.lineTo(vp.toScreenX(xy[2 * i]), vp.toScreenY(xy[2 * i + 1]))
                 polyPath.close()
-                val tint = if (settings.colorizePlots) CadCanvasSettings.plotTint(cp.plot.id) else CadColors.Gold
-                drawPath(polyPath, tint, style = Stroke(width = (strokePx * 0.75f).coerceAtLeast(0.6f)))
+                val tint = if (settings.colorizePlots) CadCanvasSettings.plotTint(cp.plot.id) else CadColors.Navy
+                drawPath(polyPath, tint, style = scratch.loupeStroke)
             }
         }
     }
     drawCircle(CadColors.Emerald, r, center, style = Stroke(4.5f))
-    drawCircle(CadColors.Gold.copy(alpha = 0.7f), r - 7f, center, style = Stroke(1.4f))
+    drawCircle(CadColors.PureWhite.copy(alpha = 0.7f), r - 7f, center, style = Stroke(1.4f))
     drawLine(CadColors.Emerald, center - Offset(26f, 0f), center + Offset(26f, 0f), 2.5f)
     drawLine(CadColors.Emerald, center - Offset(0f, 26f), center + Offset(0f, 26f), 2.5f)
-    drawCircle(CadColors.Gold, 4.5f, center)
+    drawCircle(CadColors.MapRed, 4.5f, center)
 }

@@ -4,7 +4,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -12,58 +12,88 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/**
+ * প্যান্টাগ্রাফের মতো পরিষ্কার লাইট SurveyNavy রঙের প্যালেট।
+ * বাইরের রোদে বা মাঠে কাজ করার সময় স্পষ্ট কনট্রাস্ট ও সহজ পাঠযোগ্যতার জন্য তৈরি।
+ */
 object CadColors {
-    val Bg = Color(0xFF0B0E14)
-    val Surface = Color(0xFF141923)
-    val SurfaceHigh = Color(0xFF1D2432)
-    val SurfaceHighest = Color(0xFF273042)
-    val Border = Color(0xFF2A3446)
+    // মূল SurveyNavy ব্র্যান্ড ও সফট নিউট্রাল সারফেস
+    val Navy = Color(0xFF0A2447)
+    val NavyDark = Color(0xFF071B36)
+    val NavyLight = Color(0xFF163A6B)
+    val PureWhite = Color(0xFFFFFFFF)
+    val SoftCanvasTint = Color(0xFFF3F6FA)
+    val InfoBannerBg = Color(0xFFEDF4FF)
+    val InfoBannerBorder = Color(0xFFCFE0FF)
+    val SegmentedTrackBg = Color(0xFFF0F3F8)
 
-    val Gold = Color(0xFFFFC82C)
-    val GoldDark = Color(0xFFD99E00)
-    val GoldSoft = Color(0x28FFC82C)
-    val OnGold = Color(0xFF111318)
+    // সারফেস ও বর্ডার টোকেন
+    val Bg = SoftCanvasTint
+    val Surface = PureWhite
+    val SurfaceHigh = SegmentedTrackBg
+    val SurfaceHighest = Color(0xFFE3EAF4)
+    val Border = Color(0xFFDCE3ED)
 
-    val Cyan = Color(0xFF38BDF8)
-    val Emerald = Color(0xFF22C55E)
-    val Coral = Color(0xFFF87171)
-    val Amber = Color(0xFFFB923C)
+    // প্রধান অ্যাক্সেন্ট (SurveyNavy) — সব বিদ্যমান বাটন ও সিলেক্টেড চিপ স্বয়ংক্রিয়ভাবে মানিয়ে নেবে
+    val Gold = Navy
+    val GoldDark = NavyDark
+    val GoldSoft = InfoBannerBg
+    val OnGold = PureWhite
 
-    val TextPrimary = Color(0xFFF1F5F9)
-    val TextSecondary = Color(0xFF94A3B8)
+    // সহায়ক অ্যাক্সেন্ট
+    val Cyan = Color(0xFF0077E6)
+    val Emerald = Color(0xFF008F63)
+    val EmeraldSoft = Color(0xFFE6F7F1)
+    val EmeraldBorder = Color(0xFF9EE0C9)
+    val Coral = Color(0xFFC62828)
+    val CoralSoft = Color(0xFFFFEBEF)
+    val Amber = Color(0xFFE65100)
+    val AmberSoft = Color(0xFFFFF2E8)
+    val MapRed = Color(0xFFF50036)
+    val CadGoldLine = Color(0xFFFFC82C)
+
+    // টেক্সট রঙ
+    val TextPrimary = Color(0xFF132033)
+    val TextSecondary = Color(0xFF475569)
     val TextMuted = Color(0xFF64748B)
 
+    // ক্যানভাস ব্যাকগ্রাউন্ড অপশন
     val CanvasBlack = Color(0xFF000000)
     val CanvasSlate = Color(0xFF0F172A)
     val CanvasPaper = Color(0xFFFAF6EE)
+    val CanvasWhite = PureWhite
 }
 
-private val RobiCadDarkColorScheme = darkColorScheme(
-    primary = CadColors.Gold,
-    onPrimary = CadColors.OnGold,
-    primaryContainer = Color(0xFF3B2F0B),
-    onPrimaryContainer = Color(0xFFFFE58F),
+private val RobiCadLightColorScheme = lightColorScheme(
+    primary = CadColors.Navy,
+    onPrimary = CadColors.PureWhite,
+    primaryContainer = CadColors.InfoBannerBg,
+    onPrimaryContainer = CadColors.Navy,
     secondary = CadColors.Cyan,
-    onSecondary = Color(0xFF06202E),
-    secondaryContainer = Color(0xFF0F2D3D),
-    onSecondaryContainer = Color(0xFFBAE6FD),
+    onSecondary = CadColors.PureWhite,
+    secondaryContainer = Color(0xFFE8F4FF),
+    onSecondaryContainer = Color(0xFF004B94),
     tertiary = CadColors.Emerald,
-    onTertiary = Color(0xFF052E16),
+    onTertiary = CadColors.PureWhite,
+    tertiaryContainer = CadColors.EmeraldSoft,
+    onTertiaryContainer = Color(0xFF004D36),
     background = CadColors.Bg,
     onBackground = CadColors.TextPrimary,
     surface = CadColors.Surface,
     onSurface = CadColors.TextPrimary,
     surfaceVariant = CadColors.SurfaceHigh,
     onSurfaceVariant = CadColors.TextSecondary,
-    surfaceContainerLowest = Color(0xFF080A0F),
-    surfaceContainerLow = CadColors.Surface,
-    surfaceContainer = CadColors.SurfaceHigh,
-    surfaceContainerHigh = CadColors.SurfaceHighest,
-    surfaceContainerHighest = Color(0xFF313C52),
+    surfaceContainerLowest = CadColors.PureWhite,
+    surfaceContainerLow = CadColors.PureWhite,
+    surfaceContainer = CadColors.SoftCanvasTint,
+    surfaceContainerHigh = CadColors.SegmentedTrackBg,
+    surfaceContainerHighest = CadColors.SurfaceHighest,
     outline = CadColors.Border,
-    outlineVariant = Color(0xFF1F2735),
+    outlineVariant = Color(0xFFE7ECF3),
     error = CadColors.Coral,
-    onError = Color(0xFF2D0A0A),
+    onError = CadColors.PureWhite,
+    errorContainer = CadColors.CoralSoft,
+    onErrorContainer = CadColors.Coral,
 )
 
 private val RobiCadTypography = Typography(
@@ -125,7 +155,7 @@ private val RobiCadShapes = Shapes(
 @Composable
 fun RobiCadTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = RobiCadDarkColorScheme,
+        colorScheme = RobiCadLightColorScheme,
         typography = RobiCadTypography,
         shapes = RobiCadShapes,
         content = content,

@@ -1,64 +1,24 @@
 package com.mouza.vectorizer.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.outlined.AutoFixHigh
-import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.ColorLens
-import androidx.compose.material.icons.outlined.Compare
-import androidx.compose.material.icons.outlined.CompareArrows
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FactCheck
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.MergeType
-import androidx.compose.material.icons.outlined.SquareFoot
-import androidx.compose.material.icons.outlined.Straighten
-import androidx.compose.material.icons.outlined.Tag
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,132 +28,273 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.mouza.vectorizer.core.PlotKind
 import com.mouza.vectorizer.ocr.BanglaDigits
 import com.mouza.vectorizer.ui.theme.CadColors
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * প্যান্টাগ্রাফের TopControlsHeader চিপ রো-এর মতো পরিষ্কার এডিট মোড স্ট্রিপ।
+ */
 @Composable
 internal fun CadModeStrip(
     mode: CadMapMode,
-    canUndo: Boolean,
-    canRedo: Boolean,
     onSelectMode: (CadMapMode) -> Unit,
     onWeldBorders: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(CadColors.Surface)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Surface(
+        color = CadColors.PureWhite,
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CadMapMode.entries.forEach { m ->
-                val selected = mode == m
-                FilterChip(
-                    selected = selected,
-                    onClick = { onSelectMode(m) },
-                    label = {
-                        Text(
-                            m.bn,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = CadColors.GoldSoft,
-                        selectedLabelColor = CadColors.Gold,
-                        containerColor = CadColors.SurfaceHigh,
-                        labelColor = CadColors.TextSecondary,
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = CadColors.Border,
-                        selectedBorderColor = CadColors.Gold,
-                    ),
-                    modifier = Modifier.testTag("mode_${m.name.lowercase()}"),
-                )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CadMapMode.entries.forEach { m ->
+                    val selected = mode == m
+                    val bg by animateColorAsState(
+                        targetValue = if (selected) CadColors.Navy else CadColors.SegmentedTrackBg,
+                        animationSpec = tween(160),
+                        label = "mode_bg_${m.name}",
+                    )
+                    val fg by animateColorAsState(
+                        targetValue = if (selected) CadColors.PureWhite else CadColors.TextPrimary,
+                        animationSpec = tween(160),
+                        label = "mode_fg_${m.name}",
+                    )
+                    Surface(
+                        color = bg,
+                        shape = RoundedCornerShape(50),
+                        shadowElevation = if (selected) 2.dp else 0.dp,
+                        border = BorderStroke(1.dp, if (selected) CadColors.Navy else CadColors.Border),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onSelectMode(m) }
+                            .testTag("mode_${m.name.lowercase()}"),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                m.bn,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = fg,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    color = CadColors.EmeraldSoft,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, CadColors.EmeraldBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onWeldBorders)
+                        .testTag("weld_shared_borders_chip"),
+                ) {
+                    Text(
+                        "সীমানা মেলান",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = CadColors.Emerald,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                    )
+                }
             }
-            FilterChip(
-                selected = false,
-                onClick = onWeldBorders,
-                label = {
-                    Text("সীমানা মেলান", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = CadColors.SurfaceHigh,
-                    labelColor = CadColors.Emerald,
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = false,
-                    borderColor = CadColors.Emerald.copy(alpha = 0.55f),
-                    selectedBorderColor = CadColors.Emerald,
-                ),
-                modifier = Modifier.testTag("weld_shared_borders_chip"),
-            )
-        }
-        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.testTag("canvas_undo_button")) {
-            Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "আনডু", tint = if (canUndo) CadColors.Gold else CadColors.TextMuted)
-        }
-        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.testTag("canvas_redo_button")) {
-            Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = "রিডু", tint = if (canRedo) CadColors.Gold else CadColors.TextMuted)
+            HorizontalDivider(color = CadColors.Border, thickness = 0.8.dp)
         }
     }
 }
 
+/**
+ * বাগ-মুক্ত ও ৬০ fps স্মুথ আগে-পরে স্লাইডার।
+ * splitState সরাসরি layout-phase offset-এ পড়া হয়, তাই টানার সময় কোনো recomposition হয় না।
+ */
 @Composable
 internal fun BoxScope.CadBeforeAfterOverlay(
     viewSize: IntSize,
-    splitFraction: Float,
-    onSplitChange: (Float) -> Unit,
+    splitState: MutableFloatState,
 ) {
-    val density = LocalDensity.current
-    val handleX = with(density) { (viewSize.width * splitFraction).toDp() }
+    val halfWidthPx = with(LocalDensity.current) { 28.dp.roundToPx() }
     Box(
         modifier = Modifier
             .fillMaxHeight()
-            .offset(x = handleX - 24.dp)
-            .width(48.dp)
+            .offset {
+                val x = (viewSize.width * splitState.floatValue).roundToInt() - halfWidthPx
+                IntOffset(x, 0)
+            }
+            .width(56.dp)
             .pointerInput(viewSize.width) {
                 detectHorizontalDragGestures { _, dragAmount ->
                     val w = viewSize.width.toFloat().coerceAtLeast(1f)
-                    onSplitChange((splitFraction + dragAmount / w).coerceIn(0.05f, 0.95f))
+                    splitState.floatValue = (splitState.floatValue + dragAmount / w).coerceIn(0.05f, 0.95f)
                 }
-            },
+            }
+            .testTag("before_after_slider_handle"),
         contentAlignment = Alignment.Center,
     ) {
-        Box(modifier = Modifier.fillMaxHeight().width(2.5.dp).background(CadColors.Gold))
-        Surface(modifier = Modifier.size(44.dp), shape = CircleShape, color = CadColors.Gold, shadowElevation = 6.dp) {
+        Box(modifier = Modifier.fillMaxHeight().width(3.dp).background(CadColors.Navy))
+        Surface(
+            modifier = Modifier.size(46.dp),
+            shape = CircleShape,
+            color = CadColors.Navy,
+            border = BorderStroke(2.dp, CadColors.PureWhite),
+            shadowElevation = 6.dp,
+        ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.CompareArrows, contentDescription = "আগে-পরে স্লাইডার", tint = CadColors.OnGold, modifier = Modifier.size(24.dp))
+                Icon(
+                    Icons.Outlined.CompareArrows,
+                    contentDescription = "আগে-পরে স্লাইডার",
+                    tint = CadColors.PureWhite,
+                    modifier = Modifier.size(24.dp),
+                )
             }
         }
     }
     Row(
-        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Surface(shape = RoundedCornerShape(8.dp), color = Color(0xCC1E1A14)) {
-            Text("মূল স্ক্যান", modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), color = Color(0xFFF3E6CA), style = MaterialTheme.typography.labelSmall)
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = CadColors.Navy.copy(alpha = 0.88f),
+        ) {
+            Text(
+                "মূল স্ক্যান",
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                color = CadColors.PureWhite,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            )
         }
-        Surface(shape = RoundedCornerShape(8.dp), color = Color(0xCC0D1117), border = BorderStroke(0.6.dp, CadColors.Gold.copy(alpha = 0.6f))) {
-            Text("ডিজিটাল নকশা", modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), color = CadColors.Gold, style = MaterialTheme.typography.labelSmall)
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = CadColors.PureWhite.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, CadColors.Navy.copy(alpha = 0.35f)),
+            shadowElevation = 2.dp,
+        ) {
+            Text(
+                "ডিজিটাল নকশা",
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                color = CadColors.Navy,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            )
+        }
+    }
+}
+
+/**
+ * প্যান্টাগ্রাফের CrossfadeOpacityBar-এর মতো লাইভ স্ক্যান-বনাম-ভেক্টর অপ্যাসিটি স্লাইডার।
+ * ট্যাপ করে দ্রুত ০% (ভেক্টর) / ৫০% (দুটো) / ১০০% (স্ক্যান) করা যায়।
+ */
+@Composable
+internal fun MouzaCrossfadeBar(
+    opacity: Float,
+    onOpacityChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pct = (opacity.coerceIn(0f, 1f) * 100f).roundToInt()
+    Surface(
+        color = CadColors.PureWhite,
+        modifier = modifier.fillMaxWidth().zIndex(4f),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = CadColors.Border, thickness = 0.8.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpacityChange(0f) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("crossfade_vector_button"),
+                ) {
+                    Text(
+                        text = "ভেক্টর",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
+                        color = CadColors.Navy,
+                        maxLines = 1,
+                    )
+                }
+                Slider(
+                    value = opacity.coerceIn(0f, 1f),
+                    onValueChange = onOpacityChange,
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = CadColors.Navy,
+                        activeTrackColor = CadColors.Emerald,
+                        inactiveTrackColor = CadColors.Navy.copy(alpha = 0.25f),
+                    ),
+                    modifier = Modifier.weight(1f).testTag("crossfade_opacity_slider"),
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpacityChange(1f) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("crossfade_scan_button"),
+                ) {
+                    Text(
+                        text = "স্ক্যান",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
+                        color = CadColors.Emerald,
+                        maxLines = 1,
+                    )
+                }
+                Surface(
+                    color = if (pct == 50) CadColors.Navy else CadColors.InfoBannerBg,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (pct == 50) CadColors.Navy else CadColors.InfoBannerBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onOpacityChange(0.5f) }
+                        .testTag("crossfade_reset_pill"),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.widthIn(min = 44.dp).padding(horizontal = 7.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = "${BanglaDigits.toBn(pct.toString())}%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.5.sp),
+                            color = if (pct == 50) CadColors.PureWhite else CadColors.Navy,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -202,28 +303,37 @@ internal fun BoxScope.CadBeforeAfterOverlay(
 internal fun BoxScope.CadDrawChainChip(
     mode: CadMapMode,
     drawChainCount: Int,
+    curveHasCtrl: Boolean = false,
     onStop: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = CadColors.Surface.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, CadColors.Cyan.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(50),
+        color = CadColors.PureWhite.copy(alpha = 0.96f),
+        border = BorderStroke(1.2.dp, CadColors.Cyan),
+        shadowElevation = 4.dp,
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val unitLabel = if (mode == CadMapMode.FREE_LINE) "রেখা" else "বাহু"
+            val label = when {
+                mode == CadMapMode.CURVE_LINE && curveHasCtrl -> "বাঁক বসেছে · শেষ বিন্দুতে ট্যাপ করুন"
+                mode == CadMapMode.CURVE_LINE -> "১ম বিন্দু বসেছে · মাঝের বাঁকে ট্যাপ করুন"
+                drawChainCount > 0 -> {
+                    val unitLabel = if (mode == CadMapMode.FREE_LINE) "রেখা" else "বাহু"
+                    "${BanglaDigits.toBn(drawChainCount.toString())}টি $unitLabel যুক্ত · থামাতে ডাবল-ট্যাপ"
+                }
+                else -> "১ম বিন্দু বসেছে · পরের বিন্দু (থামাতে ডাবল-ট্যাপ)"
+            }
             Text(
-                if (drawChainCount > 0) "${BanglaDigits.toBn(drawChainCount.toString())}টি $unitLabel যুক্ত · থামাতে ডাবল-ট্যাপ"
-                else "১ম বিন্দু বসেছে · পরের বিন্দু (থামাতে ডাবল-ট্যাপ)",
-                style = MaterialTheme.typography.labelMedium,
+                label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = CadColors.Cyan,
             )
             TextButton(onClick = onStop, modifier = Modifier.testTag("cancel_draw_edge_point")) {
-                Text(if (drawChainCount > 0) "শেষ" else "বাতিল", color = CadColors.Coral)
+                Text(if (drawChainCount > 0) "শেষ" else "বাতিল", color = CadColors.Coral, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -244,15 +354,15 @@ internal fun BoxScope.CadMultiSelectBar(
     Surface(
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
         shape = RoundedCornerShape(16.dp),
-        color = CadColors.Surface.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, CadColors.Gold.copy(alpha = 0.7f)),
+        color = CadColors.PureWhite.copy(alpha = 0.97f),
+        border = BorderStroke(1.2.dp, CadColors.Navy.copy(alpha = 0.35f)),
         shadowElevation = 8.dp,
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     "${BanglaDigits.toBn(selectedCount.toString())}টি প্লট বাছা · ${BanglaDigits.toBn(String.format(Locale.US, "%.2f", selDecimal))} শতক",
-                    color = CadColors.Gold,
+                    color = CadColors.Navy,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                 )
@@ -265,7 +375,7 @@ internal fun BoxScope.CadMultiSelectBar(
                     onClick = onMerge,
                     enabled = selectedCount >= 2,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.GoldSoft, contentColor = CadColors.Gold),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.InfoBannerBg, contentColor = CadColors.Navy),
                     modifier = Modifier.weight(1f).testTag("batch_merge_button"),
                 ) {
                     Icon(Icons.Outlined.MergeType, contentDescription = "জোড়া", modifier = Modifier.size(18.dp))
@@ -275,7 +385,7 @@ internal fun BoxScope.CadMultiSelectBar(
                 FilledTonalButton(
                     onClick = onStraighten,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.SurfaceHighest, contentColor = CadColors.Cyan),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.EmeraldSoft, contentColor = CadColors.Emerald),
                     modifier = Modifier.weight(1f).testTag("batch_straighten_button"),
                 ) {
                     Icon(Icons.Outlined.AutoFixHigh, contentDescription = "সোজা করো", modifier = Modifier.size(18.dp))
@@ -286,7 +396,7 @@ internal fun BoxScope.CadMultiSelectBar(
                     FilledTonalButton(
                         onClick = { onShowKindMenuChange(true) },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.SurfaceHighest, contentColor = CadColors.TextPrimary),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.SegmentedTrackBg, contentColor = CadColors.TextPrimary),
                         modifier = Modifier.testTag("batch_kind_button"),
                     ) {
                         Icon(Icons.Outlined.Category, contentDescription = "ধরন", modifier = Modifier.size(18.dp))
@@ -300,7 +410,7 @@ internal fun BoxScope.CadMultiSelectBar(
                 FilledTonalButton(
                     onClick = onDelete,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.Coral.copy(alpha = 0.16f), contentColor = CadColors.Coral),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.CoralSoft, contentColor = CadColors.Coral),
                     modifier = Modifier.testTag("batch_delete_button"),
                 ) {
                     Icon(Icons.Outlined.DeleteOutline, contentDescription = "বাদ দিন", modifier = Modifier.size(18.dp))
@@ -310,6 +420,9 @@ internal fun BoxScope.CadMultiSelectBar(
     }
 }
 
+/**
+ * প্যান্টাগ্রাফের BottomToolBar-এর আদলে গোলাকার পিল চিপ বার।
+ */
 @Composable
 internal fun CadCanvasBottomToolbar(
     uncertainCount: Int,
@@ -324,65 +437,117 @@ internal fun CadCanvasBottomToolbar(
     onToggleArea: () -> Unit,
     onToggleSides: () -> Unit,
     onOpenSettings: () -> Unit,
+    onExportClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().background(Color(0xFF0E1219)).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        color = CadColors.PureWhite,
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth().zIndex(4f),
     ) {
-        if (uncertainCount > 0) {
-            CadToolbarAction(
-                icon = Icons.Outlined.FactCheck,
-                label = "দেখে নিন (${BanglaDigits.toBn(uncertainCount.toString())})",
-                active = true, activeColor = CadColors.Gold, isHighlighted = true,
-                testTag = "toolbar_review_dags", onClick = onOpenReview,
-            )
+        Column(modifier = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)) {
+            HorizontalDivider(color = CadColors.Border, thickness = 0.8.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (uncertainCount > 0) {
+                    Surface(
+                        color = CadColors.Amber,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenReview)
+                            .testTag("toolbar_review_dags"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(Icons.Outlined.FactCheck, contentDescription = "দেখে নিন", tint = CadColors.PureWhite, modifier = Modifier.size(16.dp))
+                            Text(
+                                "দেখে নিন (${BanglaDigits.toBn(uncertainCount.toString())})",
+                                color = CadColors.PureWhite,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                CadToolPill(Icons.Outlined.Image, "মূল স্ক্যান", settings.showScan, enabled = hasScan, activeBg = CadColors.Emerald, testTag = "toolbar_toggle_scan", onClick = onToggleScan)
+                CadToolPill(Icons.Outlined.Compare, "আগে-পরে", settings.beforeAfter, enabled = hasScan, activeBg = CadColors.Navy, testTag = "toolbar_before_after", onClick = onToggleBeforeAfter)
+                CadToolPill(Icons.Outlined.ColorLens, "রঙিন", settings.colorizePlots, activeBg = CadColors.Navy, testTag = "toolbar_toggle_colorize", onClick = onToggleColorize)
+                CadToolPill(Icons.Outlined.Tag, "নম্বর", settings.showDags, activeBg = CadColors.Navy, testTag = "toolbar_toggle_dags", onClick = onToggleDags)
+                CadToolPill(Icons.Outlined.SquareFoot, "শতক", settings.showArea, activeBg = CadColors.Emerald, testTag = "toolbar_toggle_area", onClick = onToggleArea)
+                CadToolPill(Icons.Outlined.Straighten, "বাহুর মাপ", settings.showSides, activeBg = CadColors.Cyan, testTag = "toolbar_toggle_sides", onClick = onToggleSides)
+                CadToolPill(Icons.Outlined.Tune, "সেটিংস", showSettingsSheet, activeBg = CadColors.Navy, testTag = "toolbar_settings", onClick = onOpenSettings)
+                Surface(
+                    color = CadColors.Navy,
+                    shape = RoundedCornerShape(50),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onExportClick)
+                        .testTag("toolbar_export_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(Icons.Outlined.FileDownload, contentDescription = "এক্সপোর্ট", tint = CadColors.PureWhite, modifier = Modifier.size(16.dp))
+                        Text("এক্সপোর্ট", color = CadColors.PureWhite, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                    }
+                }
+            }
         }
-        CadToolbarAction(Icons.Outlined.Image, "মূল স্ক্যান", settings.showScan, enabled = hasScan, testTag = "toolbar_toggle_scan", onClick = onToggleScan)
-        CadToolbarAction(Icons.Outlined.Compare, "আগে-পরে", settings.beforeAfter, enabled = hasScan, testTag = "toolbar_before_after", onClick = onToggleBeforeAfter)
-        CadToolbarAction(Icons.Outlined.ColorLens, "রঙিন", settings.colorizePlots, testTag = "toolbar_toggle_colorize", onClick = onToggleColorize)
-        CadToolbarAction(Icons.Outlined.Tag, "নম্বর", settings.showDags, testTag = "toolbar_toggle_dags", onClick = onToggleDags)
-        CadToolbarAction(Icons.Outlined.SquareFoot, "শতক", settings.showArea, testTag = "toolbar_toggle_area", onClick = onToggleArea)
-        CadToolbarAction(Icons.Outlined.Straighten, "বাহুর মাপ", settings.showSides, testTag = "toolbar_toggle_sides", onClick = onToggleSides)
-        CadToolbarAction(Icons.Outlined.Tune, "সেটিংস", showSettingsSheet, testTag = "toolbar_settings", onClick = onOpenSettings)
     }
 }
 
 @Composable
-private fun CadToolbarAction(
+private fun CadToolPill(
     icon: ImageVector,
     label: String,
     active: Boolean,
     enabled: Boolean = true,
-    activeColor: Color = CadColors.Gold,
-    isHighlighted: Boolean = false,
+    activeBg: Color = CadColors.Navy,
     testTag: String,
     onClick: () -> Unit,
 ) {
-    val bg = when {
-        isHighlighted -> activeColor
-        active -> activeColor.copy(alpha = 0.16f)
-        else -> Color.Transparent
-    }
-    val tint = when {
-        !enabled -> CadColors.TextMuted.copy(alpha = 0.5f)
-        isHighlighted -> CadColors.OnGold
-        active -> activeColor
-        else -> CadColors.TextSecondary
-    }
+    val bg by animateColorAsState(if (active) activeBg else CadColors.PureWhite, animationSpec = tween(160), label = "${testTag}_bg")
+    val fg by animateColorAsState(
+        when {
+            !enabled -> CadColors.TextMuted.copy(alpha = 0.5f)
+            active -> CadColors.PureWhite
+            else -> CadColors.Navy
+        },
+        animationSpec = tween(160),
+        label = "${testTag}_fg",
+    )
     Surface(
-        modifier = Modifier.minimumInteractiveComponentSize().testTag(testTag).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
         color = bg,
-        border = if (active && !isHighlighted) BorderStroke(0.8.dp, activeColor.copy(alpha = 0.45f)) else null,
+        shape = RoundedCornerShape(50),
+        shadowElevation = if (active) 2.dp else 0.dp,
+        border = BorderStroke(if (active) 1.2.dp else 1.dp, if (active) activeBg else CadColors.Border),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(50))
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag(testTag),
     ) {
-        Column(
+        Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
-            Text(label, color = tint, fontSize = 11.sp, fontWeight = if (active || isHighlighted) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+            Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(16.dp))
+            Text(label, color = fg, style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium), maxLines = 1)
         }
     }
 }
@@ -401,33 +566,37 @@ internal fun CadBatchConfirmDialogs(
     if (showDelete) {
         AlertDialog(
             onDismissRequest = onDismissDelete,
-            containerColor = CadColors.Surface,
-            titleContentColor = CadColors.TextPrimary,
+            containerColor = CadColors.PureWhite,
+            titleContentColor = CadColors.Navy,
             textContentColor = CadColors.TextSecondary,
-            title = { Text("${countBn}টি প্লট বাদ দেবেন?") },
-            text = { Text("ভুল করে বাদ পড়লে উপরের আনডু বাটনে চাপলেই সাথে সাথে ফিরে আসবে।") },
+            title = { Text("${countBn}টি প্লট বাদ দেবেন?", fontWeight = FontWeight.Bold) },
+            text = { Text("ভুল করে বাদ পড়লে ডান-উপরের আনডু বাটনে চাপলেই সাথে সাথে ফিরে আসবে।") },
             confirmButton = {
                 Button(
                     onClick = onConfirmDelete,
-                    colors = ButtonDefaults.buttonColors(containerColor = CadColors.Coral, contentColor = CadColors.OnGold),
+                    colors = ButtonDefaults.buttonColors(containerColor = CadColors.Coral, contentColor = CadColors.PureWhite),
                     modifier = Modifier.testTag("confirm_batch_delete"),
                 ) { Text("বাদ দিন") }
             },
-            dismissButton = { TextButton(onClick = onDismissDelete) { Text("না") } },
+            dismissButton = { TextButton(onClick = onDismissDelete) { Text("না", color = CadColors.Navy) } },
         )
     }
     if (showStraighten) {
         AlertDialog(
             onDismissRequest = onDismissStraighten,
-            containerColor = CadColors.Surface,
-            titleContentColor = CadColors.TextPrimary,
+            containerColor = CadColors.PureWhite,
+            titleContentColor = CadColors.Navy,
             textContentColor = CadColors.TextSecondary,
-            title = { Text("${countBn}টি প্লট সোজা করবেন?") },
+            title = { Text("${countBn}টি প্লট সোজা করবেন?", fontWeight = FontWeight.Bold) },
             text = { Text("সোজা রেখার ওপর থাকা বাড়তি কোণাগুলো একসাথে বাদ যাবে। প্রয়োজনে আনডু করতে পারবেন।") },
             confirmButton = {
-                Button(onClick = onConfirmStraighten, modifier = Modifier.testTag("confirm_batch_straighten")) { Text("হ্যাঁ, সোজা করুন") }
+                Button(
+                    onClick = onConfirmStraighten,
+                    colors = ButtonDefaults.buttonColors(containerColor = CadColors.Navy, contentColor = CadColors.PureWhite),
+                    modifier = Modifier.testTag("confirm_batch_straighten"),
+                ) { Text("হ্যাঁ, সোজা করুন") }
             },
-            dismissButton = { TextButton(onClick = onDismissStraighten) { Text("না") } },
+            dismissButton = { TextButton(onClick = onDismissStraighten) { Text("না", color = CadColors.Navy) } },
         )
     }
 }
@@ -443,26 +612,31 @@ internal fun CanvasSettingsSheetContent(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("ক্যানভাস সেটিংস", style = MaterialTheme.typography.titleLarge, color = CadColors.TextPrimary)
+        Text("ক্যানভাস সেটিংস", style = MaterialTheme.typography.titleLarge, color = CadColors.Navy)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("পেছনের রঙ", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CadCanvasSettings.BG_SWATCHES.forEach { (name, color) ->
                     val selected = settings.backgroundColor == color
+                    val isDarkSwatch = name == "কালো"
                     Surface(
                         modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable {
-                            val nextLine = if (name == "কাগজ" && settings.lineColor == CadColors.Gold) Color(0xFF111827)
-                            else if (name != "কাগজ" && settings.lineColor == Color(0xFF111827)) CadColors.Gold else settings.lineColor
-                            val nextDag = if (name == "কাগজ") Color(0xFF1E293B) else Color(0xFFFFE58F)
-                            val nextArea = if (name == "কাগজ") Color(0xFF047857) else Color(0xFF94A3B8)
+                            val nextLine = if (isDarkSwatch) CadColors.CadGoldLine else CadColors.Navy
+                            val nextDag = if (isDarkSwatch) Color(0xFFFFE58F) else CadColors.TextPrimary
+                            val nextArea = if (isDarkSwatch) Color(0xFF94A3B8) else CadColors.Emerald
                             onChange(settings.copy(backgroundColor = color, lineColor = nextLine, dagColor = nextDag, areaColor = nextArea))
                         },
                         shape = RoundedCornerShape(12.dp),
                         color = color,
-                        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) CadColors.Gold else CadColors.Border),
+                        border = BorderStroke(if (selected) 2.2.dp else 1.dp, if (selected) CadColors.Navy else CadColors.Border),
                     ) {
                         Box(modifier = Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                            Text(name, color = if (name == "কাগজ") Color(0xFF111827) else CadColors.TextPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                            Text(
+                                name,
+                                color = if (isDarkSwatch) Color(0xFFFFFFFF) else CadColors.TextPrimary,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            )
                         }
                     }
                 }
@@ -472,7 +646,7 @@ internal fun CanvasSettingsSheetContent(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("পেছনের মূল নকশা কতটা স্পষ্ট", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-                    Text("${BanglaDigits.toBn((settings.scanOpacity * 100).roundToInt().toString())}%", color = CadColors.Gold, style = MaterialTheme.typography.labelLarge)
+                    Text("${BanglaDigits.toBn((settings.scanOpacity * 100).roundToInt().toString())}%", color = CadColors.Navy, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 }
                 Slider(value = settings.scanOpacity, onValueChange = { onChange(settings.copy(scanOpacity = it, showScan = it > 0.02f)) }, valueRange = 0f..1f)
             }
@@ -492,7 +666,7 @@ internal fun CanvasSettingsSheetContent(
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("রেখার পুরুত্ব", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-                Text(BanglaDigits.toBn(String.format(Locale.US, "%.1f", settings.strokeWidth)), color = CadColors.Gold, style = MaterialTheme.typography.labelLarge)
+                Text(BanglaDigits.toBn(String.format(Locale.US, "%.1f", settings.strokeWidth)), color = CadColors.Navy, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
             Slider(value = settings.strokeWidth, onValueChange = { onChange(settings.copy(strokeWidth = it)) }, valueRange = 0.8f..3.0f)
         }
@@ -504,7 +678,12 @@ internal fun CanvasSettingsSheetContent(
             Text("অমিলিত অতিরিক্ত রেখা দেখান", style = MaterialTheme.typography.bodyMedium, color = CadColors.TextPrimary)
             Switch(checked = settings.showRawLines, onCheckedChange = { onChange(settings.copy(showRawLines = it)) })
         }
-        Button(onClick = onDone, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
+        Button(
+            onClick = onDone,
+            colors = ButtonDefaults.buttonColors(containerColor = CadColors.Navy, contentColor = CadColors.PureWhite),
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(14.dp),
+        ) {
             Text("ঠিক আছে", fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(10.dp))
@@ -519,7 +698,7 @@ private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
             .size(34.dp)
             .clip(CircleShape)
             .background(color)
-            .border(width = if (selected) 3.dp else 1.dp, color = if (selected) CadColors.Gold else CadColors.Border, shape = CircleShape)
+            .border(width = if (selected) 3.dp else 1.dp, color = if (selected) CadColors.Navy else CadColors.Border, shape = CircleShape)
             .clickable(onClick = onClick),
     )
 }

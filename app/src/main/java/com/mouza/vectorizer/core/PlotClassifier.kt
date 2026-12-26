@@ -2,6 +2,7 @@ package com.mouza.vectorizer.core
 
 import android.content.Context
 import com.mouza.vectorizer.ml.PlotKindRecognizer
+import com.mouza.vectorizer.ml.PondHatchRecognizer
 import org.opencv.core.Mat
 import org.opencv.core.Rect
 import kotlin.math.PI
@@ -67,30 +68,38 @@ object PlotClassifier {
         val bankSidesMap = HashMap<Int, Int>(plots.size)
         val homesteadMap = HashMap<Int, Boolean>(plots.size)
 
-        for (i in plots.indices) {
-            val p = plots[i]
-            val b = boxes[i]
-            val smallNeighbors = ArrayList<Plot>()
-            if (b.area >= 900.0 && b.meanWidth >= 14.0) {
-                for (j in plots.indices) {
-                    if (i == j) continue
-                    val ob = boxes[j]
-                    if (ob.area > b.area * 0.28 || ob.area > 3500.0) continue
-                    if (ob.meanWidth > 22.0) continue
-                    if (bboxClose(b, ob, margin = 12f) && PlotOps.touches(p.pts, plots[j].pts)) {
-                        smallNeighbors.add(plots[j])
+        // ঐচ্ছিক ৬৪×৩২ হ্যাচ-স্ট্রিপ TFLite মডেল (assets-এ থাকলে প্রতিটি বাহুর পাড় অনেক বেশি নির্ভুলভাবে চেনে)
+        val hatchRecognizer = if (ctx != null && gray != null && !gray.empty()) {
+            PondHatchRecognizer(ctx).takeIf { it.hasModel }
+        } else null
+        try {
+            for (i in plots.indices) {
+                val p = plots[i]
+                val b = boxes[i]
+                val smallNeighbors = ArrayList<Plot>()
+                if (b.area >= 900.0 && b.meanWidth >= 14.0) {
+                    for (j in plots.indices) {
+                        if (i == j) continue
+                        val ob = boxes[j]
+                        if (ob.area > b.area * 0.28 || ob.area > 3500.0) continue
+                        if (ob.meanWidth > 22.0) continue
+                        if (bboxClose(b, ob, margin = 12f) && PlotOps.touches(p.pts, plots[j].pts)) {
+                            smallNeighbors.add(plots[j])
+                        }
                     }
                 }
+                adjSmallMap[p.id] = smallNeighbors.size
+                val (hatchScore, bankSides) = if (b.area >= 900.0 && b.meanWidth >= 14.0) {
+                    analyzePondSides(gray, p, smallNeighbors, hatchRecognizer)
+                } else 0.0 to 0
+                hatchMap[p.id] = hatchScore
+                bankSidesMap[p.id] = bankSides
+                homesteadMap[p.id] = if (textMask != null && b.area >= 700.0 && b.meanWidth >= 14.0) {
+                    detectHomesteadSymbol(textMask, p, b)
+                } else false
             }
-            adjSmallMap[p.id] = smallNeighbors.size
-            val (hatchScore, bankSides) = if (b.area >= 900.0 && b.meanWidth >= 14.0) {
-                analyzePondSides(gray, p, smallNeighbors)
-            } else 0.0 to 0
-            hatchMap[p.id] = hatchScore
-            bankSidesMap[p.id] = bankSides
-            homesteadMap[p.id] = if (textMask != null && b.area >= 700.0 && b.meanWidth >= 14.0) {
-                detectHomesteadSymbol(textMask, p, b)
-            } else false
+        } finally {
+            hatchRecognizer?.close()
         }
 
         // ২. ঐচ্ছিক TFLite মডেল দিয়ে পূর্বাভাস
@@ -234,6 +243,7 @@ object PlotClassifier {
         gray: Mat?,
         p: Plot,
         smallNeighbors: List<Plot>,
+        hatchRecognizer: PondHatchRecognizer? = null,
     ): Pair<Double, Int> {
         if (p.n < 3) return 0.0 to 0
         val (cx, cy) = PlotMeasure.centroid(p.pts)
@@ -295,20 +305,26 @@ object PlotClassifier {
             }
 
             if (hasGray && gray != null) {
-                val samples = (len / 4.0).toInt().coerceIn(6, 40)
-                var transitions = 0
-                var prevDark = false
-                for (s in 1..samples) {
-                    val t = s.toFloat() / (samples + 1)
-                    val px = (ax + (bx - ax) * t + nx * 10f).roundToInt()
-                    val py = (ay + (by - ay) * t + ny * 10f).roundToInt()
-                    if (px !in 0 until cols || py !in 0 until rows) continue
-                    gray.get(py, px, buf)
-                    val dark = (buf[0].toInt() and 0xFF) < 155
-                    if (s > 1 && dark != prevDark) transitions++
-                    prevDark = dark
+                val mlProb = hatchRecognizer?.scoreEdge(gray, ax, ay, bx, by, nx, ny)
+                val isEdgeHatched = if (mlProb != null) {
+                    mlProb >= hatchRecognizer.meta.confirmThreshold
+                } else {
+                    val samples = (len / 4.0).toInt().coerceIn(6, 40)
+                    var transitions = 0
+                    var prevDark = false
+                    for (s in 1..samples) {
+                        val t = s.toFloat() / (samples + 1)
+                        val px = (ax + (bx - ax) * t + nx * 10f).roundToInt()
+                        val py = (ay + (by - ay) * t + ny * 10f).roundToInt()
+                        if (px !in 0 until cols || py !in 0 until rows) continue
+                        gray.get(py, px, buf)
+                        val dark = (buf[0].toInt() and 0xFF) < 155
+                        if (s > 1 && dark != prevDark) transitions++
+                        prevDark = dark
+                    }
+                    transitions >= 4
                 }
-                if (transitions >= 4) {
+                if (isEdgeHatched) {
                     hatchedEdges++
                     sideHasBank[quad] = true
                 }

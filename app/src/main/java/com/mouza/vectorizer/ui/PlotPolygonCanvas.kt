@@ -1,6 +1,7 @@
 package com.mouza.vectorizer.ui
 
 import android.graphics.Paint
+import com.mouza.vectorizer.ui.theme.CadColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -254,23 +255,24 @@ internal fun PolygonCanvas(
                 .align(Alignment.BottomEnd)
                 .padding(8.dp),
             shape = RoundedCornerShape(16.dp),
-            color = Color(0xDD141923),
-            border = BorderStroke(0.8.dp, Color(0xFF2A3446)),
+            shadowElevation = 3.dp,
+            color = CadColors.PureWhite.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, CadColors.Border),
         ) {
             Column(
                 modifier = Modifier.padding(vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 IconButton(onClick = { xf.zoomAt(Offset(xf.size.width / 2, xf.size.height / 2), 1.6f) }) {
-                    Text("+", color = Color(0xFFFFC82C), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("+", color = CadColors.Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
-                HorizontalDivider(color = Color(0xFF2A3446), modifier = Modifier.width(28.dp))
+                HorizontalDivider(color = CadColors.Border, modifier = Modifier.width(28.dp))
                 IconButton(onClick = { xf.zoomAt(Offset(xf.size.width / 2, xf.size.height / 2), 1 / 1.6f) }) {
-                    Text("−", color = Color(0xFFF1F5F9), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("−", color = CadColors.TextPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
-                HorizontalDivider(color = Color(0xFF2A3446), modifier = Modifier.width(28.dp))
+                HorizontalDivider(color = CadColors.Border, modifier = Modifier.width(28.dp))
                 IconButton(onClick = { xf.reset() }) {
-                    Text("□", color = Color(0xFF94A3B8), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("□", color = CadColors.TextSecondary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
             }
         }

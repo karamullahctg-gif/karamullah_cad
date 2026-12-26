@@ -201,7 +201,7 @@ fun ProcessingScreen(
                             .clip(RoundedCornerShape(4.dp))
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(CadColors.GoldDark, CadColors.Gold, Color(0xFFFFE58F)),
+                                    listOf(CadColors.Navy, CadColors.Cyan, CadColors.Emerald),
                                 ),
                             ),
                     )

@@ -1,5 +1,10 @@
 package com.mouza.vectorizer.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -12,9 +17,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CenterFocusStrong
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,9 +27,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.mouza.vectorizer.MainViewModel
@@ -35,21 +35,18 @@ import com.mouza.vectorizer.core.CornerEditor
 import com.mouza.vectorizer.core.DagStatus
 import com.mouza.vectorizer.core.MapResult
 import com.mouza.vectorizer.core.Plot
-import com.mouza.vectorizer.core.PlotTopology
 import com.mouza.vectorizer.ocr.BanglaDigits
 import com.mouza.vectorizer.ui.theme.CadColors
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.hypot
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CadMapCanvas(
     vm: MainViewModel,
     result: MapResult,
+    isFullScreen: Boolean = false,
     onOpenReview: () -> Unit,
+    onExportClick: () -> Unit = {},
 ) {
     val plots by vm.plots.collectAsState()
     val mapLines by vm.lines.collectAsState()
@@ -62,6 +59,8 @@ fun CadMapCanvas(
     val canRedo by vm.canRedoPlots.collectAsState()
 
     var settings by remember { mutableStateOf(CadCanvasSettings()) }
+    val splitState = remember { mutableFloatStateOf(0.5f) }
+    val drawScratch = remember { CadDrawScratch() }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showReviewDialog by remember { mutableStateOf(false) }
     var sheetPlotId by remember { mutableStateOf<Int?>(null) }
@@ -76,12 +75,13 @@ fun CadMapCanvas(
 
     // সম্পূর্ণ নকশা কোণা এডিটের অবস্থা
     var livePlots by remember { mutableStateOf<List<Plot>?>(null) }
-    var selectedCorner by remember { mutableStateOf<Pair<Int, Int>?>(null) } // (plotId, vertexIdx)
+    var selectedCorner by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var dragCluster by remember { mutableStateOf<List<Pair<Int, Int>>>(emptyList()) }
     var dragFinger by remember { mutableStateOf(Offset.Zero) }
     var dragWorld by remember { mutableStateOf<Offset?>(null) }
     var editSnapOn by remember { mutableStateOf(true) }
     var drawStartPt by remember { mutableStateOf<Offset?>(null) }
+    var curveCtrlPt by remember { mutableStateOf<Offset?>(null) }
     var drawChainCount by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(plots) {
@@ -126,7 +126,7 @@ fun CadMapCanvas(
     var hrTile by remember(result.width, result.height, scanBmp) { mutableStateOf<Pair<ImageBitmap, IntArray>?>(null) }
     var loupeTile by remember(result.width, result.height, scanBmp) { mutableStateOf<Pair<ImageBitmap, IntArray>?>(null) }
 
-    // জুম >= ১.৮× হলে শুধু স্ক্রিনে দৃশ্যমান অংশের হাই-রেজ ক্রপ লোড (হ্যাং-মুক্ত, মাত্র ~৫–১৫ MB RAM)
+    // জুম >= ১.৮× হলে শুধু দৃশ্যমান অংশের হাই-রেজ ক্রপ লোড
     LaunchedEffect(zoom, pan, viewSize, settings.beforeAfter, settings.showScan, result.width, result.height, scanBmp) {
         val wantHr = (settings.beforeAfter || settings.showScan) && zoom >= 1.8f && viewSize.width > 0 && viewSize.height > 0
         if (!wantHr) {
@@ -148,7 +148,7 @@ fun CadMapCanvas(
         if (loaded != null) hrTile = loaded
     }
 
-    // কোণা টানার সময় ম্যাগনিফাইং গ্লাসের জন্য ছোট হাই-রেজ ক্রপ (< ১ MB RAM)
+    // কোণা টানার সময় ম্যাগনিফাইং গ্লাসের জন্য ছোট হাই-রেজ ক্রপ
     LaunchedEffect(dragWorld, effectiveScale, mode) {
         val dPt = dragWorld
         if (mode != CadMapMode.EDIT_CORNERS || dPt == null || viewSize.width == 0) {
@@ -175,35 +175,38 @@ fun CadMapCanvas(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(CadColors.Bg)) {
-        CadModeStrip(
-            mode = mode,
-            canUndo = canUndo,
-            canRedo = canRedo,
-            onSelectMode = { m ->
-                mode = m
-                mergeFirstId = null
-                livePlots = null
-                dragCluster = emptyList()
-                dragWorld = null
-                if (m != CadMapMode.MULTI) selectedPlotIds = emptySet()
-                if (m != CadMapMode.EDIT_CORNERS) selectedCorner = null
-                if (m != CadMapMode.DRAW_EDGE && m != CadMapMode.FREE_LINE) {
-                    drawStartPt = null
-                    drawChainCount = 0
-                }
-                vm.clearToast()
-            },
-            onWeldBorders = {
-                livePlots = null
-                dragCluster = emptyList()
-                dragWorld = null
-                selectedCorner = null
-                drawStartPt = null
-                vm.weldSharedBorders()
-            },
-            onUndo = { vm.undoPlots(); mergeFirstId = null; drawStartPt = null },
-            onRedo = { vm.redoPlots(); mergeFirstId = null; drawStartPt = null },
-        )
+        // ফুল-স্ক্রিন মোডে এডিট মোড স্ট্রিপ লুকিয়ে পুরো জায়গা ক্যানভাসকে দেওয়া
+        AnimatedVisibility(
+            visible = !isFullScreen,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            CadModeStrip(
+                mode = mode,
+                onSelectMode = { m ->
+                    mode = m
+                    mergeFirstId = null
+                    livePlots = null
+                    dragCluster = emptyList()
+                    dragWorld = null
+                    if (m != CadMapMode.MULTI) selectedPlotIds = emptySet()
+                    if (m != CadMapMode.EDIT_CORNERS) selectedCorner = null
+                    if (m != CadMapMode.DRAW_EDGE && m != CadMapMode.FREE_LINE && m != CadMapMode.CURVE_LINE) {
+                        drawStartPt = null
+                        curveCtrlPt = null
+                        drawChainCount = 0
+                    } else if (m != CadMapMode.CURVE_LINE) {
+                        curveCtrlPt = null
+                    }
+                    vm.clearToast()
+                },
+                onWeldBorders = {
+                    livePlots = null; dragCluster = emptyList(); dragWorld = null
+                    selectedCorner = null; drawStartPt = null; curveCtrlPt = null
+                    vm.weldSharedBorders()
+                },
+            )
+        }
 
         val vertexHitPx = with(density) { 22.dp.toPx() }
         val snapScreenPx = with(density) { 18.dp.toPx() }
@@ -374,20 +377,20 @@ fun CadMapCanvas(
                                     zoom = newZoom
                                 }
                             }
-                            .pointerInput(mode, mergeFirstId, selectedPlotIds, drawStartPt, viewSize, plots, zoom) {
+                            .pointerInput(mode, mergeFirstId, selectedPlotIds, drawStartPt, curveCtrlPt, viewSize, plots, zoom) {
                                 detectTapGestures(
                                     onDoubleTap = {
                                         when (mode) {
-                                            CadMapMode.DRAW_EDGE, CadMapMode.FREE_LINE -> {
-                                                if (drawStartPt != null) {
-                                                    val unitLabel = if (mode == CadMapMode.FREE_LINE) "রেখা" else "বাহু"
+                                            CadMapMode.DRAW_EDGE, CadMapMode.FREE_LINE, CadMapMode.CURVE_LINE -> {
+                                                if (drawStartPt != null || curveCtrlPt != null) {
+                                                    val unitLabel = when (mode) {
+                                                        CadMapMode.FREE_LINE -> "রেখা"
+                                                        CadMapMode.CURVE_LINE -> "বক্র রেখা"
+                                                        else -> "বাহু"
+                                                    }
                                                     val count = drawChainCount
-                                                    drawStartPt = null
-                                                    drawChainCount = 0
-                                                    vm.showToast(
-                                                        if (count > 0) "${BanglaDigits.toBn(count.toString())}টি $unitLabel আঁকা শেষ"
-                                                        else "বিন্দু বাতিল করা হয়েছে"
-                                                    )
+                                                    drawStartPt = null; curveCtrlPt = null; drawChainCount = 0
+                                                    vm.showToast(if (count > 0) "${BanglaDigits.toBn(count.toString())}টি $unitLabel আঁকা শেষ" else "বিন্দু বাতিল করা হয়েছে")
                                                 }
                                             }
                                             CadMapMode.DELETE_EDGE, CadMapMode.DELETE_LINE -> Unit
@@ -474,6 +477,27 @@ fun CadMapCanvas(
                                                     }
                                                 }
                                             }
+                                            CadMapMode.CURVE_LINE -> {
+                                                val snapWorldR = (snapScreenPx / effectiveScale).coerceAtLeast(3f)
+                                                val snapped = vm.snapIndex()?.snap(wPt.x, wPt.y, snapWorldR, excludePlot = -1)
+                                                val pt = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) Offset(snapped.x, snapped.y) else wPt
+                                                val snapNote = if (snapped != null && snapped.kind != CornerEditor.SnapKind.NONE) " (${snapped.kind.bn})" else ""
+                                                when {
+                                                    drawStartPt == null -> {
+                                                        drawStartPt = pt; curveCtrlPt = null
+                                                        vm.showToast("১ম বিন্দু বসেছে$snapNote; মাঝের বাঁকে ট্যাপ করুন")
+                                                    }
+                                                    curveCtrlPt == null -> {
+                                                        curveCtrlPt = pt
+                                                        vm.showToast("বাঁক বসেছে$snapNote; শেষ বিন্দুতে ট্যাপ করুন")
+                                                    }
+                                                    else -> {
+                                                        val xy = CadCurveHelper.sampleQuadraticBezier(drawStartPt!!, curveCtrlPt!!, pt, 24)
+                                                        if (vm.addFreeCurve(xy)) drawChainCount += 1
+                                                        drawStartPt = null; curveCtrlPt = null
+                                                    }
+                                                }
+                                            }
                                             CadMapMode.DELETE_LINE -> {
                                                 val hitWorldR = (vertexHitPx / effectiveScale).coerceAtLeast(4f)
                                                 vm.deleteLineAt(wPt.x, wPt.y, hitWorldR)
@@ -486,14 +510,16 @@ fun CadMapCanvas(
                     },
                 ),
         ) {
-            // মূল ক্যানভাস আঁকা
+            // মূল ক্যানভাস আঁকা (drawScratch পুনঃব্যবহার ও splitState সরাসরি draw phase-এ পড়া হয়)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (viewSize.width == 0 || viewSize.height == 0) return@Canvas
                 drawCadMapScene(
                     vp = vp,
                     settings = settings,
+                    splitFraction = splitState.floatValue,
                     mode = mode,
                     strokePx = strokePx,
+                    scratch = drawScratch,
                     scanImage = scanImage,
                     hrTile = hrTile,
                     loupeTile = loupeTile,
@@ -508,90 +534,42 @@ fun CadMapCanvas(
                     dragWorld = dragWorld,
                     dragFinger = dragFinger,
                     drawStartPt = drawStartPt,
+                    curveCtrlPt = curveCtrlPt,
                 )
             }
 
-            if ((mode == CadMapMode.DRAW_EDGE || mode == CadMapMode.FREE_LINE) && drawStartPt != null && !settings.beforeAfter) {
+            if ((mode == CadMapMode.DRAW_EDGE || mode == CadMapMode.FREE_LINE || mode == CadMapMode.CURVE_LINE) && drawStartPt != null && !settings.beforeAfter) {
                 CadDrawChainChip(
                     mode = mode,
                     drawChainCount = drawChainCount,
-                    onStop = { drawStartPt = null; drawChainCount = 0; vm.clearToast() },
+                    curveHasCtrl = curveCtrlPt != null,
+                    onStop = { drawStartPt = null; curveCtrlPt = null; drawChainCount = 0; vm.clearToast() },
                 )
             }
 
             if (settings.beforeAfter && viewSize.width > 0) {
                 CadBeforeAfterOverlay(
                     viewSize = viewSize,
-                    splitFraction = settings.splitFraction,
-                    onSplitChange = { settings = settings.copy(splitFraction = it) },
+                    splitState = splitState,
                 )
             }
 
-            // উপরের বাম পাশে টোস্ট / মোড হিন্ট পিল
-            val hintMsg = toast ?: mode.hint
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = CadColors.Surface.copy(alpha = 0.9f),
-                border = BorderStroke(0.8.dp, if (toast != null) CadColors.Gold else CadColors.Border),
-            ) {
-                Text(
-                    hintMsg,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    color = if (toast != null) CadColors.Gold else CadColors.TextPrimary,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            CadTopHintPill(
+                hintMsg = toast ?: mode.hint,
+                isToast = toast != null,
+            )
 
-            // উপরের ডান পাশে ক্যানভাস সেটিংস ও রিসেট জুম ফ্লোটিং বাটন
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = CadColors.Surface.copy(alpha = 0.92f),
-                    border = BorderStroke(0.8.dp, CadColors.Border),
-                ) {
-                    IconButton(
-                        onClick = { showSettingsSheet = true },
-                        modifier = Modifier.testTag("canvas_settings_button"),
-                    ) {
-                        Icon(
-                            Icons.Outlined.Palette,
-                            contentDescription = "ক্যানভাস সেটিংস",
-                            tint = CadColors.Gold,
-                        )
-                    }
-                }
-                if (zoom > 1.05f || pan != Offset.Zero) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = CadColors.Surface.copy(alpha = 0.92f),
-                        border = BorderStroke(0.8.dp, CadColors.Border),
-                    ) {
-                        IconButton(
-                            onClick = {
-                                zoom = 1f
-                                pan = Offset.Zero
-                            },
-                            modifier = Modifier.testTag("canvas_reset_zoom"),
-                        ) {
-                            Icon(
-                                Icons.Outlined.CenterFocusStrong,
-                                contentDescription = "পুরো নকশা দেখুন",
-                                tint = CadColors.TextPrimary,
-                            )
-                        }
-                    }
-                }
-            }
+            CadFloatingButtonStack(
+                canUndo = canUndo,
+                canRedo = canRedo,
+                showFitButton = zoom > 1.05f || pan != Offset.Zero,
+                onUndo = { vm.undoPlots(); mergeFirstId = null; drawStartPt = null; curveCtrlPt = null },
+                onRedo = { vm.redoPlots(); mergeFirstId = null; drawStartPt = null; curveCtrlPt = null },
+                onZoomIn = { zoom = (zoom * 1.38f).coerceIn(0.8f, 80f) },
+                onZoomOut = { zoom = (zoom * 0.72f).coerceIn(0.8f, 80f) },
+                onFit = { zoom = 1f; pan = Offset.Zero },
+                onOpenSettings = { showSettingsSheet = true },
+            )
 
             // একাধিক প্লট বাছাই করলে ভাসমান অ্যাকশন বার
             if (mode == CadMapMode.MULTI && selectedPlotIds.isNotEmpty() && !settings.beforeAfter) {
@@ -661,59 +639,82 @@ fun CadMapCanvas(
             }
         }
 
-        // স্ট্যাটাস স্ট্রিপ: মোট প্লট ও মোট শতক
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = CadColors.Surface,
-            border = BorderStroke(0.5.dp, CadColors.Border),
+        // নিচের টুলবার ও ক্রসফেড স্লাইডার (ফুল-স্ক্রিন মোডে মসৃণভাবে লুকিয়ে যায়)
+        AnimatedVisibility(
+            visible = !isFullScreen,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    "${BanglaDigits.toBn(plots.size.toString())}টি প্লট · মোট ${BanglaDigits.toBn(String.format(Locale.US, "%,.2f", totalDecimal))} শতক",
-                    color = CadColors.TextPrimary,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (settings.beforeAfter) {
-                    Text(
-                        "আগে-পরে চালু",
-                        color = CadColors.Gold,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                } else {
-                    Text(
-                        "জুম ${BanglaDigits.toBn(String.format(Locale.US, "%.1f", zoom))}×",
-                        color = CadColors.TextMuted,
-                        style = MaterialTheme.typography.labelSmall,
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (scanImage != null && settings.showScan && !settings.beforeAfter) {
+                    MouzaCrossfadeBar(
+                        opacity = settings.scanOpacity,
+                        onOpacityChange = { op -> settings = settings.copy(scanOpacity = op, showScan = op > 0.01f) },
                     )
                 }
+
+                // স্ট্যাটাস স্ট্রিপ: মোট প্লট ও মোট শতক
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = CadColors.SoftCanvasTint,
+                    border = BorderStroke(0.5.dp, CadColors.Border),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "${BanglaDigits.toBn(plots.size.toString())}টি প্লট · মোট ${BanglaDigits.toBn(String.format(Locale.US, "%,.2f", totalDecimal))} শতক",
+                            color = CadColors.Navy,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (settings.beforeAfter) {
+                            Text(
+                                "আগে-পরে চালু",
+                                color = CadColors.Emerald,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            )
+                        } else {
+                            Text(
+                                "জুম ${BanglaDigits.toBn(String.format(Locale.US, "%.1f", zoom))}×",
+                                color = CadColors.TextMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+
+                CadCanvasBottomToolbar(
+                    uncertainCount = uncertainCount,
+                    hasScan = scanImage != null,
+                    settings = settings,
+                    showSettingsSheet = showSettingsSheet,
+                    onOpenReview = { showReviewDialog = true },
+                    onToggleScan = {
+                        val next = !settings.showScan
+                        settings = settings.copy(
+                            showScan = next,
+                            scanOpacity = if (next && settings.scanOpacity < 0.05f) 0.45f else settings.scanOpacity,
+                        )
+                    },
+                    onToggleBeforeAfter = { settings = settings.copy(beforeAfter = !settings.beforeAfter) },
+                    onToggleColorize = { settings = settings.copy(colorizePlots = !settings.colorizePlots) },
+                    onToggleDags = { settings = settings.copy(showDags = !settings.showDags) },
+                    onToggleArea = { settings = settings.copy(showArea = !settings.showArea) },
+                    onToggleSides = {
+                        val next = !settings.showSides
+                        settings = settings.copy(showSides = next)
+                        if (next && zoom < 2.2f) zoom = 2.6f
+                    },
+                    onOpenSettings = { showSettingsSheet = true },
+                    onExportClick = onExportClick,
+                )
             }
         }
-
-        CadCanvasBottomToolbar(
-            uncertainCount = uncertainCount,
-            hasScan = scanImage != null,
-            settings = settings,
-            showSettingsSheet = showSettingsSheet,
-            onOpenReview = { showReviewDialog = true },
-            onToggleScan = { settings = settings.copy(showScan = !settings.showScan) },
-            onToggleBeforeAfter = { settings = settings.copy(beforeAfter = !settings.beforeAfter) },
-            onToggleColorize = { settings = settings.copy(colorizePlots = !settings.colorizePlots) },
-            onToggleDags = { settings = settings.copy(showDags = !settings.showDags) },
-            onToggleArea = { settings = settings.copy(showArea = !settings.showArea) },
-            onToggleSides = {
-                val next = !settings.showSides
-                settings = settings.copy(showSides = next)
-                if (next && zoom < 2.2f) zoom = 2.6f
-            },
-            onOpenSettings = { showSettingsSheet = true },
-        )
     }
 
     if (showSettingsSheet) {

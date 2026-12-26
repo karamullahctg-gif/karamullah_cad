@@ -12,11 +12,12 @@ import androidx.compose.ui.unit.dp
 import com.mouza.vectorizer.MainViewModel
 import com.mouza.vectorizer.core.PlotKind
 import com.mouza.vectorizer.ocr.BanglaDigits
+import com.mouza.vectorizer.training.PlotHatchStore
 
 /**
- * "মডেল ও ডেটা" স্ক্রিনের নতুন অংশ:
- * পুকুর, পুকুর পাড়, বাড়ি/ভিটা, রাস্তা/খাল ও সাধারণ জমি আলাদা করার
- * অফলাইন OpenCV + TFLite শ্রেণিবিন্যাস ও ট্রেনিং ডেটা (64×64 প্যাচ ZIP) ব্যবস্থাপনা।
+ * "মডেল ও ডেটা" স্ক্রিনের অংশ:
+ * ১. পুকুর, পুকুর পাড়, বাড়ি/ভিটা, রাস্তা/খাল ও সাধারণ জমি আলাদা করার 64×64 প্লট প্যাচ।
+ * ২. পুকুর পাড়ের একই মাপের সূক্ষ্ম হ্যাচ (Hatch) চেনার ঘোরানো 64×32 বাহু-স্ট্রিপ ট্রেনিং ডেটা।
  */
 @Composable
 internal fun PlotTrainingCard(
@@ -26,12 +27,15 @@ internal fun PlotTrainingCard(
 ) {
     val plots by vm.plots.collectAsState()
     val plotCounts by vm.plotStoreCounts.collectAsState()
+    val hatchCounts by vm.hatchStoreCounts.collectAsState()
     val total = remember(plotCounts) { plotCounts.values.sum() }
+    val hatchTotal = remember(hatchCounts) { hatchCounts.values.sum() }
     val mapBreakdown = remember(plots) {
         PlotKind.entries.associateWith { k -> plots.count { it.kind == k } }
     }
     var includeAuto by remember { mutableStateOf(true) }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmHatchClear by remember { mutableStateOf(false) }
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -41,12 +45,21 @@ internal fun PlotTrainingCard(
             )
             Text(
                 if (vm.hasPlotKindModel) {
-                    "ইঞ্জিন: plot_kind_cnn.tflite + OpenCV চালু"
+                    "প্লট ইঞ্জিন: plot_kind_cnn.tflite + OpenCV চালু"
                 } else {
-                    "ইঞ্জিন: OpenCV চালু (plot_kind_cnn.tflite এখনো যোগ হয়নি—Colab-এ ট্রেন করে assets-এ দিলে স্বয়ংক্রিয়ভাবে চালু হবে)"
+                    "প্লট ইঞ্জিন: OpenCV চালু (plot_kind_cnn.tflite এখনো যোগ হয়নি)"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
+            )
+            Text(
+                if (vm.hasPondHatchModel) {
+                    "হ্যাচ ইঞ্জিন: pond_hatch_cnn.tflite (64×32) চালু"
+                } else {
+                    "হ্যাচ ইঞ্জিন: OpenCV চালু (pond_hatch_cnn.tflite যোগ করলে আরও নিখুঁত হবে)"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
             )
 
             if (plots.isNotEmpty()) {
@@ -68,7 +81,7 @@ internal fun PlotTrainingCard(
 
             HorizontalDivider()
 
-            Text("জমা প্লট ট্রেনিং প্যাচ (64×64): মোট ${bnCount(total)}টি", fontWeight = FontWeight.Bold)
+            Text("জমা প্লট প্যাচ (64×64): মোট ${bnCount(total)}টি", fontWeight = FontWeight.Bold)
             Text(
                 PlotKind.entries.joinToString("  ") { k ->
                     "${k.shortBn}: ${bnCount(plotCounts[k.id] ?: 0)}"
@@ -79,7 +92,7 @@ internal fun PlotTrainingCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = includeAuto, onCheckedChange = { includeAuto = it })
                 Text(
-                    "স্বয়ংক্রিয় শনাক্ত করা প্লটও নিন (যাচাইকৃত লেবেল সাথে থাকবে)",
+                    "স্বয়ংক্রিয় শনাক্ত করা প্লট ও বাহুও নিন (যাচাইকৃত লেবেল সাথে থাকবে)",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -108,8 +121,50 @@ internal fun PlotTrainingCard(
                 }
             }
 
+            HorizontalDivider()
+
+            // নতুন বিভাগ: পুকুর পাড়ের হ্যাচ (64×32 ঘোরানো বাহু-স্ট্রিপ) ট্রেনিং
             Text(
-                "প্লটের তথ্য শিটে গিয়ে ধরন (পুকুর/বাড়ি/পাড়/রাস্তা) বদলালে সেটি সরাসরি ট্রেনিং ডেটায় যোগ হয়। ZIP টি Google Colab বা PC-তে নিয়ে training/train_plot_kind.py চালান, তারপর plot_kind_cnn.tflite ও plot_kind_meta.json ফাইল app/src/main/assets/ ফোল্ডারে রেখে অ্যাপ বিল্ড করুন।",
+                "পুকুর পাড়ের হ্যাচ প্যাচ (64×32): মোট ${bnCount(hatchTotal)}টি",
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                "হ্যাচ আছে: ${bnCount(hatchCounts[PlotHatchStore.LABEL_HATCH] ?: 0)}   সাধারণ আইল: ${bnCount(hatchCounts[PlotHatchStore.LABEL_NO_HATCH] ?: 0)}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                "বড় পুকুরকে ছোট না করে প্রতিটি পাড় ঘুরিয়ে কেটে নেওয়া হয়—তাই একই মাপের সূক্ষ্ম হ্যাচ দাগ একদম স্পষ্টভাবে শেখা যায়।",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Button(
+                onClick = { vm.saveHatchTrainingFromMap(includeAuto) },
+                enabled = enabled && plots.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().testTag("save_hatch_training_button"),
+            ) {
+                Text("পুকুর পাড়ের হ্যাচ স্ট্রিপ সংরক্ষণ করুন")
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { vm.shareHatchTrainingData(launch) },
+                    enabled = enabled && hatchTotal > 0,
+                    modifier = Modifier.weight(1f).testTag("share_hatch_training_zip"),
+                ) {
+                    Text("হ্যাচ ZIP শেয়ার")
+                }
+                OutlinedButton(
+                    onClick = { confirmHatchClear = true },
+                    enabled = enabled && hatchTotal > 0,
+                    modifier = Modifier.testTag("clear_hatch_training_button"),
+                ) {
+                    Text("স্বয়ংক্রিয় মুছুন")
+                }
+            }
+
+            Text(
+                "ZIP টি Colab/PC-তে নিয়ে training/train_plot_kind.py এবং training/train_pond_hatch.py চালিয়ে .tflite ও _meta.json ফাইল app/src/main/assets/ ফোল্ডারে রাখুন।",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -127,6 +182,21 @@ internal fun PlotTrainingCard(
                 TextButton(onClick = { confirmClear = false }) { Text("না") }
             },
             text = { Text("শুধু স্বয়ংক্রিয় (auto_) প্লট প্যাচ মুছবে। আপনার যাচাইকৃত (user_) লেবেল থাকবে।") },
+        )
+    }
+
+    if (confirmHatchClear) {
+        AlertDialog(
+            onDismissRequest = { confirmHatchClear = false },
+            confirmButton = {
+                TextButton(onClick = { vm.clearHatchTraining("auto"); confirmHatchClear = false }) {
+                    Text("মুছুন")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmHatchClear = false }) { Text("না") }
+            },
+            text = { Text("শুধু স্বয়ংক্রিয় (auto_) হ্যাচ স্ট্রিপ মুছবে। আপনার যাচাইকৃত (user_) হ্যাচ লেবেল থাকবে।") },
         )
     }
 }
