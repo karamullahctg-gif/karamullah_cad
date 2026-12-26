@@ -4,6 +4,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import com.mouza.vectorizer.core.CornerEditor
 import com.mouza.vectorizer.core.Plot
+import com.mouza.vectorizer.core.PlotTopology
+import com.mouza.vectorizer.ocr.BanglaDigits
 import kotlin.math.hypot
 
 internal object CadMapGestureHelper {
@@ -66,5 +68,75 @@ internal object CadMapGestureHelper {
             }
             pl.copy(pts = np, edited = true)
         }
+    }
+
+    fun insertCorner(plots: List<Plot>, selPlot: Plot, edge: Int): Pair<List<Plot>, Pair<Int, Int>> {
+        val j = (edge + 1) % selPlot.n
+        val mx = (selPlot.pts[2 * edge] + selPlot.pts[2 * j]) * 0.5f
+        val my = (selPlot.pts[2 * edge + 1] + selPlot.pts[2 * j + 1]) * 0.5f
+        val updated = plots.map { pl ->
+            if (pl.id == selPlot.id) {
+                pl.copy(
+                    pts = CornerEditor.insertOnEdge(pl.pts, edge, mx, my),
+                    sideOverrideFt = CornerEditor.remapSidesInsert(pl.sideOverrideFt, edge),
+                    diagOverrideFt = emptyMap(),
+                    edited = true,
+                )
+            } else pl
+        }
+        return updated to (selPlot.id to (edge + 1))
+    }
+
+    data class CornerDeleteResult(val plots: List<Plot>, val nextSelection: Pair<Int, Int>?, val message: String)
+
+    fun deleteCorner(plots: List<Plot>, selPlot: Plot, v: Int, selCluster: List<Pair<Int, Int>>): CornerDeleteResult {
+        val ox = selPlot.pts[2 * v]
+        val oy = selPlot.pts[2 * v + 1]
+        val clusterMap = selCluster.groupBy({ it.first }, { it.second })
+        val rawUpdated = plots.map { pl ->
+            val vids = clusterMap[pl.id]
+            if (vids == null || pl.n <= 3) pl
+            else {
+                var cur = pl
+                for (vi in vids.sortedDescending()) {
+                    if (cur.n <= 3 || vi !in 0 until cur.n) continue
+                    cur = cur.copy(
+                        pts = CornerEditor.deleteVertex(cur.pts, vi),
+                        sideOverrideFt = CornerEditor.remapSidesDelete(cur.sideOverrideFt, vi, cur.n),
+                        diagOverrideFt = emptyMap(),
+                        edited = true,
+                    )
+                }
+                cur
+            }
+        }
+        val weldedRes = PlotTopology.weld(rawUpdated, vertexTol = 4.5f, edgeTol = 4.5f, markEdited = false)
+        val updatedPlot = weldedRes.plots.firstOrNull { it.id == selPlot.id }
+        val nextSel = if (updatedPlot != null && updatedPlot.n > 0) {
+            var bestI = 0
+            var bestD = Float.MAX_VALUE
+            for (k in 0 until updatedPlot.n) {
+                val d = hypot(updatedPlot.pts[2 * k] - ox, updatedPlot.pts[2 * k + 1] - oy)
+                if (d < bestD) { bestD = d; bestI = k }
+            }
+            updatedPlot.id to bestI
+        } else null
+        val juncNote = if (weldedRes.insertedJunctions > 0) " (${BanglaDigits.toBn(weldedRes.insertedJunctions.toString())} T-জংশন)" else ""
+        return CornerDeleteResult(weldedRes.plots, nextSel, "কোণা বাদ ও অটো-অ্যাডজাস্ট হয়েছে$juncNote")
+    }
+
+    fun nudgeCorner(
+        plots: List<Plot>,
+        selCluster: List<Pair<Int, Int>>,
+        selPlot: Plot,
+        vi: Int,
+        dx: Float,
+        dy: Float,
+        mapW: Float,
+        mapH: Float,
+    ): List<Plot> {
+        val nx = (selPlot.pts[2 * vi] + dx).coerceIn(0f, mapW)
+        val ny = (selPlot.pts[2 * vi + 1] + dy).coerceIn(0f, mapH)
+        return PlotTopology.weld(moveCluster(plots, selCluster, nx, ny), vertexTol = 4.0f, edgeTol = 4.0f).plots
     }
 }

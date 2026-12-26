@@ -412,4 +412,48 @@ internal object MainViewModelPlotOpsHelper {
             }
         }
     }
+
+    data class DagSyncResult(val dags: List<DagNumber>, val updatedPlots: List<Plot>?)
+
+    fun computeUpdateDag(dags: List<DagNumber>, plots: List<Plot>, id: Int, input: String): DagSyncResult {
+        val v = BanglaDigits.toEn(input)
+        val updatedDags = dags.map {
+            if (it.id == id) it.copy(value = v, status = com.mouza.vectorizer.core.DagStatus.EDITED, confidence = 1f, issues = emptySet()) else it
+        }
+        val editedDag = updatedDags.firstOrNull { it.id == id }
+        val updatedPlots = if (editedDag != null) {
+            val container = plots.filter { PlotMeasure.contains(it.pts, editedDag.box.cx, editedDag.box.cy) }
+                .minByOrNull { PlotMeasure.shoelacePx(it.pts) }
+            if (container != null) {
+                val combined = updatedDags
+                    .filter { it.value.isNotEmpty() && PlotMeasure.contains(container.pts, it.box.cx, it.box.cy) }
+                    .map { it.value }.distinct().joinToString("/")
+                if (combined != container.dag) plots.map { if (it.id == container.id) it.copy(dag = combined, edited = true) else it } else null
+            } else null
+        } else null
+        return DagSyncResult(updatedDags, updatedPlots)
+    }
+
+    fun computeUpdatePlotDag(dags: List<DagNumber>, plots: List<Plot>, plotId: Int, input: String): DagSyncResult {
+        val parts = input.split("/").map { BanglaDigits.toEn(it) }.filter { it.isNotEmpty() }
+        val clean = parts.joinToString("/")
+        val targetPlot = plots.firstOrNull { it.id == plotId }
+        var updatedDags = dags
+        if (targetPlot != null && parts.isNotEmpty()) {
+            val insideIds = dags.filter { PlotMeasure.contains(targetPlot.pts, it.box.cx, it.box.cy) }.map { it.id }
+            if (insideIds.size == 1 && parts.size == 1) {
+                val id = insideIds[0]
+                updatedDags = dags.map { d ->
+                    if (d.id == id) d.copy(value = parts[0], status = com.mouza.vectorizer.core.DagStatus.EDITED, confidence = 1f, issues = emptySet()) else d
+                }
+            } else if (insideIds.size == parts.size && insideIds.isNotEmpty()) {
+                val map = insideIds.zip(parts).toMap()
+                updatedDags = dags.map { d ->
+                    val nv = map[d.id]
+                    if (nv != null) d.copy(value = nv, status = com.mouza.vectorizer.core.DagStatus.EDITED, confidence = 1f, issues = emptySet()) else d
+                }
+            }
+        }
+        return DagSyncResult(updatedDags, plots.map { if (it.id == plotId) it.copy(dag = clean, edited = true) else it })
+    }
 }

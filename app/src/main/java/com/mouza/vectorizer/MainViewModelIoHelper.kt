@@ -43,6 +43,29 @@ internal object MainViewModelIoHelper {
         }.getOrNull()?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "মৌজা নকশা"
     }
 
+    fun openDecoder(path: String?): BitmapRegionDecoder? {
+        if (path == null) return null
+        return runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                BitmapRegionDecoder.newInstance(path)
+            } else {
+                @Suppress("DEPRECATION")
+                BitmapRegionDecoder.newInstance(path, false)
+            }
+        }.getOrNull()
+    }
+
+    fun buildHrWriter(grayRef: Mat?): ((File) -> Unit)? {
+        if (grayRef == null || grayRef.empty()) return null
+        return { outFile ->
+            runCatching {
+                val params = org.opencv.core.MatOfInt(org.opencv.imgcodecs.Imgcodecs.IMWRITE_JPEG_QUALITY, 90)
+                org.opencv.imgcodecs.Imgcodecs.imwrite(outFile.absolutePath, grayRef, params)
+                params.release()
+            }
+        }
+    }
+
     fun saveCornerLabel(gray: Mat, store: TrainingStore, auto: Plot, fixed: Plot): Boolean {
         return runCatching {
             val dir = File(store.root, "corners").apply { mkdirs() }
