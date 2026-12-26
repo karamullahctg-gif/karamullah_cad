@@ -136,8 +136,20 @@ fun App(
         }
     }
 
-    BackHandler(enabled = isFullScreen) {
-        isFullScreen = false
+    val canHandleBack = isFullScreen || selId != null || state is UiState.Working || isDone || state is UiState.Error
+    val handleBack: () -> Unit = {
+        when {
+            isFullScreen -> isFullScreen = false
+            selId != null -> vm.openPlot(null)
+            state is UiState.Working -> vm.cancelProcess()
+            isDone -> { tab = 0; vm.closeMap() }
+            state is UiState.Error -> vm.closeMap()
+            else -> onBackToHub?.invoke()
+        }
+    }
+
+    BackHandler(enabled = canHandleBack) {
+        handleBack()
     }
 
     Column(
@@ -158,15 +170,9 @@ fun App(
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (onBackToHub != null || selId != null || isFullScreen) {
+                if (onBackToHub != null || canHandleBack) {
                     IconButton(
-                        onClick = {
-                            when {
-                                isFullScreen -> isFullScreen = false
-                                selId != null -> vm.openPlot(null)
-                                else -> onBackToHub?.invoke()
-                            }
-                        },
+                        onClick = handleBack,
                         modifier = Modifier.testTag("header_back_button"),
                     ) {
                         Icon(

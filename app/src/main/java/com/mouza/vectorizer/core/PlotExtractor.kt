@@ -26,7 +26,7 @@ object PlotExtractor {
 
     fun extract(
         lines: List<Polyline>, w: Int, h: Int, dags: List<DagNumber>,
-        minAreaPx: Int = 120, approxEps: Double = 1.6, maxSideFrac: Double = 0.2,
+        minAreaPx: Int = 120, approxEps: Double = 1.0, maxSideFrac: Double = 0.2,
         progress: ((Float) -> Unit)? = null,
     ): List<Plot> {
         val ras = Mat.zeros(h, w, CvType.CV_8UC1)
@@ -75,7 +75,7 @@ object PlotExtractor {
                 val pts = ap.toArray(); c2.release(); ap.release()
                 val xy = FloatArray(pts.size * 2)
                 for (k in pts.indices) { xy[2 * k] = (pts[k].x + x0).toFloat(); xy[2 * k + 1] = (pts[k].y + y0).toFloat() }
-                val poly = cleanPolygon(xy, tol = 2.0, minSide = 6.0, tolShort = 3.0)
+                val poly = cleanPolygon(xy, tol = 1.0, minSide = 4.5, tolShort = 1.5)
                 if (poly.size >= 6) {
                     val dag = dagOf[i]?.joinToString("/") ?: ""
                     val areaPx = PlotMeasure.shoelacePx(poly)
@@ -93,7 +93,7 @@ object PlotExtractor {
             if (i % 200 == 0) progress?.invoke(i.toFloat() / n)
         }
         labels.release()
-        return PlotTopology.weld(out, vertexTol = 3.5f, edgeTol = 3.5f).plots
+        return PlotTopology.weld(out, vertexTol = 5.5f, edgeTol = 5.5f, passes = 2).plots
     }
 
     /**

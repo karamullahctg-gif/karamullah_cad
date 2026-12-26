@@ -74,7 +74,7 @@ internal object MainViewModelPlotOpsHelper {
 
     fun computeWeldSharedBorders(current: List<Plot>): BatchUpdateResult {
         if (current.size < 2) return BatchUpdateResult(null, "মেলানোর মতো পর্যাপ্ত প্লট নেই")
-        val res = PlotTopology.weld(current, vertexTol = 4.5f, edgeTol = 4.5f, markEdited = true)
+        val res = PlotTopology.weld(current, vertexTol = 6.0f, edgeTol = 6.0f, markEdited = true, passes = 2)
         if (res.changedPlots == 0) return BatchUpdateResult(null, "সব প্লটের সীমানা আগেই একক বিন্দুতে মেলানো আছে")
         val mergedBn = BanglaDigits.toBn(res.mergedVertices.toString())
         val juncBn = BanglaDigits.toBn(res.insertedJunctions.toString())
@@ -392,12 +392,25 @@ internal object MainViewModelPlotOpsHelper {
             }
             val updatedPlot = plot.copy(pts = newPts, sideOverrideFt = emptyMap(), diagOverrideFt = emptyMap(), edited = true)
             val rawUpdated = current.map { if (it.id == plot.id) updatedPlot else it }
-            val welded = PlotTopology.weld(rawUpdated, vertexTol = 4.5f, edgeTol = 4.5f, markEdited = false)
+            val welded = PlotTopology.weld(rawUpdated, vertexTol = 6.0f, edgeTol = 6.0f, markEdited = false, passes = 2)
             val juncNote = if (welded.insertedJunctions > 0) " (${BanglaDigits.toBn(welded.insertedJunctions.toString())} T-জংশন)" else ""
             return BatchUpdateResult(welded.plots, "বাহু মুছে পাশের বাহু জোড়া হয়েছে$snapLabel$juncNote")
         }
         val a = sorted[0].first
         val b = sorted[1].first
+        // ডাবল বাহু (দুই প্লটের সমান্তরাল কিন্তু সামান্য ফাঁকা সীমানা) হলে প্লট জোড়া না দিয়ে আগে একক সীমানায় মেলানো
+        val gapPx = edgeGapAt(a.pts, b.pts, x, y)
+        if (gapPx >= 0.8f) {
+            val welded = PlotTopology.weld(current, vertexTol = 7.0f, edgeTol = 7.0f, markEdited = true, passes = 2)
+            val wa = welded.plots.firstOrNull { it.id == a.id }
+            val wb = welded.plots.firstOrNull { it.id == b.id }
+            if (wa != null && wb != null && (!wa.pts.contentEquals(a.pts) || !wb.pts.contentEquals(b.pts))) {
+                val newGap = edgeGapAt(wa.pts, wb.pts, x, y)
+                if (newGap <= 0.8f || newGap < gapPx - 0.5f) {
+                    return BatchUpdateResult(welded.plots, "ডাবল বাহু মিলিয়ে একক সীমানা করা হয়েছে")
+                }
+            }
+        }
         return when (val r = PlotFill.merge(a.pts, b.pts)) {
             is PlotFill.Result.Fail -> BatchUpdateResult(null, "${r.reasonBn} (আগে 'সীমানা মেলান' চেপে দেখুন)")
             is PlotFill.Result.Ok -> {
@@ -406,11 +419,29 @@ internal object MainViewModelPlotOpsHelper {
                     pts = r.pts, dag = dag, kind = kindOf(r.pts, dag),
                     sideOverrideFt = emptyMap(), diagOverrideFt = emptyMap(), edited = true,
                 )
-                val updated = current.filterNot { it.id == b.id }.map { if (it.id == a.id) merged else it }
-                val dec = formatDec(PlotMeasure.measure(merged, ftPerPx).decimal)
-                BatchUpdateResult(updated, "বাহু মুছে জোড়া হলো: ${plotLabel(merged)} · $dec শতাংশ")
+                val rawUpdated = current.filterNot { it.id == b.id }.map { if (it.id == a.id) merged else it }
+                val updated = PlotTopology.weld(rawUpdated, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots
+                val finalMerged = updated.firstOrNull { it.id == a.id } ?: merged
+                val dec = formatDec(PlotMeasure.measure(finalMerged, ftPerPx).decimal)
+                BatchUpdateResult(updated, "বাহু মুছে জোড়া হলো: ${plotLabel(finalMerged)} · $dec শতাংশ")
             }
         }
+    }
+
+    private fun edgeGapAt(ptsA: FloatArray, ptsB: FloatArray, x: Float, y: Float): Float {
+        val pa = nearestPointOnEdge(ptsA, x, y)
+        val pb = nearestPointOnEdge(ptsB, x, y)
+        return hypot(pa.first - pb.first, pa.second - pb.second)
+    }
+
+    private fun nearestPointOnEdge(pts: FloatArray, x: Float, y: Float): Pair<Float, Float> {
+        val n = pts.size / 2
+        val ei = CornerEditor.nearestEdge(pts, x, y).first
+        val ej = (ei + 1) % n
+        val ax = pts[2 * ei]; val ay = pts[2 * ei + 1]
+        val bx = pts[2 * ej]; val by = pts[2 * ej + 1]
+        val t = CornerEditor.segDist(x, y, ax, ay, bx, by).second
+        return (ax + t * (bx - ax)) to (ay + t * (by - ay))
     }
 
     data class DagSyncResult(val dags: List<DagNumber>, val updatedPlots: List<Plot>?)

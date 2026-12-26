@@ -220,6 +220,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** খোলা নকশা নিরাপদে সেভ করে বন্ধ করে শুরুর স্ক্রিনে (HomeScreen) ফেরা এবং নেটিভ মেমোরি মুক্ত করা */
+    fun closeMap() {
+        val r = current(); val base = bForSave(); val id = currentProjectId; val name = _docName.value
+        val scan = _scanPreview.value; val custom = _customLines.value; val g = gray; val t = textMask
+        processJob?.cancel(); processJob = null; saveJob?.cancel()
+        _selected.value = null; _needsScaleConfirmation.value = false; _state.value = UiState.Idle
+        baseResult = null; gray = null; textMask = null; _scanPreview.value = null; _preview.value = null
+        _dags.value = emptyList(); _plots.value = emptyList(); _lines.value = emptyList(); _customLines.value = emptyList()
+        plotUndo.clear(); plotRedo.clear(); _canUndoPlots.value = false; _canRedoPlots.value = false
+        snapIndex = null; currentProjectId = null; resetMapViewport(); mapModeName = "OPEN"; closeHrDecoder()
+        viewModelScope.launch(Dispatchers.IO) {
+            if (r != null) runCatching {
+                projectStore.save(id, name, base ?: r, scan, MainViewModelIoHelper.buildHrWriter(g), custom)
+                _savedProjects.value = projectStore.list()
+            }
+            g?.release(); t?.release()
+        }
+    }
+
     fun process(uri: Uri) {
         processJob?.cancel()
         _docName.value = resolveDisplayName(uri)

@@ -47,12 +47,14 @@ object PlotTopology {
      * @param vertexTol ভিন্ন প্লটের দুই কোণা কত পিক্সেলের মধ্যে হলে এক বিন্দু ধরা হবে।
      * @param edgeTol একটি কোণা পাশের প্লটের বাহু থেকে কত পিক্সেলের মধ্যে হলে T-জংশন বিন্দু যোগ হবে।
      * @param markEdited সংরক্ষিত প্রোজেক্টে ব্যবহারকারীর বাটন থেকে চালালে true; নতুন এক্সট্র্যাক্টে false।
+     * @param passes সর্বোচ্চ কতবার মেলানোর ধাপ চলবে (নতুন পরিবর্তন না হলে আগেই থামে)।
      */
     fun weld(
         plots: List<Plot>,
         vertexTol: Float = 3.5f,
         edgeTol: Float = 3.5f,
         markEdited: Boolean = false,
+        passes: Int = 2,
     ): WeldResult {
         if (plots.size < 2) return WeldResult(plots, 0, 0, 0)
 
@@ -61,34 +63,61 @@ object PlotTopology {
         val workSides = Array(plots.size) { plots[it].sideOverrideFt }
         val workDiags = Array(plots.size) { plots[it].diagOverrideFt }
 
-        // ১) ভিন্ন প্লটের কাছের কোণাগুলো ক্লাস্টার করে এক সাধারণ বিন্দুতে বসানো
-        val (mergedVertices, afterVertexPts) = clusterVertices(workPts, vertexTol)
-        for (i in plots.indices) {
-            if (isSafeUpdate(workPts[i], afterVertexPts[i], origAreas[i])) {
-                workPts[i] = afterVertexPts[i]
+        var totalMergedVertices = 0
+        var totalInsertedJunctions = 0
+        val maxPasses = passes.coerceAtLeast(1)
+
+        for (pass in 0 until maxPasses) {
+            var passChanged = false
+
+            // ১) ভিন্ন প্লটের কাছের কোণাগুলো ক্লাস্টার করে এক সাধারণ বিন্দুতে বসানো
+            val (mergedVertices, afterVertexPts) = clusterVertices(workPts, vertexTol)
+            var clusterApplied = 0
+            for (i in plots.indices) {
+                if (!afterVertexPts[i].contentEquals(workPts[i]) &&
+                    isSafeUpdate(workPts[i], afterVertexPts[i], origAreas[i])
+                ) {
+                    workPts[i] = afterVertexPts[i]
+                    clusterApplied++
+                }
             }
+            if (clusterApplied > 0) {
+                totalMergedVertices += mergedVertices
+                passChanged = true
+            }
+
+            // ২) স্বয়ংক্রিয় T-জংশন: কোনো প্লটের কোণা পাশের প্লটের বাহুর মাঝখানে পড়লে সেই বিন্দুতে বিভাজন
+            val insertedJunctions = insertTJunctions(workPts, workSides, workDiags, origAreas, edgeTol)
+            if (insertedJunctions > 0) {
+                totalInsertedJunctions += insertedJunctions
+                passChanged = true
+            }
+
+            // ৩) শূন্য-দৈর্ঘ্যের / পরপর এক কোণা পরিষ্কার করা (পরের পাসে যেন ডুপ্লিকেট না থাকে)
+            for (i in plots.indices) {
+                val cleaned = dedupConsecutive(workPts[i], workSides[i], workDiags[i], minEdgePx = 0.25f)
+                if (cleaned.first !== workPts[i] && isSafeUpdate(plots[i].pts, cleaned.first, origAreas[i])) {
+                    workPts[i] = cleaned.first
+                    workSides[i] = cleaned.second
+                    workDiags[i] = cleaned.third
+                    passChanged = true
+                }
+            }
+
+            if (!passChanged) break
         }
 
-        // ২) স্বয়ংক্রিয় T-জংশন: কোনো প্লটের কোণা পাশের প্লটের বাহুর মাঝখানে পড়লে সেই বিন্দুতে বিভাজন
-        val insertedJunctions = insertTJunctions(workPts, workSides, workDiags, origAreas, edgeTol)
-
-        // ৩) শূন্য-দৈর্ঘ্যের / পরপর এক কোণা পরিষ্কার করা
         var changedPlots = 0
         val out = ArrayList<Plot>(plots.size)
         for (i in plots.indices) {
-            val cleaned = dedupConsecutive(workPts[i], workSides[i], workDiags[i], minEdgePx = 0.25f)
-            val finalPts = if (isSafeUpdate(plots[i].pts, cleaned.first, origAreas[i])) cleaned.first else workPts[i]
-            val finalSides = if (finalPts === cleaned.first) cleaned.second else workSides[i]
-            val finalDiags = if (finalPts === cleaned.first) cleaned.third else workDiags[i]
-
-            val changed = !finalPts.contentEquals(plots[i].pts)
+            val changed = !workPts[i].contentEquals(plots[i].pts)
             if (changed) {
                 changedPlots++
                 out.add(
                     plots[i].copy(
-                        pts = finalPts,
-                        sideOverrideFt = finalSides,
-                        diagOverrideFt = finalDiags,
+                        pts = workPts[i],
+                        sideOverrideFt = workSides[i],
+                        diagOverrideFt = workDiags[i],
                         edited = plots[i].edited || markEdited,
                     )
                 )
@@ -97,7 +126,7 @@ object PlotTopology {
             }
         }
 
-        return WeldResult(out, mergedVertices, insertedJunctions, changedPlots)
+        return WeldResult(out, totalMergedVertices, totalInsertedJunctions, changedPlots)
     }
 
     private fun clusterVertices(workPts: Array<FloatArray>, tol: Float): Pair<Int, Array<FloatArray>> {
@@ -256,7 +285,8 @@ object PlotTopology {
                 if (e.pIdx in owners) continue
                 val da = hypot(px - e.ax, py - e.ay)
                 val db = hypot(px - e.bx, py - e.by)
-                if (da <= maxOf(edgeTol * 0.6f, 1.5f) || db <= maxOf(edgeTol * 0.6f, 1.5f)) continue
+                val endGuard = minOf(edgeTol * 0.45f, 1.5f)
+                if (da <= endGuard || db <= endGuard) continue
 
                 val (dist, t) = CornerEditor.segDist(px, py, e.ax, e.ay, e.bx, e.by)
                 if (dist > edgeTol || t <= 0.01f || t >= 0.99f) continue
