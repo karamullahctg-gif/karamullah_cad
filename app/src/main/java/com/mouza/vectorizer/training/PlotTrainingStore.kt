@@ -63,6 +63,7 @@ class PlotTrainingStore(ctx: Context) {
             row.put("edge_hatch_score", features.edgeHatchScore)
             row.put("has_homestead", features.hasHomesteadSymbol)
             row.put("confidence", features.confidence.toDouble())
+            row.put("bank_sides", features.bankSides)
         }
         runCatching { metaFile.appendText(row.toString() + "\n") }
         return true

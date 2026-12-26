@@ -23,14 +23,16 @@ data class PlotFeatures(
     val hasHomesteadSymbol: Boolean,
     val source: String,
     val confidence: Float,
+    /** পুকুরের কয়টি পাড় (বাহু) শনাক্ত হয়েছে — সাধারণত ৩ পাড় বা ৪ পাড়। */
+    val bankSides: Int = 0,
 )
 
 /**
  * প্লটের ধরন শনাক্তকারী (পুকুর, পুকুর পাড়, বাড়ি/ভিটা, রাস্তা/খাল, সাধারণ জমি):
  *  ১. app/src/main/assets/plot_kind_cnn.tflite থাকলে TFLite মডেল দিয়ে আগে যাচাই করে।
  *  ২. মডেল না থাকলে বা আত্মবিশ্বাস কম হলে OpenCV + জ্যামিতিক বিশ্লেষণ ব্যবহার করে:
- *     - পুকুর: চারপাশে ছোট ছোট সমান্তরাল পাড়ের ঘর (ladder ring) ও সীমানার বাইরে হ্যাচ দাগ
- *     - পুকুর পাড়: শনাক্তকৃত পুকুরের সীমানা ঘেঁষে থাকা ছোট সরু ঘর
+ *     - পুকুর: ৪ পাড় বা ৩ পাড় ওয়ালা (অর্থাৎ ৩ বা ৪ দিক ঘিরে হ্যাচ দাগ বা ছোট পাড়ের ঘর)
+ *     - পুকুর পাড়: কেবল শনাক্তকৃত পুকুরের সীমানা ঘেঁষে থাকা ছোট সরু ঘর (পুকুর না থাকলে পাড় থাকবে না)
  *     - বাড়ি/ভিটা: ভেতরের নিচের/মাঝের অংশে চারকোণা ক্রস/স্বস্তিকা ধরনের ঘন প্রতীক
  *     - রাস্তা/খাল: দাগবিহীন সরু লম্বাটে অংশ
  */
@@ -59,15 +61,16 @@ object PlotClassifier {
         val boxes = plots.map { p -> buildBox(p) }
         val boxById = boxes.associateBy { it.id }
 
-        // ১. প্রতিটি প্লটের প্রতিবেশী ছোট পাড়-সদৃশ ঘর ও সীমানার হ্যাচ স্কোর হিসাব
+        // ১. প্রতিটি প্লটের প্রতিবেশী ছোট পাড়-সদৃশ ঘর, প্রতি পাশের হ্যাচ ও ব্যাংক সাইড হিসাব
         val adjSmallMap = HashMap<Int, Int>(plots.size)
         val hatchMap = HashMap<Int, Double>(plots.size)
+        val bankSidesMap = HashMap<Int, Int>(plots.size)
         val homesteadMap = HashMap<Int, Boolean>(plots.size)
 
         for (i in plots.indices) {
             val p = plots[i]
             val b = boxes[i]
-            var smallAdj = 0
+            val smallNeighbors = ArrayList<Plot>()
             if (b.area >= 900.0 && b.meanWidth >= 14.0) {
                 for (j in plots.indices) {
                     if (i == j) continue
@@ -75,14 +78,16 @@ object PlotClassifier {
                     if (ob.area > b.area * 0.28 || ob.area > 3500.0) continue
                     if (ob.meanWidth > 22.0) continue
                     if (bboxClose(b, ob, margin = 12f) && PlotOps.touches(p.pts, plots[j].pts)) {
-                        smallAdj++
+                        smallNeighbors.add(plots[j])
                     }
                 }
             }
-            adjSmallMap[p.id] = smallAdj
-            hatchMap[p.id] = if (gray != null && b.area >= 900.0 && b.meanWidth >= 14.0) {
-                computeEdgeHatchScore(gray, p)
-            } else 0.0
+            adjSmallMap[p.id] = smallNeighbors.size
+            val (hatchScore, bankSides) = if (b.area >= 900.0 && b.meanWidth >= 14.0) {
+                analyzePondSides(gray, p, smallNeighbors)
+            } else 0.0 to 0
+            hatchMap[p.id] = hatchScore
+            bankSidesMap[p.id] = bankSides
             homesteadMap[p.id] = if (textMask != null && b.area >= 700.0 && b.meanWidth >= 14.0) {
                 detectHomesteadSymbol(textMask, p, b)
             } else false
@@ -103,21 +108,29 @@ object PlotClassifier {
             }
         }
 
-        // ৩. প্রাথমিক শ্রেণিবিন্যাস (পুকুর আগে, যাতে পরে পাড় ধরা যায়)
+        // ৩. প্রাথমিক শ্রেণিবিন্যাস (পুকুর আগে, যাতে পরে পাড় ধরা যায়; পুকুর হতে ৩ বা ৪ পাড় দরকার)
         val prelimKind = HashMap<Int, PlotKind>(plots.size)
         val features = HashMap<Int, PlotFeatures>(plots.size)
         for (p in plots) {
             val b = boxById[p.id] ?: continue
             val adjSmall = adjSmallMap[p.id] ?: 0
             val hatch = hatchMap[p.id] ?: 0.0
+            val bankSides = bankSidesMap[p.id] ?: 0
             val hasHouse = homesteadMap[p.id] ?: false
             val tp = tflitePreds[p.id]
 
             val (kind, source, conf) = when {
+                p.edited -> Triple(p.kind, "user", 1.0f)
                 tp != null -> Triple(tp.kind, "tflite", tp.confidence)
                 p.dag.isEmpty() && b.meanWidth < 8.5 -> Triple(PlotKind.STRIP, "opencv", 0.80f)
-                b.area >= 900.0 && (adjSmall >= 4 || (adjSmall >= 2 && hatch >= 0.14) || hatch >= 0.22) ->
-                    Triple(PlotKind.POND, "opencv", (0.62f + minOf(0.32f, adjSmall * 0.05f + hatch.toFloat() * 0.5f)))
+                b.area >= 900.0 && bankSides >= 3 && (adjSmall >= 2 || hatch >= 0.20) -> {
+                    val sideBonus = if (bankSides >= 4) 0.14f else 0.06f
+                    Triple(
+                        PlotKind.POND,
+                        "opencv",
+                        (0.68f + sideBonus + minOf(0.14f, adjSmall * 0.03f + hatch.toFloat() * 0.25f)).coerceAtMost(0.98f),
+                    )
+                }
                 hasHouse -> Triple(PlotKind.HOUSE, "opencv", 0.65f)
                 else -> Triple(PlotKind.PLOT, "opencv", 0.60f)
             }
@@ -132,27 +145,30 @@ object PlotClassifier {
                 hasHomesteadSymbol = hasHouse,
                 source = source,
                 confidence = conf,
+                bankSides = if (kind == PlotKind.POND) bankSides.coerceAtLeast(0) else 0,
             )
         }
 
-        // ৪. পুকুরের গা ঘেঁষে থাকা ছোট সরু ঘরগুলোকে "পুকুর পাড়" হিসেবে চিহ্নিত করা
+        // ৪. কঠোর নিয়ম: "পুকুর না থাকলে পাড় থাকবে না"
         val pondPlots = plots.filter { prelimKind[it.id] == PlotKind.POND }
-        if (pondPlots.isNotEmpty()) {
-            for (p in plots) {
-                if (prelimKind[p.id] != PlotKind.PLOT && prelimKind[p.id] != PlotKind.STRIP) continue
-                if (tflitePreds.containsKey(p.id)) continue
-                val b = boxById[p.id] ?: continue
-                if (b.area > 3000.0 || b.meanWidth > 20.0) continue
-                val nearPond = pondPlots.any { pond ->
-                    val pb = boxById[pond.id] ?: return@any false
-                    b.area < pb.area * 0.28 && bboxClose(b, pb, margin = 12f) && PlotOps.touches(p.pts, pond.pts)
-                }
-                if (nearPond) {
-                    prelimKind[p.id] = PlotKind.POND_BANK
-                    features[p.id]?.let { old ->
-                        features[p.id] = old.copy(confidence = 0.72f)
-                    }
-                }
+        for (p in plots) {
+            if (p.edited) continue
+            val b = boxById[p.id] ?: continue
+            val isTouchingPond = pondPlots.any { pond ->
+                val pb = boxById[pond.id] ?: return@any false
+                b.area < pb.area * 0.28 && bboxClose(b, pb, margin = 12f) && PlotOps.touches(p.pts, pond.pts)
+            }
+            val currentKind = prelimKind[p.id]
+            if (currentKind == PlotKind.POND_BANK && !isTouchingPond) {
+                // পুকুর নেই → অনাথ পাড় রাখা যাবে না; সরু দাগবিহীন হলে রাস্তা/খাল, নচেৎ সাধারণ জমি
+                val fallback = if (p.dag.isEmpty() && b.meanWidth < 8.5) PlotKind.STRIP else PlotKind.PLOT
+                prelimKind[p.id] = fallback
+                features[p.id]?.let { old -> features[p.id] = old.copy(source = "rule", confidence = 0.78f) }
+            } else if (isTouchingPond && b.area <= 3000.0 && b.meanWidth <= 20.0 &&
+                (currentKind == PlotKind.PLOT || currentKind == PlotKind.STRIP) && !tflitePreds.containsKey(p.id)
+            ) {
+                prelimKind[p.id] = PlotKind.POND_BANK
+                features[p.id]?.let { old -> features[p.id] = old.copy(confidence = 0.74f) }
             }
         }
 
@@ -166,7 +182,7 @@ object PlotClassifier {
     /** একক প্লটের OpenCV বৈশিষ্ট্য (ইউজার ম্যানুয়াল লেবেল করার সময় jsonl-এ সেভ করতে)। */
     fun extractSingleFeatures(plot: Plot, gray: Mat?, textMask: Mat?): PlotFeatures {
         val b = buildBox(plot)
-        val hatch = if (gray != null) computeEdgeHatchScore(gray, plot) else 0.0
+        val (hatch, sides) = analyzePondSides(gray, plot, emptyList())
         val house = if (textMask != null) detectHomesteadSymbol(textMask, plot, b) else false
         return PlotFeatures(
             areaPx = b.area,
@@ -178,6 +194,7 @@ object PlotClassifier {
             hasHomesteadSymbol = house,
             source = "user",
             confidence = 1f,
+            bankSides = sides,
         )
     }
 
@@ -209,15 +226,40 @@ object PlotClassifier {
             a.minY <= b.maxY + margin && a.maxY >= b.minY - margin
 
     /**
-     * পুকুরের সীমানার ঠিক বাইরে লম্বভাবে থাকা সমান্তরাল হ্যাচ/পাড় দাগের ঘনত্ব মাপে।
-     * বাহু ধরে ধরে ৬–১৮ px দূরে পিক্সেলের তীব্রতা বদল (কাদা/কালির transition) গোনে।
+     * পুকুরের ৪ দিক (প্রধান বাহুর সাপেক্ষে ৪টি কোয়াড্রেন্টে ভাগ করে) পরীক্ষা করে।
+     * কোনো দিকের বাহুতে (ক) লম্ব হ্যাচ দাগ অথবা (খ) ছোট সরু পাড়ের ঘর লেগে থাকলে সেই দিকটিকে
+     * একটি "পাড়" হিসেবে গণনা করে। ফেরত: (হ্যাচ স্কোর, পাড়-থাকা দিকের সংখ্যা ০..৪)।
      */
-    private fun computeEdgeHatchScore(gray: Mat, p: Plot): Double {
-        if (gray.empty() || p.n < 3) return 0.0
-        val cols = gray.cols()
-        val rows = gray.rows()
+    private fun analyzePondSides(
+        gray: Mat?,
+        p: Plot,
+        smallNeighbors: List<Plot>,
+    ): Pair<Double, Int> {
+        if (p.n < 3) return 0.0 to 0
         val (cx, cy) = PlotMeasure.centroid(p.pts)
+
+        // সবচেয়ে লম্বা বাহুর কোণকে রেফারেন্স ধরে ঘোরানো ৪টি দিক (বাঁকা পুকুরও ঠিকমতো ধরতে)
+        var bestLen = 0.0
+        var refX = 1.0
+        var refY = 0.0
+        for (i in 0 until p.n) {
+            val j = (i + 1) % p.n
+            val dx = (p.pts[2 * j] - p.pts[2 * i]).toDouble()
+            val dy = (p.pts[2 * j + 1] - p.pts[2 * i + 1]).toDouble()
+            val len = hypot(dx, dy)
+            if (len > bestLen) {
+                bestLen = len
+                refX = dx / len
+                refY = dy / len
+            }
+        }
+
+        val cols = gray?.cols() ?: 0
+        val rows = gray?.rows() ?: 0
         val buf = ByteArray(1)
+        val hasGray = gray != null && !gray.empty()
+
+        val sideHasBank = BooleanArray(4)
         var hatchedEdges = 0
         var totalEdges = 0
 
@@ -233,7 +275,6 @@ object PlotClassifier {
 
             val dx = ((bx - ax) / len).toFloat()
             val dy = ((by - ay) / len).toFloat()
-            // বাইরের দিকের normal
             var nx = -dy
             var ny = dx
             val mx = (ax + bx) * 0.5f
@@ -245,22 +286,53 @@ object PlotClassifier {
                 ny = -ny
             }
 
-            val samples = (len / 4.0).toInt().coerceIn(6, 40)
-            var transitions = 0
-            var prevDark = false
-            for (s in 1..samples) {
-                val t = s.toFloat() / (samples + 1)
-                val px = (ax + (bx - ax) * t + nx * 10f).roundToInt()
-                val py = (ay + (by - ay) * t + ny * 10f).roundToInt()
-                if (px !in 0 until cols || py !in 0 until rows) continue
-                gray.get(py, px, buf)
-                val dark = (buf[0].toInt() and 0xFF) < 155
-                if (s > 1 && dark != prevDark) transitions++
-                prevDark = dark
+            val rx = nx * refX + ny * refY
+            val ry = -nx * refY + ny * refX
+            val quad = if (abs(rx) >= abs(ry)) {
+                if (rx >= 0) 0 else 2
+            } else {
+                if (ry >= 0) 1 else 3
             }
-            if (transitions >= 4) hatchedEdges++
+
+            if (hasGray && gray != null) {
+                val samples = (len / 4.0).toInt().coerceIn(6, 40)
+                var transitions = 0
+                var prevDark = false
+                for (s in 1..samples) {
+                    val t = s.toFloat() / (samples + 1)
+                    val px = (ax + (bx - ax) * t + nx * 10f).roundToInt()
+                    val py = (ay + (by - ay) * t + ny * 10f).roundToInt()
+                    if (px !in 0 until cols || py !in 0 until rows) continue
+                    gray.get(py, px, buf)
+                    val dark = (buf[0].toInt() and 0xFF) < 155
+                    if (s > 1 && dark != prevDark) transitions++
+                    prevDark = dark
+                }
+                if (transitions >= 4) {
+                    hatchedEdges++
+                    sideHasBank[quad] = true
+                }
+            }
         }
-        return if (totalEdges == 0) 0.0 else hatchedEdges.toDouble() / totalEdges.toDouble()
+
+        // ছোট পাড়-সদৃশ প্রতিবেশী ঘরগুলো কোন দিক (quadrant) বরাবর লেগে আছে তা চিহ্নিত করা
+        for (nb in smallNeighbors) {
+            val (ncx, ncy) = PlotMeasure.centroid(nb.pts)
+            val vx = (ncx - cx).toDouble()
+            val vy = (ncy - cy).toDouble()
+            val rx = vx * refX + vy * refY
+            val ry = -vx * refY + vy * refX
+            val quad = if (abs(rx) >= abs(ry)) {
+                if (rx >= 0) 0 else 2
+            } else {
+                if (ry >= 0) 1 else 3
+            }
+            sideHasBank[quad] = true
+        }
+
+        val hatchScore = if (totalEdges == 0) 0.0 else hatchedEdges.toDouble() / totalEdges.toDouble()
+        val bankSides = sideHasBank.count { it }
+        return hatchScore to bankSides
     }
 
     /**

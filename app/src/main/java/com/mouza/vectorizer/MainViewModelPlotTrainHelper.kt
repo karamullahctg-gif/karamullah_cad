@@ -31,13 +31,17 @@ internal object MainViewModelPlotTrainHelper {
         gray: Mat?,
         textMask: Mat?,
     ): Pair<List<Plot>, String> {
-        val (classified, _) = PlotClassifier.classifyAll(app, plots, gray, textMask)
-        val ponds = classified.count { it.kind == PlotKind.POND }
+        val (classified, feats) = PlotClassifier.classifyAll(app, plots, gray, textMask)
+        val pondList = classified.filter { it.kind == PlotKind.POND }
+        val ponds = pondList.size
+        val fourBank = pondList.count { (feats[it.id]?.bankSides ?: 0) >= 4 }
+        val threeBank = pondList.count { (feats[it.id]?.bankSides ?: 0) == 3 }
         val banks = classified.count { it.kind == PlotKind.POND_BANK }
         val houses = classified.count { it.kind == PlotKind.HOUSE }
         val strips = classified.count { it.kind == PlotKind.STRIP }
         val mode = if (hasPlotKindModel(app)) "TFLite+OpenCV" else "OpenCV"
-        val msg = "$mode শনাক্ত: পুকুর ${bn(ponds)}, পাড় ${bn(banks)}, বাড়ি ${bn(houses)}, রাস্তা ${bn(strips)}"
+        val pondDetail = if (fourBank > 0 || threeBank > 0) " (৪ পাড়: ${bn(fourBank)}, ৩ পাড়: ${bn(threeBank)})" else ""
+        val msg = "$mode শনাক্ত: পুকুর ${bn(ponds)}$pondDetail, পাড় ${bn(banks)}, বাড়ি ${bn(houses)}, রাস্তা ${bn(strips)}"
         return classified to msg
     }
 
