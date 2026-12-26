@@ -95,7 +95,7 @@ internal fun StandaloneToolGrid(
             onClick = onOpenMapDigitize,
         ),
         StandaloneToolSpec(
-            titleBn = "মৌজা ডিজিটাইজড",
+            titleBn = "মৌজা ডিজিটালাইজড",
             subtitleBn = "AI বাংলা দাগ নম্বর ও ভেক্টর",
             imageRes = R.drawable.img_tool_mouza_vector,
             testTag = "hub_card_mouza_vector",

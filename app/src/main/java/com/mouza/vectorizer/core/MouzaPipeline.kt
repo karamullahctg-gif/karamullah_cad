@@ -88,26 +88,32 @@ class MouzaPipeline(private val ctx: Context) {
         progress("ভেক্টর রেখায় রূপান্তর হচ্ছে…", 0.48f)
         val raw = SkeletonTracer.trace(masks.lines, w, h, cfg.spurMinLen, cfg.traceSimplify)
         check()
-        progress("রেখা জোড়া লাগানো হচ্ছে (${raw.size}টি টুকরো)…", 0.58f)
-        val lines = Geometry.mergeLines(raw)
+        progress("রেখা জোড়া ও টপোলজি পরিষ্কার হচ্ছে (${raw.size}টি টুকরো)…", 0.58f)
+        val merged = Geometry.mergeLines(raw)
             .map { Geometry.simplify(it, cfg.mergeSimplify) }
             .filter { Geometry.insideFraction(it, w, h, cfg.roi) }
-            .map { Polyline(it) }
+        val topo = LineTopology.clean(merged)
+        val bridged = MapCleanup.bridge(topo)
+        val cleaned = MapCleanup.mainNetworks(LineTopology.clean(bridged))
+        val lines = cleaned.map { Polyline(it) }
         check()
 
         progress("দাগ নম্বরের আকৃতি বের করা হচ্ছে…", 0.66f)
         val shapes = TextExtractor.contours(masks.text, cfg)
         check()
 
-        progress("দাগ নম্বর পড়া হচ্ছে (${boxes.size}টি বক্স)…", 0.72f)
+        val nearLine = MapCleanup.nearMask(lines, reach = 100)
+        val mapBoxes = boxes.filter { nearLine(it.cx, it.cy) }
+        val ocrBoxes = if (mapBoxes.isNotEmpty()) mapBoxes else boxes
+        progress("দাগ নম্বর পড়া হচ্ছে (${ocrBoxes.size}টি বক্স)…", 0.72f)
         val dags = ArrayList<DagNumber>()
         var threshold = 0.90f
         DigitRecognizer(ctx, confirmOverride = confirmThreshold).use { rec ->
             threshold = rec.confirmThreshold
-            boxes.forEachIndexed { i, b ->
+            ocrBoxes.forEachIndexed { i, b ->
                 if (i % 25 == 0) check()
                 rec.read(masks.text, b)?.let { dags.add(it) }
-                if (i % 100 == 0) progress("দাগ নম্বর পড়া হচ্ছে… ${i}/${boxes.size}", 0.72f + 0.24f * i / boxes.size)
+                if (i % 100 == 0) progress("দাগ নম্বর পড়া হচ্ছে… ${i}/${ocrBoxes.size}", 0.72f + 0.24f * i / ocrBoxes.size)
             }
         }
         check()

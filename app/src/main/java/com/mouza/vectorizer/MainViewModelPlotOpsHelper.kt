@@ -456,4 +456,9 @@ internal object MainViewModelPlotOpsHelper {
         }
         return DagSyncResult(updatedDags, plots.map { if (it.id == plotId) it.copy(dag = clean, edited = true) else it })
     }
+
+    fun nearestCorner(plots: List<Plot>, x: Float, y: Float, r: Float): Pair<Float, Float>? =
+        plots.asSequence().flatMap { p -> (0 until p.n).asSequence().map { p.pts[2 * it] to p.pts[2 * it + 1] } }
+            .map { it to kotlin.math.hypot(it.first - x, it.second - y) }
+            .filter { it.second <= r }.minByOrNull { it.second }?.first
 }

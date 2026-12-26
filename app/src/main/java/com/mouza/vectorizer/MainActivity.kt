@@ -185,7 +185,7 @@ fun App(
                         .padding(horizontal = 4.dp),
                 ) {
                     Text(
-                        text = if (isDone) docName else "মৌজা ডিজিটাইজড",
+                        text = if (isDone) docName else "মৌজা ডিজিটালাইজড",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.5.sp,

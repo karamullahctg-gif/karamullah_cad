@@ -48,11 +48,14 @@ object LineTopology {
             if (degree[node] != 1) continue
             val p = nodes[node]
             var best = tol; var hit: Triple<Int, Int, Float>? = null
-            segs[key(cell(p[0]), cell(p[1]))]?.forEach { (oi, s) ->
-                if (oi != li) {
-                    val l = lines[oi]
-                    val (d, t) = segDist(p[0], p[1], l[2*s], l[2*s+1], l[2*s+2], l[2*s+3])
-                    if (d <= best) { best = d; hit = Triple(oi, s, t) }
+            val pcx = cell(p[0]); val pcy = cell(p[1])
+            for (cx in pcx - 1..pcx + 1) for (cy in pcy - 1..pcy + 1) {
+                segs[key(cx, cy)]?.forEach { (oi, s) ->
+                    if (oi != li) {
+                        val l = lines[oi]
+                        val (d, t) = segDist(p[0], p[1], l[2*s], l[2*s+1], l[2*s+2], l[2*s+3])
+                        if (d <= best) { best = d; hit = Triple(oi, s, t) }
+                    }
                 }
             }
             hit?.let { (oi, s, t) ->

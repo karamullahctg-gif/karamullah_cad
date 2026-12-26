@@ -129,34 +129,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var mapPanY: Float = 0f
     var mapModeName: String = "OPEN"
 
-    fun resetMapViewport() {
-        mapZoom = 1f
-        mapPanX = 0f
-        mapPanY = 0f
-    }
+    fun resetMapViewport() { mapZoom = 1f; mapPanX = 0f; mapPanY = 0f }
 
     private val hrDecoderLock = Any()
     private var hrDecoder: android.graphics.BitmapRegionDecoder? = null
     private var hrDecoderW: Int = 0
     private var hrDecoderH: Int = 0
-
-    private fun closeHrDecoder() {
-        synchronized(hrDecoderLock) {
-            runCatching { hrDecoder?.recycle() }
-            hrDecoder = null
-            hrDecoderW = 0
-            hrDecoderH = 0
-        }
+    private fun closeHrDecoder() = synchronized(hrDecoderLock) {
+        runCatching { hrDecoder?.recycle() }; hrDecoder = null; hrDecoderW = 0; hrDecoderH = 0
     }
-
     private fun openHrDecoder(path: String?) {
         closeHrDecoder()
         val dec = MainViewModelIoHelper.openDecoder(path) ?: return
-        synchronized(hrDecoderLock) {
-            hrDecoder = dec
-            hrDecoderW = dec.width
-            hrDecoderH = dec.height
-        }
+        synchronized(hrDecoderLock) { hrDecoder = dec; hrDecoderW = dec.width; hrDecoderH = dec.height }
     }
 
     private fun scheduleProjectSave(immediate: Boolean = false) {
@@ -637,27 +622,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var previousCalibration: Double? = null
     fun workWidth(): Int = baseResult?.width ?: 0
     fun canRestoreScale(): Boolean = previousCalibration != null
-
-    fun nearestCorner(x: Float, y: Float, r: Float): Pair<Float, Float>? =
-        _plots.value.asSequence().flatMap { p -> (0 until p.n).asSequence().map { p.pts[2 * it] to p.pts[2 * it + 1] } }
-            .map { it to kotlin.math.hypot(it.first - x, it.second - y) }
-            .filter { it.second <= r }.minByOrNull { it.second }?.first
-
+    fun nearestCorner(x: Float, y: Float, r: Float): Pair<Float, Float>? = MainViewModelPlotOpsHelper.nearestCorner(_plots.value, x, y, r)
     fun calibrateByPoints(distPx: Double, actualFt: Double) {
-        val s = _scale.value
-        if (distPx <= 0 || actualFt <= 0 || ftPerPx() <= 0) return
+        val s = _scale.value; if (distPx <= 0 || actualFt <= 0 || ftPerPx() <= 0) return
         previousCalibration = s.calibration
-        _scale.value = s.copy(calibration = s.calibration * actualFt / (distPx * ftPerPx()))
-        scheduleProjectSave()
+        _scale.value = s.copy(calibration = s.calibration * actualFt / (distPx * ftPerPx())); scheduleProjectSave()
     }
-
     fun restoreScale() {
         val c = previousCalibration ?: return
-        _scale.value = _scale.value.copy(calibration = c)
-        previousCalibration = null
-        scheduleProjectSave()
+        _scale.value = _scale.value.copy(calibration = c); previousCalibration = null; scheduleProjectSave()
     }
-
     fun resetCalibration() { _scale.value = _scale.value.copy(calibration = 1.0); scheduleProjectSave() }
 
     fun deleteDag(id: Int) {

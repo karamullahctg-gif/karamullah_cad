@@ -5,9 +5,9 @@ import kotlin.math.*
 object MapCleanup {
     /** ভাঙা আইল: খোলা প্রান্তকে নিজ দিকে সর্বোচ্চ maxGap px বাড়িয়ে সামনের রেখায় ঠেকানো */
     fun bridge(lines: List<FloatArray>, maxGap: Float = 14f, minLen: Float = 25f): List<FloatArray> {
-        fun key(x: Float, y: Float) = x.toInt() to y.toInt()
+        fun key(x: Float, y: Float) = x.roundToInt() to y.roundToInt()
         val deg = HashMap<Pair<Int, Int>, Int>()
-        for (l in lines) for (o in intArrayOf(0, l.size - 2)) deg.merge(key(l[o], l[o + 1]), 1, Int::plus)
+        for (l in lines) if (l.size >= 4) for (o in intArrayOf(0, l.size - 2)) deg.merge(key(l[o], l[o + 1]), 1, Int::plus)
         val cell = 64
         val segs = HashMap<Pair<Int, Int>, MutableList<Pair<Int, Int>>>()
         lines.forEachIndexed { li, l ->

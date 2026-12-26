@@ -38,6 +38,8 @@ fun ScaleSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val scaleState by vm.scale.collectAsState()
+    val scanBmp by vm.scanPreview.collectAsState()
+    var showTwoPoint by remember { mutableStateOf(false) }
     var feetPerInch by remember(scaleState.feetPerMapInch) { mutableStateOf(scaleState.feetPerMapInch) }
     var customRatio by remember(scaleState.feetPerMapInch) {
         mutableStateOf((scaleState.feetPerMapInch * 12.0).roundToInt().toString())
@@ -158,10 +160,23 @@ fun ScaleSettingsSheet(
             )
 
             Text(
-                "টিপস: কোনো একটি প্লটের বাহুর মাঠের আসল মাপ জানা থাকলে প্লট এডিটর থেকে ক্যালিব্রেশন করলে সবচেয়ে নিখুঁত ফল পাবেন।",
+                "টিপস: কোনো একটি প্লটের বাহুর মাঠের আসল মাপ জানা থাকলে প্লট এডিটর বা নিচের ২-বিন্দু ক্যালিব্রেশন দিয়ে নিখুঁত স্কেল ঠিক করুন।",
                 style = MaterialTheme.typography.bodySmall,
                 color = CadColors.TextSecondary,
             )
+
+            if (scanBmp != null && vm.workWidth() > 0) {
+                OutlinedButton(
+                    onClick = { showTwoPoint = true },
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_two_point_scale_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, CadColors.Navy.copy(alpha = 0.45f)),
+                ) {
+                    Icon(Icons.Outlined.Straighten, contentDescription = null, tint = CadColors.Navy, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("স্ক্যানে ২ বিন্দু ধরে স্কেল মেলান", color = CadColors.Navy, fontWeight = FontWeight.SemiBold)
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -188,6 +203,9 @@ fun ScaleSettingsSheet(
             }
             Spacer(Modifier.height(10.dp))
         }
+    }
+    if (showTwoPoint) {
+        TwoPointScaleDialog(vm = vm, onDismiss = { showTwoPoint = false })
     }
 }
 
