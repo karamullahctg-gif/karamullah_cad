@@ -127,6 +127,7 @@ internal fun DrawScope.drawCadMapScene(
     vertexChain: List<Offset> = emptyList(),
     chainEdges: List<Pair<Offset, Offset>> = emptyList(),
     chainIsErase: Boolean = false,
+    freePoints: List<Offset> = emptyList(),
 ) {
     scratch.syncStrokes(strokePx)
     val splitX = if (settings.beforeAfter) size.width * splitFraction.coerceIn(0.05f, 0.95f) else 0f
@@ -218,6 +219,9 @@ internal fun DrawScope.drawCadMapScene(
         drawLine(CadColors.Cyan, sp - Offset(26f, 0f), sp + Offset(26f, 0f), strokeWidth = 2f)
         drawLine(CadColors.Cyan, sp - Offset(0f, 26f), sp + Offset(0f, 26f), strokeWidth = 2f)
         drawCircle(CadColors.MapRed, radius = 5f, center = sp)
+    }
+    if (freePoints.isNotEmpty()) {
+        CadVertexChainHelper.drawFreePoints(this, vp, freePoints)
     }
     if (vertexChain.isNotEmpty()) {
         CadVertexChainHelper.drawChainOverlay(this, vp, vertexChain, chainEdges, chainIsErase)

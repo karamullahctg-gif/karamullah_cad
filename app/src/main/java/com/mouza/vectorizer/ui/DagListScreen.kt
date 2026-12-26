@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -17,6 +18,8 @@ import com.mouza.vectorizer.MainViewModel
 import com.mouza.vectorizer.core.DagNumber
 import com.mouza.vectorizer.core.DagStatus
 import com.mouza.vectorizer.ocr.BanglaDigits
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * দাগ নম্বর যাচাই/সংশোধনের স্ক্রিন। প্রতিটি সারিতে আসল হাতের লেখার ছবি, পড়া নম্বর (সম্পাদনযোগ্য) ও অবস্থা।
@@ -36,8 +39,9 @@ fun DagListScreen(vm: MainViewModel) {
         if (learnFirst) f.sortedBy { if (it.confidence in 0.5f..0.9f) kotlin.math.abs(it.confidence - 0.7f) else 1f + kotlin.math.abs(it.confidence - 0.7f) }
         else f.sortedBy { it.value.toIntOrNull() ?: Int.MAX_VALUE }
     }
+    val counts = remember(all) { all.groupingBy { it.status }.eachCount() }
+    val issuesCount = remember(all) { all.count { it.issues.isNotEmpty() } }
     Column(Modifier.fillMaxSize()) {
-        val counts = all.groupingBy { it.status }.eachCount()
         Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(filter == null, { filter = null }, label = { Text("সব ${BanglaDigits.toBn(all.size.toString())}") })
             for (s in DagStatus.entries) {
@@ -45,7 +49,7 @@ fun DagListScreen(vm: MainViewModel) {
             }
         }
         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(issuesOnly, { issuesOnly = !issuesOnly }, label = { Text("নিয়ম ভঙ্গ ${BanglaDigits.toBn(all.count { it.issues.isNotEmpty() }.toString())}") })
+            FilterChip(issuesOnly, { issuesOnly = !issuesOnly }, label = { Text("নিয়ম ভঙ্গ ${BanglaDigits.toBn(issuesCount.toString())}") })
             FilterChip(learnFirst, { learnFirst = !learnFirst }, label = { Text("শেখার জন্য গুরুত্বপূর্ণ আগে") })
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
@@ -56,7 +60,11 @@ fun DagListScreen(vm: MainViewModel) {
 
 @Composable
 private fun DagRow(vm: MainViewModel, d: DagNumber) {
-    val thumb = remember(d.id) { vm.thumbnail(d)?.asImageBitmap() }
+    val thumb by produceState<ImageBitmap?>(initialValue = null, d.id) {
+        value = withContext(Dispatchers.Default) {
+            runCatching { vm.thumbnail(d)?.asImageBitmap() }.getOrNull()
+        }
+    }
     var text by remember(d.id, d.value) { mutableStateOf(BanglaDigits.toBn(d.value)) }
     val color = when (d.status) {
         DagStatus.CONFIRMED, DagStatus.EDITED -> Color(0xFF2E7D32)

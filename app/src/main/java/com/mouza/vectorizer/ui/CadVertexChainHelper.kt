@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mouza.vectorizer.MainViewModelPlotOpsHelper
+import com.mouza.vectorizer.core.CornerEditor
 import com.mouza.vectorizer.core.DagNumber
 import com.mouza.vectorizer.core.Plot
 import com.mouza.vectorizer.core.PlotMeasure
@@ -174,7 +175,7 @@ internal object CadVertexChainHelper {
         return p1 to p2
     }
 
-    /** সিলেক্ট করা পরপর বিন্দুগুলোর মাঝের সব বাহু একসাথে মুছে ফেলা (এক আনডু ধাপে)। */
+    /** সিলেক্ট করা পরপর বিন্দুগুলোর মাঝের সব বাহু একসাথে মুছে ফেলা এবং শুধু সত্যিই একা হয়ে যাওয়া বিন্দুগুলো বের করা। */
     fun deleteEdgesAlongChain(
         plots: List<Plot>,
         chain: List<Offset>,
@@ -198,6 +199,79 @@ internal object CadVertexChainHelper {
         val welded = PlotTopology.weld(curPlots, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots
         val msg = "${BanglaDigits.toBn(removed.toString())}টি বাহু একসাথে মুছে ও জোড়া হয়েছে"
         return MainViewModelPlotOpsHelper.BatchUpdateResult(welded, msg)
+    }
+
+    /** বাহু মোছার পর কেবল যে বিন্দুগুলো আর কোনো প্লটের কোণা বা বাহুর সাথে যুক্ত নেই (সত্যিই একা) সেগুলো বের করে। */
+    fun deleteEdgesWithIsolated(
+        plots: List<Plot>,
+        chain: List<Offset>,
+        hitTolPx: Float,
+        ftPerPx: Double,
+        existingFree: List<Offset>,
+    ): Pair<MainViewModelPlotOpsHelper.BatchUpdateResult, List<Offset>> {
+        val candidates = ArrayList<Offset>(chain.size + 4)
+        for (pt in chain) candidates.add(pt)
+        val matched = findChainEdges(plots, chain, tol = maxOf(hitTolPx, 6.0f))
+        for ((a, b) in matched) { candidates.add(a); candidates.add(b) }
+        val res = deleteEdgesAlongChain(plots, chain, hitTolPx, ftPerPx)
+        val updated = res.updated ?: return res to existingFree
+        val nextFree = mergeIsolatedPoints(existingFree, candidates, updated)
+        val addedCount = (nextFree.size - pruneAttachedPoints(existingFree, updated).size).coerceAtLeast(0)
+        val finalMsg = if (addedCount > 0) "${res.message} · ${BanglaDigits.toBn(addedCount.toString())}টি একা বিন্দু রাখা হয়েছে" else res.message
+        return res.copy(message = finalMsg) to nextFree
+    }
+
+    fun mergeIsolatedPoints(existingFree: List<Offset>, candidates: List<Offset>, plots: List<Plot>, tol: Float = 4.0f): List<Offset> {
+        val out = ArrayList<Offset>(pruneAttachedPoints(existingFree, plots, tol))
+        for (pt in candidates) {
+            if (isAttachedToAnyPlot(pt, plots, tol)) continue
+            if (out.any { hypot(it.x - pt.x, it.y - pt.y) <= 3.5f }) continue
+            out.add(pt)
+        }
+        return out
+    }
+
+    fun pruneAttachedPoints(freePoints: List<Offset>, plots: List<Plot>, tol: Float = 4.0f): List<Offset> {
+        if (freePoints.isEmpty()) return emptyList()
+        return freePoints.filterNot { isAttachedToAnyPlot(it, plots, tol) }
+    }
+
+    private fun isAttachedToAnyPlot(pt: Offset, plots: List<Plot>, tol: Float): Boolean {
+        for (pl in plots) {
+            val pts = pl.pts; val n = pl.n
+            for (i in 0 until n) {
+                if (hypot(pts[2 * i] - pt.x, pts[2 * i + 1] - pt.y) <= tol) return true
+            }
+            if (n >= 2 && CornerEditor.nearestEdge(pts, pt.x, pt.y).second <= (tol - 0.5f).coerceAtLeast(2.0f)) return true
+        }
+        return false
+    }
+
+    fun toggleChainPoint(chain: List<Offset>, pt: Offset, tol: Float = 3.5f): List<Offset> {
+        val idx = chain.indexOfFirst { hypot(it.x - pt.x, it.y - pt.y) <= tol }
+        return if (idx >= 0) chain.filterIndexed { i, _ -> i != idx } else chain + pt
+    }
+
+    fun hitFreePoint(pos: Offset, freePoints: List<Offset>, vp: CadDrawViewport, hitPx: Float): Offset? {
+        var best: Offset? = null
+        var bestD = hitPx
+        for (pt in freePoints) {
+            val d = hypot(vp.toScreenX(pt.x) - pos.x, vp.toScreenY(pt.y) - pos.y)
+            if (d <= bestD) { bestD = d; best = pt }
+        }
+        return best
+    }
+
+    fun drawFreePoints(scope: DrawScope, vp: CadDrawViewport, freePoints: List<Offset>) {
+        if (freePoints.isEmpty()) return
+        val accent = CadColors.Amber
+        for (pt in freePoints) {
+            val sc = Offset(vp.toScreenX(pt.x), vp.toScreenY(pt.y))
+            scope.drawCircle(accent.copy(alpha = 0.22f), 17f, sc)
+            scope.drawCircle(Color.White, 10f, sc)
+            scope.drawCircle(accent, 9f, sc, style = Stroke(width = 3f))
+            scope.drawCircle(accent, 4f, sc)
+        }
     }
 
     private val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)

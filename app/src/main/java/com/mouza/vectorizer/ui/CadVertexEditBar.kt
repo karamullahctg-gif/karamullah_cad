@@ -61,34 +61,72 @@ fun CadVertexEditBar(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        "সবুজ রিং = একাধিক প্লটের সংযোগ · যেকোনো কোণা টানুন বা ট্যাপ করুন",
-                        modifier = Modifier.weight(1f).padding(end = 6.dp),
-                        color = CadColors.TextSecondary,
-                        style = MaterialTheme.typography.labelSmall,
+                        if (chainCount > 0) "${BanglaDigits.toBn(chainCount.toString())}টি বিন্দু বাছা" else "কোণা বা বাহু ট্যাপ করুন",
+                        modifier = Modifier.weight(1f),
+                        color = if (chainCount > 0) CadColors.Cyan else CadColors.TextSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (chainCount > 0) FontWeight.Bold else FontWeight.Normal,
+                    )
+                    FilterChip(
+                        selected = chainMode,
+                        onClick = onToggleChainMode,
+                        label = { Text(if (chainCount >= 2) "${BanglaDigits.toBn(chainCount.toString())} বিন্দু" else "+ বিন্দু", style = MaterialTheme.typography.labelSmall) },
+                        leadingIcon = { Icon(Icons.Outlined.LinearScale, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CadColors.Cyan.copy(alpha = 0.2f),
+                            selectedLabelColor = CadColors.Cyan,
+                            selectedLeadingIconColor = CadColors.Cyan,
+                            containerColor = CadColors.SurfaceHigh,
+                            labelColor = CadColors.TextSecondary,
+                        ),
+                        modifier = Modifier.testTag("full_edit_chain_toggle"),
                     )
                     FilterChip(
                         selected = snapOn,
                         onClick = onToggleSnap,
                         label = { Text("স্ন্যাপ", style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Outlined.MyLocation,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = CadColors.GoldSoft,
                             selectedLabelColor = CadColors.Gold,
-                            selectedLeadingIconColor = CadColors.Gold,
                             containerColor = CadColors.SurfaceHigh,
                             labelColor = CadColors.TextSecondary,
                         ),
                         modifier = Modifier.testTag("full_edit_snap_toggle"),
                     )
+                    IconButton(onClick = onClearSelection, modifier = Modifier.testTag("full_edit_close_button")) {
+                        Icon(Icons.Outlined.Close, contentDescription = "বন্ধ করুন", tint = CadColors.TextSecondary, modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (chainCount >= 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(
+                            onClick = onAddChainEdge,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.Cyan.copy(alpha = 0.18f), contentColor = CadColors.Cyan),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_add_chain_edge"),
+                        ) {
+                            Icon(Icons.Outlined.AddCircleOutline, contentDescription = "বাহু যোগ", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("বাহু যোগ", maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        FilledTonalButton(
+                            onClick = onDeleteChainEdge,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = CadColors.Coral.copy(alpha = 0.18f), contentColor = CadColors.Coral),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_delete_chain_edge"),
+                        ) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "বাহু মোছা", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("বাহু মোছা", maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             } else {
                 Row(
@@ -149,10 +187,10 @@ fun CadVertexEditBar(
                         ),
                         modifier = Modifier.testTag("full_edit_snap_toggle_sel"),
                     )
-                    IconButton(onClick = onClearSelection) {
+                    IconButton(onClick = onClearSelection, modifier = Modifier.testTag("full_edit_close_button")) {
                         Icon(
                             Icons.Outlined.Close,
-                            contentDescription = "নির্বাচন বাদ দিন",
+                            contentDescription = "বন্ধ করুন",
                             tint = CadColors.TextSecondary,
                             modifier = Modifier.size(18.dp),
                         )

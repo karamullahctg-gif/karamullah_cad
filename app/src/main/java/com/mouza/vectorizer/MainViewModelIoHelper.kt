@@ -35,6 +35,32 @@ import java.util.zip.ZipOutputStream
 
 internal object MainViewModelIoHelper {
 
+    data class StartupSnapshot(
+        val savedProjects: List<com.mouza.vectorizer.data.SavedProjectSummary>,
+        val meta: com.mouza.vectorizer.ocr.ModelMeta,
+        val hasPlotKindModel: Boolean,
+        val hasPondHatchModel: Boolean,
+        val storeCounts: Map<String, Int>,
+        val plotStoreCounts: Map<String, Int>,
+        val hatchStoreCounts: Map<String, Int>,
+    )
+
+    fun loadStartupSnapshot(
+        app: Application,
+        projectStore: com.mouza.vectorizer.data.ProjectStore,
+        store: TrainingStore,
+        plotStore: com.mouza.vectorizer.training.PlotTrainingStore,
+        hatchStore: com.mouza.vectorizer.training.PlotHatchStore,
+    ): StartupSnapshot = StartupSnapshot(
+        savedProjects = runCatching { projectStore.list() }.getOrDefault(emptyList()),
+        meta = com.mouza.vectorizer.ocr.ModelMeta.load(app),
+        hasPlotKindModel = MainViewModelPlotTrainHelper.hasPlotKindModel(app),
+        hasPondHatchModel = MainViewModelPlotTrainHelper.hasPondHatchModel(app),
+        storeCounts = runCatching { store.counts() }.getOrDefault(emptyMap()),
+        plotStoreCounts = runCatching { plotStore.counts() }.getOrDefault(emptyMap()),
+        hatchStoreCounts = runCatching { hatchStore.counts() }.getOrDefault(emptyMap()),
+    )
+
     fun resolveDisplayName(app: Application, uri: Uri): String {
         return runCatching {
             app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->

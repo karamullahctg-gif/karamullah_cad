@@ -12,6 +12,8 @@ import com.mouza.vectorizer.App
 import com.mouza.vectorizer.MainViewModel
 import com.mouza.vectorizer.ui.theme.CadColors
 import com.mouza.vectorizer.ui.theme.RobiCadTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.opencv.android.OpenCVLoader
 
 @Composable
@@ -22,10 +24,12 @@ fun MouzaVectorScreen(
     val context = LocalContext.current
 
     LaunchedEffect(Unit) {
-        try {
-            OpenCVLoader.initLocal()
-        } catch (e: Exception) {
-            e.printStackTrace()
+        withContext(Dispatchers.Default) {
+            try {
+                OpenCVLoader.initLocal()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
     }
 

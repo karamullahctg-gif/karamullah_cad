@@ -37,6 +37,8 @@ import com.mouza.vectorizer.core.Plot
 import com.mouza.vectorizer.core.PlotMeasure
 import com.mouza.vectorizer.ocr.BanglaDigits
 import com.mouza.vectorizer.ui.theme.CadColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -71,27 +73,31 @@ fun PlotInfoSheet(
     var savedFeedback by remember(plot.id) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    val cropBmp: Bitmap? = remember(plot.id, scanPreview) {
-        val sp = scanPreview ?: return@remember null
-        if (mapWidth <= 0 || mapHeight <= 0 || plot.n < 3) return@remember null
-        runCatching {
-            var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
-            var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-            for (i in 0 until plot.n) {
-                val x = plot.pts[2 * i]; val y = plot.pts[2 * i + 1]
-                if (x < minX) minX = x; if (y < minY) minY = y
-                if (x > maxX) maxX = x; if (y > maxY) maxY = y
-            }
-            val padX = ((maxX - minX) * 0.25f).coerceAtLeast(30f)
-            val padY = ((maxY - minY) * 0.25f).coerceAtLeast(30f)
-            val sx = sp.width.toFloat() / mapWidth
-            val sy = sp.height.toFloat() / mapHeight
-            val x0 = ((minX - padX) * sx).roundToInt().coerceIn(0, sp.width - 2)
-            val y0 = ((minY - padY) * sy).roundToInt().coerceIn(0, sp.height - 2)
-            val x1 = ((maxX + padX) * sx).roundToInt().coerceIn(x0 + 1, sp.width)
-            val y1 = ((maxY + padY) * sy).roundToInt().coerceIn(y0 + 1, sp.height)
-            Bitmap.createBitmap(sp, x0, y0, x1 - x0, y1 - y0)
-        }.getOrNull()
+    val cropImg by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, plot.id, scanPreview) {
+        val sp = scanPreview ?: run { value = null; return@produceState }
+        if (sp.isRecycled || mapWidth <= 0 || mapHeight <= 0 || plot.n < 3) { value = null; return@produceState }
+        val ptsCopy = plot.pts.copyOf()
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                if (sp.isRecycled) return@runCatching null
+                var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
+                var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+                for (i in 0 until ptsCopy.size / 2) {
+                    val x = ptsCopy[2 * i]; val y = ptsCopy[2 * i + 1]
+                    if (x < minX) minX = x; if (y < minY) minY = y
+                    if (x > maxX) maxX = x; if (y > maxY) maxY = y
+                }
+                val padX = ((maxX - minX) * 0.25f).coerceAtLeast(30f)
+                val padY = ((maxY - minY) * 0.25f).coerceAtLeast(30f)
+                val sx = sp.width.toFloat() / mapWidth
+                val sy = sp.height.toFloat() / mapHeight
+                val x0 = ((minX - padX) * sx).roundToInt().coerceIn(0, sp.width - 2)
+                val y0 = ((minY - padY) * sy).roundToInt().coerceIn(0, sp.height - 2)
+                val x1 = ((maxX + padX) * sx).roundToInt().coerceIn(x0 + 1, sp.width)
+                val y1 = ((maxY + padY) * sy).roundToInt().coerceIn(y0 + 1, sp.height)
+                Bitmap.createBitmap(sp, x0, y0, x1 - x0, y1 - y0).asImageBitmap()
+            }.getOrNull()
+        }
     }
 
     ModalBottomSheet(
@@ -185,7 +191,8 @@ fun PlotInfoSheet(
             }
 
             // মূল স্ক্যান থেকে ক্রপ ছবি
-            if (cropBmp != null) {
+            val loadedCrop = cropImg
+            if (loadedCrop != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().height(120.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -193,7 +200,7 @@ fun PlotInfoSheet(
                     border = BorderStroke(1.dp, CadColors.Border),
                 ) {
                     Image(
-                        bitmap = remember(cropBmp) { cropBmp.asImageBitmap() },
+                        bitmap = loadedCrop,
                         contentDescription = "প্লটের মূল স্ক্যান",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize().padding(4.dp),

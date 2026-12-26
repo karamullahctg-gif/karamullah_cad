@@ -185,54 +185,121 @@ private fun packedEdgeKey(ax: Float, ay: Float, bx: Float, by: Float): Long {
     return (lx0 shl 48) or (ly0 shl 32) or (lx1 shl 16) or ly1
 }
 
-fun buildPlotCache(plots: List<Plot>, ftPerPx: Double): List<CachedPlotGeom> {
-    return plots.map { p ->
-        val xy = p.pts
-        val n = xy.size / 2
-        var minX = Float.MAX_VALUE
-        var minY = Float.MAX_VALUE
-        var maxX = -Float.MAX_VALUE
-        var maxY = -Float.MAX_VALUE
-        var sx = 0.0
-        var sy = 0.0
-        var signedArea = 0.0
-        val sides = DoubleArray(n)
-        val sideLabels = Array(n) { "" }
-        val edgeKeys = LongArray(n)
-        for (i in 0 until n) {
-            val x0 = xy[2 * i]
-            val y0 = xy[2 * i + 1]
-            val j = (i + 1) % n
-            val x1 = xy[2 * j]
-            val y1 = xy[2 * j + 1]
-            if (x0 < minX) minX = x0
-            if (y0 < minY) minY = y0
-            if (x0 > maxX) maxX = x0
-            if (y0 > maxY) maxY = y0
-            val cross = x0.toDouble() * y1.toDouble() - x1.toDouble() * y0.toDouble()
-            signedArea += cross
-            sx += (x0 + x1) * cross
-            sy += (y0 + y1) * cross
-            val pxLen = kotlin.math.hypot((x1 - x0).toDouble(), (y1 - y0).toDouble())
-            val ft = p.sideOverrideFt[i] ?: (pxLen * ftPerPx)
-            sides[i] = ft
-            sideLabels[i] = com.mouza.vectorizer.ocr.BanglaDigits.toBn(String.format(java.util.Locale.US, "%.1f'", ft))
-            edgeKeys[i] = packedEdgeKey(x0, y0, x1, y1)
+fun buildPlotCache(plots: List<Plot>, ftPerPx: Double): List<CachedPlotGeom> =
+    plots.map { buildSinglePlotCache(it, ftPerPx) }
+
+/**
+ * লাইভ কোণা/বাহু ড্র্যাগের সময় অপরিবর্তিত প্লটের CachedPlotGeom পুনঃব্যবহার করে।
+ * এতে বড় নকশায় শুধু নড়া ১–৪টি প্লটের মাপ ও বাংলা লেবেল পুনর্গণনা হয় — ফলাফল হুবহু এক, স্পিড অনেক বেশি।
+ */
+internal class PlotCacheHolder {
+    private var lastPlots: List<Plot> = emptyList()
+    private var lastFtPerPx: Double = Double.NaN
+    private var lastCache: List<CachedPlotGeom> = emptyList()
+    private var lastTotalDecimal: Double = 0.0
+
+    fun get(plots: List<Plot>, ftPerPx: Double): Pair<List<CachedPlotGeom>, Double> {
+        if (plots === lastPlots && ftPerPx == lastFtPerPx) {
+            return lastCache to lastTotalDecimal
         }
-        val areaPx = kotlin.math.abs(signedArea) * 0.5
-        val cx: Float
-        val cy: Float
-        if (kotlin.math.abs(signedArea) > 1e-3) {
-            cx = (sx / (3.0 * signedArea)).toFloat().coerceIn(minX, maxX)
-            cy = (sy / (3.0 * signedArea)).toFloat().coerceIn(minY, maxY)
+        val canIncremental = ftPerPx == lastFtPerPx &&
+            lastCache.size == plots.size &&
+            lastPlots.size == plots.size &&
+            plots.isNotEmpty()
+
+        val nextCache: List<CachedPlotGeom>
+        val nextTotal: Double
+        if (canIncremental) {
+            var sameIds = true
+            for (i in plots.indices) {
+                if (plots[i].id != lastPlots[i].id) { sameIds = false; break }
+            }
+            if (sameIds) {
+                val out = ArrayList<CachedPlotGeom>(plots.size)
+                var total = 0.0
+                for (i in plots.indices) {
+                    val p = plots[i]
+                    val cached = if (p === lastPlots[i]) lastCache[i] else buildSinglePlotCache(p, ftPerPx)
+                    out.add(cached)
+                    total += cached.areaDecimal
+                }
+                nextCache = out
+                nextTotal = total
+            } else {
+                val prevById = HashMap<Int, CachedPlotGeom>(lastCache.size)
+                for (c in lastCache) prevById[c.plot.id] = c
+                val out = ArrayList<CachedPlotGeom>(plots.size)
+                var total = 0.0
+                for (p in plots) {
+                    val prev = prevById[p.id]
+                    val cached = if (prev != null && prev.plot === p) prev else buildSinglePlotCache(p, ftPerPx)
+                    out.add(cached)
+                    total += cached.areaDecimal
+                }
+                nextCache = out
+                nextTotal = total
+            }
         } else {
-            cx = (minX + maxX) * 0.5f
-            cy = (minY + maxY) * 0.5f
+            val out = buildPlotCache(plots, ftPerPx)
+            var total = 0.0
+            for (c in out) total += c.areaDecimal
+            nextCache = out
+            nextTotal = total
         }
-        val decimal = areaPx * ftPerPx * ftPerPx / 435.6
-        val kindTag = if (p.kind != com.mouza.vectorizer.core.PlotKind.PLOT) " [${p.kind.shortBn}]" else ""
-        val dagLabel = com.mouza.vectorizer.ocr.BanglaDigits.toBn(p.dag) + kindTag
-        val areaLabel = com.mouza.vectorizer.ocr.BanglaDigits.toBn(String.format(java.util.Locale.US, "%.2f", decimal)) + " শতক"
-        CachedPlotGeom(p, minX, minY, maxX, maxY, cx, cy, decimal, sides, dagLabel, areaLabel, sideLabels, edgeKeys)
+        lastPlots = plots
+        lastFtPerPx = ftPerPx
+        lastCache = nextCache
+        lastTotalDecimal = nextTotal
+        return nextCache to nextTotal
     }
+}
+
+private fun buildSinglePlotCache(p: Plot, ftPerPx: Double): CachedPlotGeom {
+    val xy = p.pts
+    val n = xy.size / 2
+    var minX = Float.MAX_VALUE
+    var minY = Float.MAX_VALUE
+    var maxX = -Float.MAX_VALUE
+    var maxY = -Float.MAX_VALUE
+    var sx = 0.0
+    var sy = 0.0
+    var signedArea = 0.0
+    val sides = DoubleArray(n)
+    val sideLabels = Array(n) { "" }
+    val edgeKeys = LongArray(n)
+    for (i in 0 until n) {
+        val x0 = xy[2 * i]
+        val y0 = xy[2 * i + 1]
+        val j = (i + 1) % n
+        val x1 = xy[2 * j]
+        val y1 = xy[2 * j + 1]
+        if (x0 < minX) minX = x0
+        if (y0 < minY) minY = y0
+        if (x0 > maxX) maxX = x0
+        if (y0 > maxY) maxY = y0
+        val cross = x0.toDouble() * y1.toDouble() - x1.toDouble() * y0.toDouble()
+        signedArea += cross
+        sx += (x0 + x1) * cross
+        sy += (y0 + y1) * cross
+        val pxLen = kotlin.math.hypot((x1 - x0).toDouble(), (y1 - y0).toDouble())
+        val ft = p.sideOverrideFt[i] ?: (pxLen * ftPerPx)
+        sides[i] = ft
+        sideLabels[i] = com.mouza.vectorizer.ocr.BanglaDigits.toBn(String.format(java.util.Locale.US, "%.1f'", ft))
+        edgeKeys[i] = packedEdgeKey(x0, y0, x1, y1)
+    }
+    val areaPx = kotlin.math.abs(signedArea) * 0.5
+    val cx: Float
+    val cy: Float
+    if (kotlin.math.abs(signedArea) > 1e-3) {
+        cx = (sx / (3.0 * signedArea)).toFloat().coerceIn(minX, maxX)
+        cy = (sy / (3.0 * signedArea)).toFloat().coerceIn(minY, maxY)
+    } else {
+        cx = (minX + maxX) * 0.5f
+        cy = (minY + maxY) * 0.5f
+    }
+    val decimal = areaPx * ftPerPx * ftPerPx / 435.6
+    val kindTag = if (p.kind != com.mouza.vectorizer.core.PlotKind.PLOT) " [${p.kind.shortBn}]" else ""
+    val dagLabel = com.mouza.vectorizer.ocr.BanglaDigits.toBn(p.dag) + kindTag
+    val areaLabel = com.mouza.vectorizer.ocr.BanglaDigits.toBn(String.format(java.util.Locale.US, "%.2f", decimal)) + " শতক"
+    return CachedPlotGeom(p, minX, minY, maxX, maxY, cx, cy, decimal, sides, dagLabel, areaLabel, sideLabels, edgeKeys)
 }

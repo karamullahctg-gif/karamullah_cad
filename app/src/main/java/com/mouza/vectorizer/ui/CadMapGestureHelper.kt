@@ -43,13 +43,23 @@ internal object CadMapGestureHelper {
         vs: IntSize,
         vertexHitPx: Float,
     ): List<Pair<Int, Int>> {
+        val bs = if (vs.width == 0 || vs.height == 0) 1f else minOf(vs.width / mapW, vs.height / mapH) * 0.96f
+        val hvw = vs.width * 0.5f
+        val hvh = vs.height * 0.5f
+        val ox0 = (vs.width - mapW * bs) * 0.5f - hvw
+        val oy0 = (vs.height - mapH * bs) * 0.5f - hvh
+        val tx = hvw + p.x
+        val ty = hvh + p.y
         var bestPid = -1
         var bestVi = -1
         var bestD = vertexHitPx
         for (pl in list) {
-            for (i in 0 until pl.n) {
-                val s = worldToScreen(pl.pts[2 * i], pl.pts[2 * i + 1], mapW, mapH, z, p, vs)
-                val d = hypot(s.x - pos.x, s.y - pos.y)
+            val pts = pl.pts
+            val n = pl.n
+            for (i in 0 until n) {
+                val sx = (pts[2 * i] * bs + ox0) * z + tx
+                val sy = (pts[2 * i + 1] * bs + oy0) * z + ty
+                val d = hypot(sx - pos.x, sy - pos.y)
                 if (d < bestD) {
                     bestD = d
                     bestPid = pl.id
@@ -79,16 +89,26 @@ internal object CadMapGestureHelper {
         vs: IntSize,
         edgeHitPx: Float,
     ): EdgeDragCluster? {
+        val bs = if (vs.width == 0 || vs.height == 0) 1f else minOf(vs.width / mapW, vs.height / mapH) * 0.96f
+        val hvw = vs.width * 0.5f
+        val hvh = vs.height * 0.5f
+        val ox0 = (vs.width - mapW * bs) * 0.5f - hvw
+        val oy0 = (vs.height - mapH * bs) * 0.5f - hvh
+        val tx = hvw + p.x
+        val ty = hvh + p.y
         var bestPlot: Plot? = null
         var bestEdge = -1
         var bestD = edgeHitPx
         for (pl in list) {
+            val pts = pl.pts
             val n = pl.n
             for (i in 0 until n) {
                 val j = (i + 1) % n
-                val sA = worldToScreen(pl.pts[2 * i], pl.pts[2 * i + 1], mapW, mapH, z, p, vs)
-                val sB = worldToScreen(pl.pts[2 * j], pl.pts[2 * j + 1], mapW, mapH, z, p, vs)
-                val (d, t) = CornerEditor.segDist(pos.x, pos.y, sA.x, sA.y, sB.x, sB.y)
+                val sAx = (pts[2 * i] * bs + ox0) * z + tx
+                val sAy = (pts[2 * i + 1] * bs + oy0) * z + ty
+                val sBx = (pts[2 * j] * bs + ox0) * z + tx
+                val sBy = (pts[2 * j + 1] * bs + oy0) * z + ty
+                val (d, t) = CornerEditor.segDist(pos.x, pos.y, sAx, sAy, sBx, sBy)
                 if (d < bestD && t in 0.14f..0.86f) {
                     bestD = d
                     bestPlot = pl
@@ -165,7 +185,7 @@ internal object CadMapGestureHelper {
         }
     }
 
-    /** একটি সাধারণ বাহুর দুই প্রান্তকে (ও যুক্ত সব পাশের প্লটকে) একসাথে (dx, dy) সরানো। */
+    /** একটি সাধারণ বাহুর দুই প্রান্তকে (ও যুক্ত সব পাশের প্লটকে) এক পাসে (dx, dy) সরানো। */
     fun moveEdgeCluster(
         base: List<Plot>,
         edge: EdgeDragCluster,
@@ -178,8 +198,19 @@ internal object CadMapGestureHelper {
         val nay = (edge.ay + dy).coerceIn(0f, mapH)
         val nbx = (edge.bx + dx).coerceIn(0f, mapW)
         val nby = (edge.by + dy).coerceIn(0f, mapH)
-        val step1 = moveCluster(base, edge.clusterA, nax, nay)
-        return moveCluster(step1, edge.clusterB, nbx, nby)
+        val aByPlot = HashMap<Int, MutableList<Int>>(edge.clusterA.size)
+        for ((pid, vi) in edge.clusterA) aByPlot.getOrPut(pid) { ArrayList(2) }.add(vi)
+        val bByPlot = HashMap<Int, MutableList<Int>>(edge.clusterB.size)
+        for ((pid, vi) in edge.clusterB) bByPlot.getOrPut(pid) { ArrayList(2) }.add(vi)
+        return base.map { pl ->
+            val aVis = aByPlot[pl.id]
+            val bVis = bByPlot[pl.id]
+            if (aVis == null && bVis == null) return@map pl
+            val np = pl.pts.copyOf()
+            if (aVis != null) for (vi in aVis) if (vi in 0 until pl.n) { np[2 * vi] = nax; np[2 * vi + 1] = nay }
+            if (bVis != null) for (vi in bVis) if (vi in 0 until pl.n) { np[2 * vi] = nbx; np[2 * vi + 1] = nby }
+            pl.copy(pts = np, edited = true)
+        }
     }
 
     /**

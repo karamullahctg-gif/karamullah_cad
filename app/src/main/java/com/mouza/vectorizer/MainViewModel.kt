@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mouza.vectorizer.core.CornerEditor
@@ -78,31 +81,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _customLines = MutableStateFlow<List<Polyline>>(emptyList())
     val customLines: StateFlow<List<Polyline>> = _customLines
 
-    // ---------- মডেল ও প্রশিক্ষণ ডেটা ----------
+    // ---------- মডেল ও প্রশিক্ষণ ডেটা (ব্যাকগ্রাউন্ড IO-তে লোড যাতে টুল ওপেন ফাস্ট থাকে) ----------
     private val prefs = app.getSharedPreferences("model", android.content.Context.MODE_PRIVATE)
     val store = TrainingStore(app)
-    val meta = ModelMeta.load(app)
+    var meta: ModelMeta by mutableStateOf(ModelMeta.LEGACY); private set
 
-    /** ব্যবহারকারীর ক্যালিব্রেট করা থ্রেশহোল্ড (না থাকলে মডেলের meta-র মান) */
-    private val _threshold = MutableStateFlow(prefs.getFloat("threshold", meta.confirmThreshold))
+    private val _threshold = MutableStateFlow(prefs.getFloat("threshold", ModelMeta.LEGACY.confirmThreshold))
     val threshold: StateFlow<Float> = _threshold
-    /** সর্বোচ্চ দাগ নম্বর (০ = অনুমান) */
     private val _maxDag = MutableStateFlow(prefs.getInt("max_dag", 0))
     val maxDag: StateFlow<Int> = _maxDag
-
     private val _deleted = MutableStateFlow<List<DagNumber>>(emptyList())
     val deleted: StateFlow<List<DagNumber>> = _deleted
     private var negatives: HardNegativeMiner.Result? = null
 
-    private val _storeCounts = MutableStateFlow(store.counts())
+    private val _storeCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val storeCounts: StateFlow<Map<String, Int>> = _storeCounts
     val plotStore = com.mouza.vectorizer.training.PlotTrainingStore(app)
     val hatchStore = com.mouza.vectorizer.training.PlotHatchStore(app)
-    val hasPlotKindModel: Boolean = MainViewModelPlotTrainHelper.hasPlotKindModel(app)
-    val hasPondHatchModel: Boolean = MainViewModelPlotTrainHelper.hasPondHatchModel(app)
-    private val _plotStoreCounts = MutableStateFlow(plotStore.counts())
+    var hasPlotKindModel: Boolean by mutableStateOf(false); private set
+    var hasPondHatchModel: Boolean by mutableStateOf(false); private set
+    private val _plotStoreCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val plotStoreCounts: StateFlow<Map<String, Int>> = _plotStoreCounts
-    private val _hatchStoreCounts = MutableStateFlow(hatchStore.counts())
+    private val _hatchStoreCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val hatchStoreCounts: StateFlow<Map<String, Int>> = _hatchStoreCounts
     private val _busy = MutableStateFlow<String?>(null)
     val busy: StateFlow<String?> = _busy
@@ -120,8 +120,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var currentProjectId: String? = null
 
     private val projectStore = com.mouza.vectorizer.data.ProjectStore(app)
-    private val _savedProjects = MutableStateFlow(projectStore.list())
+    private val _savedProjects = MutableStateFlow<List<com.mouza.vectorizer.data.SavedProjectSummary>>(emptyList())
     val savedProjects: StateFlow<List<com.mouza.vectorizer.data.SavedProjectSummary>> = _savedProjects
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = MainViewModelIoHelper.loadStartupSnapshot(app, projectStore, store, plotStore, hatchStore)
+            withContext(Dispatchers.Main.immediate) {
+                _savedProjects.value = s.savedProjects; meta = s.meta
+                if (!prefs.contains("threshold")) _threshold.value = s.meta.confirmThreshold
+                hasPlotKindModel = s.hasPlotKindModel; hasPondHatchModel = s.hasPondHatchModel
+                _storeCounts.value = s.storeCounts; _plotStoreCounts.value = s.plotStoreCounts; _hatchStoreCounts.value = s.hatchStoreCounts
+            }
+        }
+    }
 
     // এডিট ও ট্যাব বদলের পরেও ম্যাপের জুম, প্যান ও মোড অক্ষত রাখতে ViewModel-এ সংরক্ষণ
     var mapZoom: Float = 1f
@@ -682,19 +694,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _lastMsg = MutableStateFlow<String?>(null)
     val lastMsg: StateFlow<String?> = _lastMsg
 
-    /**
-     * এই নকশা থেকে ফোনের প্রশিক্ষণ ডেটায় যোগ:
-     *  - হাতে যাচাই/সংশোধিত নম্বরের অঙ্ক (map_)
-     *  - মুছে ফেলা বক্স → junk_text (map_)
-     *  - স্বয়ংক্রিয় কঠিন নেগেটিভ: junk_line, junk_dot (neg_)
-     *  - includeAuto হলে খুব উঁচু আত্মবিশ্বাসের (≥০.৯৯) নিশ্চিত নম্বরও (auto_), নিয়ম ভঙ্গ না থাকলে
-     */
+    /** এই নকশা থেকে যাচাই/মুছে ফেলা অঙ্ক ও কঠিন নেগেটিভ প্রশিক্ষণ ডেটায় যোগ। */
     fun saveTrainingFromMap(includeAuto: Boolean) {
         val text = textMask ?: return
         val tag = System.currentTimeMillis().toString(36)
-        work("এই নকশার ডেটা সংরক্ষণ হচ্ছে…") {
-            MainViewModelIoHelper.saveTrainingFromMap(text, _dags.value, _deleted.value, negatives, store, includeAuto, tag)
-        }
+        work("এই নকশার ডেটা সংরক্ষণ হচ্ছে…") { MainViewModelIoHelper.saveTrainingFromMap(text, _dags.value, _deleted.value, negatives, store, includeAuto, tag) }
     }
 
     fun generateSynthetic(count: Int) {
@@ -747,39 +751,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             setPlots(updated); _busy.value = null; _lastMsg.value = msg; _toast.value = msg
         }
     }
-    fun savePlotTrainingFromMap(includeAuto: Boolean) = workPlot("প্লট প্যাচ সংরক্ষণ হচ্ছে…") {
-        MainViewModelPlotTrainHelper.saveAllPlotsToTraining(getApplication(), plotStore, _plots.value, gray, textMask, includeAuto)
-    }
+    fun savePlotTrainingFromMap(includeAuto: Boolean) = workPlot("প্লট প্যাচ সংরক্ষণ হচ্ছে…") { MainViewModelPlotTrainHelper.saveAllPlotsToTraining(getApplication(), plotStore, _plots.value, gray, textMask, includeAuto) }
     fun clearPlotTraining(prefix: String?) = workPlot("প্লট ডেটা মুছে ফেলা হচ্ছে…") { plotStore.clear(prefix); "প্লট ট্রেনিং ডেটা মুছে ফেলা হয়েছে" }
     fun sharePlotTrainingData(onIntent: (Intent) -> Unit) = viewModelScope.launch {
         _busy.value = "প্লট ডেটা ZIP তৈরি হচ্ছে…"
         val intent = withContext(Dispatchers.IO) { MainViewModelPlotTrainHelper.buildSharePlotTrainingIntent(getApplication(), plotStore) }
         _busy.value = null; onIntent(Intent.createChooser(intent, "প্লট ট্রেনিং ডেটা শেয়ার"))
     }
-    fun saveHatchTrainingFromMap(includeAuto: Boolean) = workPlot("হ্যাচ স্ট্রিপ (64×32) সংরক্ষণ হচ্ছে…") {
-        MainViewModelPlotTrainHelper.saveHatchStripsFromMap(hatchStore, _plots.value, gray, includeAuto)
-    }
+    fun saveHatchTrainingFromMap(includeAuto: Boolean) = workPlot("হ্যাচ স্ট্রিপ (64×32) সংরক্ষণ হচ্ছে…") { MainViewModelPlotTrainHelper.saveHatchStripsFromMap(hatchStore, _plots.value, gray, includeAuto) }
     fun clearHatchTraining(prefix: String?) = workPlot("হ্যাচ ডেটা মুছে ফেলা হচ্ছে…") { hatchStore.clear(prefix); "হ্যাচ ট্রেনিং ডেটা মুছে ফেলা হয়েছে" }
     fun shareHatchTrainingData(onIntent: (Intent) -> Unit) = viewModelScope.launch {
         _busy.value = "হ্যাচ ডেটা ZIP তৈরি হচ্ছে…"
         val intent = withContext(Dispatchers.IO) { MainViewModelPlotTrainHelper.buildShareHatchTrainingIntent(getApplication(), hatchStore) }
         _busy.value = null; onIntent(Intent.createChooser(intent, "হ্যাচ ট্রেনিং ডেটা শেয়ার"))
     }
-
-    /** তালিকায় দেখানোর জন্য বক্সের আশপাশের ছোট ছবি */
     fun thumbnail(d: DagNumber): Bitmap? = gray?.let { MainViewModelIoHelper.createThumbnail(it, d) }
-
     private fun bForSave(): MapResult? = baseResult?.with(dags = _dags.value, plots = _plots.value, scale = _scale.value, lines = _lines.value)
     private fun current(): MapResult? = baseResult?.with(dags = _dags.value, plots = _plots.value, scale = _scale.value, lines = _lines.value + _customLines.value)
-
-    /** সব ফাইল তৈরি করে শেয়ার মেনু খোলে। */
     fun exportAll(onIntent: (Intent) -> Unit) {
         val r = current() ?: return
         viewModelScope.launch {
             val prev = _state.value
             val intent = withContext(Dispatchers.IO) { MainViewModelIoHelper.buildExportAllIntent(getApplication(), r, textMask, _deleted.value) }
-            _state.value = prev
-            onIntent(Intent.createChooser(intent, "ফাইল শেয়ার করুন"))
+            _state.value = prev; onIntent(Intent.createChooser(intent, "ফাইল শেয়ার করুন"))
         }
     }
 
