@@ -41,6 +41,9 @@ data class CadCanvasSettings(
     val showSides: Boolean = false,
     val showRawLines: Boolean = true,
     val strokeWidth: Float = 1.4f,
+    val dagFontScale: Float = 1.0f,
+    val areaFontScale: Float = 1.0f,
+    val sideFontScale: Float = 1.0f,
     val beforeAfter: Boolean = false,
     val colorizePlots: Boolean = true,
 ) {

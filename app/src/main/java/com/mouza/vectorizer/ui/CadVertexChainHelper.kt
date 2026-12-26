@@ -1,0 +1,297 @@
+package com.mouza.vectorizer.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mouza.vectorizer.MainViewModelPlotOpsHelper
+import com.mouza.vectorizer.core.DagNumber
+import com.mouza.vectorizer.core.Plot
+import com.mouza.vectorizer.core.PlotMeasure
+import com.mouza.vectorizer.core.PlotOps
+import com.mouza.vectorizer.core.PlotTopology
+import com.mouza.vectorizer.ocr.BanglaDigits
+import com.mouza.vectorizer.ui.theme.CadColors
+import kotlin.math.abs
+import kotlin.math.hypot
+
+/**
+ * একাধিক বিন্দু (চেইন: ১ → ২ → ৩…) সিলেক্ট করে একসাথে বাহু যোগ (সোজা বা L-আকৃতির ভাঁজ)
+ * অথবা মাঝের সবগুলো বাহু একসাথে মুছে ফেলার সহায়ক ইঞ্জিন ও ওভারলে।
+ */
+internal object CadVertexChainHelper {
+
+    /** সিলেক্ট করা পরপর বিন্দুগুলোর মাঝে যে আসল প্লট বাহুগুলো বিদ্যমান আছে, সেগুলো খুঁজে বের করে। */
+    fun findChainEdges(plots: List<Plot>, chain: List<Offset>, tol: Float = 4.5f): List<Pair<Offset, Offset>> {
+        if (chain.size < 2) return emptyList()
+        val found = ArrayList<Pair<Offset, Offset>>()
+        for (k in 0 until chain.size - 1) {
+            val a = chain[k]; val b = chain[k + 1]
+            val hasEdge = plots.any { pl ->
+                val n = pl.n
+                (0 until n).any { i ->
+                    val j = (i + 1) % n
+                    val px = pl.pts[2 * i]; val py = pl.pts[2 * i + 1]
+                    val qx = pl.pts[2 * j]; val qy = pl.pts[2 * j + 1]
+                    (hypot(px - a.x, py - a.y) <= tol && hypot(qx - b.x, qy - b.y) <= tol) ||
+                        (hypot(px - b.x, py - b.y) <= tol && hypot(qx - a.x, qy - a.y) <= tol)
+                }
+            }
+            if (hasEdge) found.add(a to b)
+        }
+        return found
+    }
+
+    /**
+     * একাধিক বিন্দু বরাবর নতুন বাহু যোগ:
+     * ১) যদি ৩+ বিন্দু হয় এবং শুরু ও শেষ বিন্দু একই প্লটের সীমানায় থাকে আর মাঝের বিন্দুগুলো ভেতরে থাকে,
+     *    তবে ওই সম্পূর্ণ ভাঁজযুক্ত (bent/L-shape) রেখা বরাবর প্লটটিকে ২ ভাগ করে।
+     * ২) নতুবা প্রতিটি পরপর জোড়া বিন্দু বরাবর বাহু যোগ করে ও সবশেষে জালটি (weld) মিলিয়ে দেয়।
+     */
+    fun addEdgesAlongChain(
+        plots: List<Plot>,
+        dags: List<DagNumber>,
+        chain: List<Offset>,
+        snapTolPx: Float,
+        initialNextId: Int,
+        ftPerPx: Double,
+    ): MainViewModelPlotOpsHelper.BatchUpdateResult {
+        if (chain.size < 2) return MainViewModelPlotOpsHelper.BatchUpdateResult(null, "কমপক্ষে ২টি বিন্দু বাছাই করুন")
+
+        if (chain.size >= 3) {
+            val bentRes = trySplitSinglePlotByPolyline(plots, dags, chain, snapTolPx, initialNextId, ftPerPx)
+            if (bentRes != null) return bentRes
+        }
+
+        var curPlots = plots
+        var nextId = initialNextId
+        var addedSegs = 0
+        var lastErr = "বিন্দুগুলো প্লটের সীমানায় রেখে চেষ্টা করুন"
+        for (k in 0 until chain.size - 1) {
+            val a = chain[k]; val b = chain[k + 1]
+            val res = MainViewModelPlotOpsHelper.computeDrawEdge(curPlots, dags, a.x, a.y, b.x, b.y, snapTolPx, nextId, ftPerPx)
+            if (res.updated != null) {
+                curPlots = res.updated
+                nextId = (curPlots.maxOfOrNull { it.id } ?: nextId) + 1
+                addedSegs++
+            } else {
+                lastErr = res.message
+            }
+        }
+        if (addedSegs == 0) return MainViewModelPlotOpsHelper.BatchUpdateResult(null, lastErr)
+        val welded = PlotTopology.weld(curPlots, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots
+        val msg = "${BanglaDigits.toBn(addedSegs.toString())}টি নতুন বাহু যুক্ত ও জাল মেলানো হয়েছে"
+        return MainViewModelPlotOpsHelper.BatchUpdateResult(welded, msg)
+    }
+
+    private fun trySplitSinglePlotByPolyline(
+        plots: List<Plot>,
+        dags: List<DagNumber>,
+        chain: List<Offset>,
+        snapTolPx: Float,
+        nextId: Int,
+        ftPerPx: Double,
+    ): MainViewModelPlotOpsHelper.BatchUpdateResult? {
+        val start = chain.first(); val end = chain.last()
+        val mids = chain.subList(1, chain.lastIndex)
+        val reach = maxOf(snapTolPx * 1.6f, 10f)
+        val candidate = plots.firstOrNull { pl ->
+            mids.all { PlotMeasure.contains(pl.pts, it.x, it.y) } &&
+                hypot(PlotOps.project(pl.pts, start.x, start.y, reach).x - start.x, PlotOps.project(pl.pts, start.x, start.y, reach).y - start.y) <= reach &&
+                hypot(PlotOps.project(pl.pts, end.x, end.y, reach).x - end.x, PlotOps.project(pl.pts, end.x, end.y, reach).y - end.y) <= reach
+        } ?: return null
+
+        val pa = PlotOps.project(candidate.pts, start.x, start.y, reach)
+        val pb = PlotOps.project(candidate.pts, end.x, end.y, reach)
+        val (polyA, polyB) = splitByPolyline(candidate.pts, pa, pb, mids) ?: return null
+        var d1 = PlotOps.dagsInside(polyA, dags)
+        val d2 = PlotOps.dagsInside(polyB, dags)
+        if (d1.isEmpty() && d2.isEmpty()) d1 = candidate.dag
+        val p1 = candidate.copy(
+            pts = polyA, dag = d1, kind = MainViewModelPlotOpsHelper.kindOf(polyA, d1),
+            sideOverrideFt = emptyMap(), diagOverrideFt = emptyMap(), edited = true,
+        )
+        val p2 = Plot(nextId, polyB, d2, MainViewModelPlotOpsHelper.kindOf(polyB, d2), edited = true)
+        val raw = plots.flatMap { if (it.id == candidate.id) listOf(p1, p2) else listOf(it) }
+        val welded = PlotTopology.weld(raw, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots
+        val msg = "ভাঁজযুক্ত বাহু দিয়ে ভাগ: ${MainViewModelPlotOpsHelper.formatDec(PlotMeasure.measure(p1, ftPerPx).decimal)} + ${MainViewModelPlotOpsHelper.formatDec(PlotMeasure.measure(p2, ftPerPx).decimal)} শতাংশ"
+        return MainViewModelPlotOpsHelper.BatchUpdateResult(welded, msg)
+    }
+
+    private fun splitByPolyline(
+        pts: FloatArray,
+        a: PlotOps.EdgePoint,
+        b: PlotOps.EdgePoint,
+        interior: List<Offset>,
+    ): Pair<FloatArray, FloatArray>? {
+        val n = pts.size / 2
+        val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
+        var ia = -1; var ib = -1
+        for (e in 0 until n) {
+            xs.add(pts[2 * e]); ys.add(pts[2 * e + 1])
+            if (a.t == 0f && a.edge == e) ia = xs.size - 1
+            if (b.t == 0f && b.edge == e) ib = xs.size - 1
+            val onThis = listOfNotNull(
+                a.takeIf { it.t > 0f && it.edge == e }?.let { it to true },
+                b.takeIf { it.t > 0f && it.edge == e }?.let { it to false },
+            ).sortedBy { it.first.t }
+            for ((p, isA) in onThis) {
+                xs.add(p.x); ys.add(p.y)
+                if (isA) ia = xs.size - 1 else ib = xs.size - 1
+            }
+        }
+        if (ia < 0 || ib < 0 || ia == ib) return null
+        val m = xs.size
+        fun buildRing(from: Int, to: Int, midPts: List<Offset>): FloatArray {
+            val out = ArrayList<Float>()
+            var k = from
+            while (true) { out.add(xs[k]); out.add(ys[k]); if (k == to) break; k = (k + 1) % m }
+            for (pt in midPts) { out.add(pt.x); out.add(pt.y) }
+            return out.toFloatArray()
+        }
+        val p1 = buildRing(ia, ib, interior.asReversed())
+        val p2 = buildRing(ib, ia, interior)
+        if (p1.size < 6 || p2.size < 6) return null
+        val origArea = PlotMeasure.shoelacePx(pts)
+        val a1 = PlotMeasure.shoelacePx(p1); val a2 = PlotMeasure.shoelacePx(p2)
+        if (a1 < 1.0 || a2 < 1.0) return null
+        if (abs(a1 + a2 - origArea) > 0.015 * origArea + 2.0) return null
+        return p1 to p2
+    }
+
+    /** সিলেক্ট করা পরপর বিন্দুগুলোর মাঝের সব বাহু একসাথে মুছে ফেলা (এক আনডু ধাপে)। */
+    fun deleteEdgesAlongChain(
+        plots: List<Plot>,
+        chain: List<Offset>,
+        hitTolPx: Float,
+        ftPerPx: Double,
+    ): MainViewModelPlotOpsHelper.BatchUpdateResult {
+        if (chain.size < 2) return MainViewModelPlotOpsHelper.BatchUpdateResult(null, "কমপক্ষে ২টি বিন্দু বাছাই করুন")
+        var curPlots = plots
+        var removed = 0
+        val tol = maxOf(hitTolPx, 6.0f)
+        for (k in 0 until chain.size - 1) {
+            val a = chain[k]; val b = chain[k + 1]
+            val mx = (a.x + b.x) * 0.5f; val my = (a.y + b.y) * 0.5f
+            val res = MainViewModelPlotOpsHelper.computeDeleteEdgeAt(curPlots, mx, my, tol, { null }, ftPerPx)
+            if (res.updated != null) {
+                curPlots = res.updated
+                removed++
+            }
+        }
+        if (removed == 0) return MainViewModelPlotOpsHelper.BatchUpdateResult(null, "সিলেক্ট করা বিন্দুগুলোর মাঝে মোছার মতো বাহু পাওয়া যায়নি")
+        val welded = PlotTopology.weld(curPlots, vertexTol = 5.5f, edgeTol = 5.5f, markEdited = false, passes = 2).plots
+        val msg = "${BanglaDigits.toBn(removed.toString())}টি বাহু একসাথে মুছে ও জোড়া হয়েছে"
+        return MainViewModelPlotOpsHelper.BatchUpdateResult(welded, msg)
+    }
+
+    private val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+    private val badgeTextPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 22f
+        textAlign = android.graphics.Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+
+    fun drawChainOverlay(
+        scope: DrawScope,
+        vp: CadDrawViewport,
+        chain: List<Offset>,
+        highlightedEdges: List<Pair<Offset, Offset>>,
+        isEraseMode: Boolean,
+    ) {
+        if (chain.isEmpty()) return
+        val accent = if (isEraseMode) CadColors.Coral else CadColors.Cyan
+
+        // যে বাহুগুলো বিদ্যমান/মুছবে সেগুলো উজ্জ্বলভাবে হাইলাইট
+        for ((a, b) in highlightedEdges) {
+            val sa = Offset(vp.toScreenX(a.x), vp.toScreenY(a.y))
+            val sb = Offset(vp.toScreenX(b.x), vp.toScreenY(b.y))
+            scope.drawLine(accent.copy(alpha = 0.35f), sa, sb, strokeWidth = 14f)
+            scope.drawLine(accent, sa, sb, strokeWidth = 4.5f)
+        }
+
+        // পরপর বিন্দুগুলোর সংযোগরেখা (ড্যাশড)
+        for (k in 0 until chain.size - 1) {
+            val sa = Offset(vp.toScreenX(chain[k].x), vp.toScreenY(chain[k].y))
+            val sb = Offset(vp.toScreenX(chain[k + 1].x), vp.toScreenY(chain[k + 1].y))
+            scope.drawLine(accent, sa, sb, strokeWidth = 3f, pathEffect = dashEffect)
+        }
+
+        // নম্বরসহ বিন্দু ব্যাজ (১, ২, ৩…)
+        val nc = scope.drawContext.canvas.nativeCanvas
+        val yOffset = -(badgeTextPaint.ascent() + badgeTextPaint.descent()) * 0.5f
+        for (i in chain.indices) {
+            val sc = Offset(vp.toScreenX(chain[i].x), vp.toScreenY(chain[i].y))
+            scope.drawCircle(Color.White, 16f, sc)
+            scope.drawCircle(accent, 13f, sc)
+            scope.drawCircle(accent.copy(alpha = 0.25f), 20f, sc, style = Stroke(width = 2f))
+            nc.drawText(BanglaDigits.toBn((i + 1).toString()), sc.x, sc.y + yOffset, badgeTextPaint)
+        }
+    }
+}
+
+@Composable
+internal fun BoxScope.CadEraseChainBar(
+    pointCount: Int,
+    edgeCount: Int,
+    onDelete: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = CadColors.PureWhite.copy(alpha = 0.97f),
+        border = BorderStroke(1.2.dp, CadColors.Coral.copy(alpha = 0.65f)),
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "${BanglaDigits.toBn(pointCount.toString())}টি বিন্দু বাছা",
+                    color = CadColors.Coral,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    if (edgeCount > 0) "${BanglaDigits.toBn(edgeCount.toString())}টি বাহু মুছতে প্রস্তুত" else "পরের কোণায় ট্যাপ করুন",
+                    color = CadColors.TextSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            Button(
+                onClick = onDelete,
+                enabled = pointCount >= 2,
+                colors = ButtonDefaults.buttonColors(containerColor = CadColors.Coral, contentColor = CadColors.PureWhite),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("erase_chain_confirm"),
+            ) {
+                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("মুছুন", fontWeight = FontWeight.Bold)
+            }
+            IconButton(onClick = onClear, modifier = Modifier.testTag("erase_chain_clear")) {
+                Icon(Icons.Outlined.Close, contentDescription = "বাতিল", tint = CadColors.TextSecondary)
+            }
+        }
+    }
+}

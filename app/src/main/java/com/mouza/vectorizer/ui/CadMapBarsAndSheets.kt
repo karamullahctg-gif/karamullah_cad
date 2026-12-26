@@ -698,25 +698,30 @@ internal fun CanvasSettingsSheetContent(
                 Slider(value = settings.scanOpacity, onValueChange = { onChange(settings.copy(scanOpacity = it, showScan = it > 0.02f)) }, valueRange = 0f..1f)
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("লাইনের রঙ", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CadCanvasSettings.LINE_SWATCHES.forEach { c -> ColorDot(c, settings.lineColor == c) { onChange(settings.copy(lineColor = c)) } }
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("নম্বরের রঙ", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CadCanvasSettings.TEXT_SWATCHES.forEach { c -> ColorDot(c, settings.dagColor == c) { onChange(settings.copy(dagColor = c)) } }
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("রেখার পুরুত্ব", style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
-                Text(BanglaDigits.toBn(String.format(Locale.US, "%.1f", settings.strokeWidth)), color = CadColors.Navy, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            }
-            Slider(value = settings.strokeWidth, onValueChange = { onChange(settings.copy(strokeWidth = it)) }, valueRange = 0.8f..3.0f)
-        }
+        StyleSliderColorSection(
+            "রেখার পুরুত্ব", BanglaDigits.toBn(String.format(Locale.US, "%.1f", settings.strokeWidth)),
+            settings.strokeWidth, 0.8f..3.0f, { onChange(settings.copy(strokeWidth = it)) },
+            "লাইনের রঙ", CadCanvasSettings.LINE_SWATCHES, settings.lineColor,
+            { onChange(settings.copy(lineColor = it)) }, "settings_stroke_slider",
+        )
+        StyleSliderColorSection(
+            "দাগ নম্বরের আকার", "${BanglaDigits.toBn(String.format(Locale.US, "%.1f", settings.dagFontScale))}×",
+            settings.dagFontScale, 0.5f..2.2f, { onChange(settings.copy(dagFontScale = it)) },
+            "দাগ নম্বরের রঙ", CadCanvasSettings.TEXT_SWATCHES, settings.dagColor,
+            { onChange(settings.copy(dagColor = it)) }, "settings_dag_font_slider",
+        )
+        StyleSliderColorSection(
+            "ক্ষেত্রফলের আকার", "${BanglaDigits.toBn(String.format(Locale.US, "%.1f", settings.areaFontScale))}×",
+            settings.areaFontScale, 0.5f..2.2f, { onChange(settings.copy(areaFontScale = it)) },
+            "ক্ষেত্রফলের রঙ", CadCanvasSettings.TEXT_SWATCHES, settings.areaColor,
+            { onChange(settings.copy(areaColor = it)) }, "settings_area_font_slider",
+        )
+        StyleSliderColorSection(
+            "বাহুর মাপের আকার", "${BanglaDigits.toBn(String.format(Locale.US, "%.1f", settings.sideFontScale))}×",
+            settings.sideFontScale, 0.5f..2.2f, { onChange(settings.copy(sideFontScale = it)) },
+            "বাহুর মাপের রঙ", CadCanvasSettings.TEXT_SWATCHES, settings.sideColor,
+            { onChange(settings.copy(sideColor = it)) }, "settings_side_font_slider",
+        )
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("প্রতিটি প্লটে আলাদা রঙ", style = MaterialTheme.typography.bodyMedium, color = CadColors.TextPrimary)
             Switch(checked = settings.colorizePlots, onCheckedChange = { onChange(settings.copy(colorizePlots = it)) }, modifier = Modifier.testTag("settings_toggle_colorize"))
@@ -726,10 +731,7 @@ internal fun CanvasSettingsSheetContent(
             Switch(checked = settings.showRawLines, onCheckedChange = { onChange(settings.copy(showRawLines = it)) })
         }
         OutlinedButton(
-            onClick = {
-                onWeldBorders()
-                onDone()
-            },
+            onClick = { onWeldBorders(); onDone() },
             border = BorderStroke(1.dp, CadColors.EmeraldBorder),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = CadColors.Emerald),
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_weld_borders_button"),
@@ -744,21 +746,35 @@ internal fun CanvasSettingsSheetContent(
             colors = ButtonDefaults.buttonColors(containerColor = CadColors.Navy, contentColor = CadColors.PureWhite),
             modifier = Modifier.fillMaxWidth().height(50.dp),
             shape = RoundedCornerShape(14.dp),
-        ) {
-            Text("ঠিক আছে", fontWeight = FontWeight.Bold)
-        }
+        ) { Text("ঠিক আছে", fontWeight = FontWeight.Bold) }
         Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun StyleSliderColorSection(
+    sliderLabel: String, valueText: String, value: Float, valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit, colorLabel: String, swatches: List<Color>, selectedColor: Color,
+    onSelectColor: (Color) -> Unit, sliderTag: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(sliderLabel, style = MaterialTheme.typography.labelLarge, color = CadColors.TextSecondary)
+            Text(valueText, color = CadColors.Navy, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        }
+        Slider(value = value, onValueChange = onValueChange, valueRange = valueRange, modifier = Modifier.testTag(sliderTag))
+        Text(colorLabel, style = MaterialTheme.typography.labelMedium, color = CadColors.TextSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            swatches.forEach { c -> ColorDot(c, selectedColor == c) { onSelectColor(c) } }
+        }
+        HorizontalDivider(color = CadColors.Border.copy(alpha = 0.6f), thickness = 0.6.dp)
     }
 }
 
 @Composable
 private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
     Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(color)
+        modifier = Modifier.minimumInteractiveComponentSize().size(34.dp).clip(CircleShape).background(color)
             .border(width = if (selected) 3.dp else 1.dp, color = if (selected) CadColors.Navy else CadColors.Border, shape = CircleShape)
             .clickable(onClick = onClick),
     )

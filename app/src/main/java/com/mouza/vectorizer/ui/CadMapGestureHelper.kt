@@ -107,6 +107,49 @@ internal object CadMapGestureHelper {
         return EdgeDragCluster(clusterA.distinct(), clusterB.distinct(), ax, ay, bx, by, pl.id, bestEdge)
     }
 
+    /**
+     * প্লটের তথ্য ও এডিট বক্স কেবল প্লটের মাঝখানে ট্যাপ করলে খুলবে—
+     * কোণা, বাহু বা সীমানার ধারে ট্যাপ করলে কখনোই নয়।
+     */
+    fun isPlotCenterTap(
+        plot: Plot,
+        worldX: Float,
+        worldY: Float,
+        effectiveScale: Float,
+        borderGuardPx: Float,
+    ): Boolean {
+        val n = plot.n
+        if (n < 3) return false
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        var sx = 0.0; var sy = 0.0
+        for (i in 0 until n) {
+            val px = plot.pts[2 * i]; val py = plot.pts[2 * i + 1]
+            if (px < minX) minX = px; if (px > maxX) maxX = px
+            if (py < minY) minY = py; if (py > maxY) maxY = py
+            sx += px; sy += py
+        }
+        val cx = (sx / n).toFloat()
+        val cy = (sy / n).toFloat()
+        val eff = effectiveScale.coerceAtLeast(1e-4f)
+        val edgeDistPx = CornerEditor.nearestEdge(plot.pts, worldX, worldY).second * eff
+        val centerEdgeDistPx = CornerEditor.nearestEdge(plot.pts, cx, cy).second * eff
+        val distToCenterPx = hypot(worldX - cx, worldY - cy) * eff
+        val minSpanPx = minOf(maxX - minX, maxY - minY) * eff
+        val maxSpanPx = maxOf(maxX - minX, maxY - minY) * eff
+
+        // সীমানার একদম ধারে কখনোই নয়
+        val requiredBorderPx = minOf(borderGuardPx, maxOf(centerEdgeDistPx * 0.42f, 3f))
+        if (edgeDistPx < requiredBorderPx) return false
+
+        // কেবল মাঝের কেন্দ্র-অংশে ট্যাপ করলে true
+        return if (minSpanPx >= 56f) {
+            distToCenterPx <= maxOf(minOf(maxSpanPx * 0.28f, centerEdgeDistPx * 0.85f), 22f)
+        } else {
+            distToCenterPx <= maxOf(centerEdgeDistPx * 0.55f, 6f)
+        }
+    }
+
     fun moveCluster(base: List<Plot>, cluster: List<Pair<Int, Int>>, nx: Float, ny: Float): List<Plot> {
         val grouped = cluster.groupBy({ it.first }, { it.second })
         return base.map { pl ->

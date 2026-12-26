@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.LinearScale
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -33,6 +34,11 @@ fun CadVertexEditBar(
     onDeleteCorner: () -> Unit,
     onNudge: (Float, Float) -> Unit,
     onClearSelection: () -> Unit,
+    chainMode: Boolean = false,
+    chainCount: Int = 0,
+    onToggleChainMode: () -> Unit = {},
+    onAddChainEdge: () -> Unit = {},
+    onDeleteChainEdge: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -118,6 +124,20 @@ fun CadVertexEditBar(
                         }
                     }
                     FilterChip(
+                        selected = chainMode,
+                        onClick = onToggleChainMode,
+                        label = { Text(if (chainCount >= 2) "${BanglaDigits.toBn(chainCount.toString())} বিন্দু" else "+ বিন্দু", style = MaterialTheme.typography.labelSmall) },
+                        leadingIcon = { Icon(Icons.Outlined.LinearScale, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CadColors.Cyan.copy(alpha = 0.2f),
+                            selectedLabelColor = CadColors.Cyan,
+                            selectedLeadingIconColor = CadColors.Cyan,
+                            containerColor = CadColors.SurfaceHigh,
+                            labelColor = CadColors.TextSecondary,
+                        ),
+                        modifier = Modifier.testTag("full_edit_chain_toggle"),
+                    )
+                    FilterChip(
                         selected = snapOn,
                         onClick = onToggleSnap,
                         label = { Text("স্ন্যাপ", style = MaterialTheme.typography.labelSmall) },
@@ -139,37 +159,72 @@ fun CadVertexEditBar(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilledTonalButton(
-                        onClick = onInsertCorner,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = CadColors.Cyan.copy(alpha = 0.16f),
-                            contentColor = CadColors.Cyan,
-                        ),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_add_corner"),
+                if (chainCount >= 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Outlined.AddCircleOutline, contentDescription = "কোণা যোগ", modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("কোণা যোগ", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        FilledTonalButton(
+                            onClick = onAddChainEdge,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = CadColors.Cyan.copy(alpha = 0.18f),
+                                contentColor = CadColors.Cyan,
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_add_chain_edge"),
+                        ) {
+                            Icon(Icons.Outlined.AddCircleOutline, contentDescription = "বাহু যোগ", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("বাহু যোগ", maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        FilledTonalButton(
+                            onClick = onDeleteChainEdge,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = CadColors.Coral.copy(alpha = 0.18f),
+                                contentColor = CadColors.Coral,
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_delete_chain_edge"),
+                        ) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "বাহু মোছা", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("বাহু মোছা", maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
                     }
-                    FilledTonalButton(
-                        onClick = onDeleteCorner,
-                        enabled = canDelete,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = CadColors.Coral.copy(alpha = 0.16f),
-                            contentColor = CadColors.Coral,
-                        ),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_delete_corner"),
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "কোণা বাদ", modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("কোণা বাদ", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        FilledTonalButton(
+                            onClick = onInsertCorner,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = CadColors.Cyan.copy(alpha = 0.16f),
+                                contentColor = CadColors.Cyan,
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_add_corner"),
+                        ) {
+                            Icon(Icons.Outlined.AddCircleOutline, contentDescription = "কোণা যোগ", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("কোণা যোগ", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        }
+                        FilledTonalButton(
+                            onClick = onDeleteCorner,
+                            enabled = canDelete,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = CadColors.Coral.copy(alpha = 0.16f),
+                                contentColor = CadColors.Coral,
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("full_edit_delete_corner"),
+                        ) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "কোণা বাদ", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("কোণা বাদ", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
 

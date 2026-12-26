@@ -124,6 +124,9 @@ internal fun DrawScope.drawCadMapScene(
     dragFinger: Offset,
     drawStartPt: Offset?,
     curveCtrlPt: Offset? = null,
+    vertexChain: List<Offset> = emptyList(),
+    chainEdges: List<Pair<Offset, Offset>> = emptyList(),
+    chainIsErase: Boolean = false,
 ) {
     scratch.syncStrokes(strokePx)
     val splitX = if (settings.beforeAfter) size.width * splitFraction.coerceIn(0.05f, 0.95f) else 0f
@@ -216,6 +219,9 @@ internal fun DrawScope.drawCadMapScene(
         drawLine(CadColors.Cyan, sp - Offset(0f, 26f), sp + Offset(0f, 26f), strokeWidth = 2f)
         drawCircle(CadColors.MapRed, radius = 5f, center = sp)
     }
+    if (vertexChain.isNotEmpty()) {
+        CadVertexChainHelper.drawChainOverlay(this, vp, vertexChain, chainEdges, chainIsErase)
+    }
 }
 
 private fun DrawScope.drawTileImage(vp: CadDrawViewport, img: ImageBitmap, r: IntArray, alpha: Float) {
@@ -280,7 +286,8 @@ private fun DrawScope.drawCadPlotsAndLabels(
 
     val showSidesNow = settings.showSides && vp.zoom >= 2.2f
     if (showSidesNow) {
-        sidePaint.textSize = (18f + (vp.zoom - 2f).coerceAtMost(6f) * 1.2f).coerceIn(18f, 26f)
+        val baseSide = (18f + (vp.zoom - 2f).coerceAtMost(6f) * 1.2f).coerceIn(18f, 26f)
+        sidePaint.textSize = (baseSide * settings.sideFontScale).coerceIn(8f, 64f)
     }
 
     for (cp in cachedPlots) {
@@ -321,7 +328,8 @@ private fun DrawScope.drawCadPlotsAndLabels(
         if (minDim > 22f && (settings.showDags || settings.showArea)) {
             val cx = vp.toScreenX(cp.cx)
             val cy = vp.toScreenY(cp.cy)
-            val dagTextSize = (minDim * 0.24f).coerceIn(13f, 40f)
+            val baseDagSize = (minDim * 0.24f).coerceIn(13f, 40f)
+            val dagTextSize = (baseDagSize * settings.dagFontScale).coerceIn(7f, 88f)
             val showDagNow = settings.showDags && cp.dagLabel.isNotEmpty()
             val showAreaNow = settings.showArea && minDim > 42f
             if (showDagNow) {
@@ -329,7 +337,7 @@ private fun DrawScope.drawCadPlotsAndLabels(
                 nc.drawText(cp.dagLabel, cx, cy + if (showAreaNow) -dagTextSize * 0.15f else dagTextSize * 0.35f, dagPaint)
             }
             if (showAreaNow) {
-                val areaSize = (dagTextSize * 0.62f).coerceIn(11f, 24f)
+                val areaSize = ((baseDagSize * 0.62f).coerceIn(11f, 24f) * settings.areaFontScale).coerceIn(6f, 60f)
                 areaPaint.textSize = areaSize
                 nc.drawText(cp.areaLabel, cx, cy + if (showDagNow) areaSize * 1.15f else areaSize * 0.35f, areaPaint)
             }
